@@ -989,15 +989,6 @@ export const PatientProfilePage: React.FC = () => {
 
             {allowed('clinical.read') && (<Link
               className="pat-btn pat-btn-secondary"
-              to={`/patients/${patient.id}/tooth-chart`}
-              title="View and mark interactive dental tooth chart"
-            >
-              <Layers size={14} />
-              <span>Tooth Chart</span>
-            </Link>)}
-
-            {allowed('clinical.read') && (<Link
-              className="pat-btn pat-btn-secondary"
               to={`/clinical/reports?patientId=${patient.id}`}
               title="Generate automated clinical summary, treatment, or referral reports"
             >

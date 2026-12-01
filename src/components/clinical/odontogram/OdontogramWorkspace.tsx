@@ -127,7 +127,7 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
       const key = s.name.trim().toLowerCase()
       if (seen.has(key)) continue
       seen.add(key)
-      items.push({ name: s.name, code: s.code, category: s.category, price: effectivePrice(s) })
+      items.push({ name: s.name, code: (s as any).code, category: s.category, price: effectivePrice(s) })
     }
     for (const t of DENTAL_TREATMENTS) {
       const key = t.name.trim().toLowerCase()
@@ -226,7 +226,7 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
 
   const handleToggleSurface = (surf: ToothSurfaceCode) => {
     setSelectedSurfaces((prev) => {
-      const withoutWhole = prev.filter((s) => s !== 'WHOLE')
+      const withoutWhole = prev.filter((s) => s !== 'WHOLE') as ToothSurfaceCode[]
       return withoutWhole.includes(surf)
         ? withoutWhole.filter((s) => s !== surf)
         : [...withoutWhole, surf]
@@ -367,18 +367,18 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
       const inv = createItemisedInvoice({
         patientId: patient.id,
         appointmentId: trt.appointmentId || appointmentId || undefined,
-        doctor: trt.performedByName || activeDoctor,
         items: [
           {
             id: `odo-${trt.id}`,
-            description: `${trt.procedureName} (Tooth #${trt.toothNumber}${trt.surfaces.length ? ` · ${trt.surfaces.join('/')}` : ''})`,
-            quantity: 1,
+            name: `${trt.procedureName} (Tooth #${trt.toothNumber}${trt.surfaces.length ? ` · ${trt.surfaces.join('/')}` : ''})`,
+            toothNumber: String(trt.toothNumber),
+            qty: 1,
             unitPrice: trt.estimatedCost || 0,
             discount: 0,
             gstRate: 0,
           },
         ],
-        notes: `Generated from Odontogram completed procedure on Tooth #${trt.toothNumber}.`,
+        notes: `Generated from Odontogram completed procedure on Tooth #${trt.toothNumber}${trt.performedByName || activeDoctor ? ` (${trt.performedByName || activeDoctor})` : ''}.`,
       })
       if ((inv as any)._syncPromise) await (inv as any)._syncPromise
       await updateOdontogramTreatment(
@@ -667,29 +667,36 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
         <div className="odo-main-grid">
           <div className="odo-chart-card">
             {odontogram?.isEmpty && (
-              <div className="odo-empty-state" data-testid="odo-empty-banner">
-                First-time dental chart for <strong>{patient.firstName} {patient.lastName}</strong>. Select any tooth below to record existing conditions, surfaces, or planned treatments. Unexamined teeth remain neutral until examined.
+              <div className="odo-empty-banner" data-testid="odo-empty-banner">
+                <Stethoscope size={15} className="odo-empty-banner-icon" />
+                <span>
+                  First-time dental chart for <strong>{patient.firstName} {patient.lastName}</strong> — click any tooth below to chart findings, surfaces, or planned procedures.
+                </span>
               </div>
             )}
-
-            {/* Quick Quadrant Selectors */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px', fontSize: '11.5px' }}>
-              <div style={{ display: 'flex', gap: '4px' }}>
-                <button type="button" className="odo-seg-btn" onClick={() => handleSelectQuadrant(PERMANENT_QUADRANTS.upperRight)}>Q1 (UR)</button>
-                <button type="button" className="odo-seg-btn" onClick={() => handleSelectQuadrant(PERMANENT_QUADRANTS.upperLeft)}>Q2 (UL)</button>
-              </div>
-              <div style={{ display: 'flex', gap: '4px' }}>
-                <button type="button" className="odo-seg-btn" onClick={() => handleSelectQuadrant(PERMANENT_QUADRANTS.lowerRight)}>Q4 (LR)</button>
-                <button type="button" className="odo-seg-btn" onClick={() => handleSelectQuadrant(PERMANENT_QUADRANTS.lowerLeft)}>Q3 (LL)</button>
-              </div>
-            </div>
 
             {/* PERMANENT UPPER ARCH */}
             {(dentition === 'PERMANENT' || dentition === 'MIXED') && (
               <div className="odo-arch-section">
                 <div className="odo-arch-header">
-                  <span>Upper Right (Q1: 18–11)</span>
-                  <span>Upper Left (Q2: 21–28)</span>
+                  <button
+                    type="button"
+                    className="odo-quad-pill"
+                    onClick={() => handleSelectQuadrant(PERMANENT_QUADRANTS.upperRight)}
+                    title="Select all teeth in Q1 (Upper Right)"
+                  >
+                    <span className="odo-quad-code">Q1</span>
+                    <span>Upper Right (18–11)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="odo-quad-pill"
+                    onClick={() => handleSelectQuadrant(PERMANENT_QUADRANTS.upperLeft)}
+                    title="Select all teeth in Q2 (Upper Left)"
+                  >
+                    <span className="odo-quad-code">Q2</span>
+                    <span>Upper Left (21–28)</span>
+                  </button>
                 </div>
                 <div className="odo-arch-row" data-testid="odo-arch-upper-permanent">
                   <div className="odo-quadrant">
@@ -705,7 +712,7 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
                       />
                     ))}
                   </div>
-                  <div className="odo-midline" />
+                  <div className="odo-midline" aria-hidden="true" />
                   <div className="odo-quadrant">
                     {PERMANENT_QUADRANTS.upperLeft.map((num) => (
                       <InteractiveToothSvg
@@ -727,11 +734,25 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
             {(dentition === 'PRIMARY' || dentition === 'MIXED') && (
               <div className="odo-arch-section">
                 <div className="odo-arch-header">
-                  <span>Primary Upper Right (Q5: 55–51)</span>
-                  <span>Primary Upper Left (Q6: 61–65)</span>
+                  <button
+                    type="button"
+                    className="odo-quad-pill"
+                    onClick={() => handleSelectQuadrant(PRIMARY_QUADRANTS.upperRight)}
+                  >
+                    <span className="odo-quad-code">Q5</span>
+                    <span>Primary Upper Right (55–51)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="odo-quad-pill"
+                    onClick={() => handleSelectQuadrant(PRIMARY_QUADRANTS.upperLeft)}
+                  >
+                    <span className="odo-quad-code">Q6</span>
+                    <span>Primary Upper Left (61–65)</span>
+                  </button>
                 </div>
-                <div className="odo-arch-row" data-testid="odo-arch-upper-primary">
-                  <div className="odo-quadrant">
+                <div className="odo-arch-row odo-arch-row--primary" data-testid="odo-arch-upper-primary">
+                  <div className="odo-quadrant odo-quadrant--primary">
                     {PRIMARY_QUADRANTS.upperRight.map((num) => (
                       <InteractiveToothSvg
                         key={num}
@@ -745,8 +766,8 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
                       />
                     ))}
                   </div>
-                  <div className="odo-midline" />
-                  <div className="odo-quadrant">
+                  <div className="odo-midline" aria-hidden="true" />
+                  <div className="odo-quadrant odo-quadrant--primary">
                     {PRIMARY_QUADRANTS.upperLeft.map((num) => (
                       <InteractiveToothSvg
                         key={num}
@@ -764,13 +785,19 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
               </div>
             )}
 
-            <hr className="odo-jaw-divider" />
+            <div className="odo-occlusal-plane" aria-hidden="true">
+              <span className="odo-plane-side">Right (R)</span>
+              <span className="odo-plane-line" />
+              <span className="odo-plane-center">Occlusal Midline</span>
+              <span className="odo-plane-line" />
+              <span className="odo-plane-side">Left (L)</span>
+            </div>
 
             {/* PRIMARY LOWER ARCH */}
             {(dentition === 'PRIMARY' || dentition === 'MIXED') && (
               <div className="odo-arch-section">
-                <div className="odo-arch-row" data-testid="odo-arch-lower-primary">
-                  <div className="odo-quadrant">
+                <div className="odo-arch-row odo-arch-row--primary" data-testid="odo-arch-lower-primary">
+                  <div className="odo-quadrant odo-quadrant--primary">
                     {PRIMARY_QUADRANTS.lowerRight.map((num) => (
                       <InteractiveToothSvg
                         key={num}
@@ -784,8 +811,8 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
                       />
                     ))}
                   </div>
-                  <div className="odo-midline" />
-                  <div className="odo-quadrant">
+                  <div className="odo-midline" aria-hidden="true" />
+                  <div className="odo-quadrant odo-quadrant--primary">
                     {PRIMARY_QUADRANTS.lowerLeft.map((num) => (
                       <InteractiveToothSvg
                         key={num}
@@ -801,8 +828,22 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
                   </div>
                 </div>
                 <div className="odo-arch-header">
-                  <span>Primary Lower Right (Q8: 85–81)</span>
-                  <span>Primary Lower Left (Q7: 71–75)</span>
+                  <button
+                    type="button"
+                    className="odo-quad-pill"
+                    onClick={() => handleSelectQuadrant(PRIMARY_QUADRANTS.lowerRight)}
+                  >
+                    <span className="odo-quad-code">Q8</span>
+                    <span>Primary Lower Right (85–81)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="odo-quad-pill"
+                    onClick={() => handleSelectQuadrant(PRIMARY_QUADRANTS.lowerLeft)}
+                  >
+                    <span className="odo-quad-code">Q7</span>
+                    <span>Primary Lower Left (71–75)</span>
+                  </button>
                 </div>
               </div>
             )}
@@ -824,7 +865,7 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
                       />
                     ))}
                   </div>
-                  <div className="odo-midline" />
+                  <div className="odo-midline" aria-hidden="true" />
                   <div className="odo-quadrant">
                     {PERMANENT_QUADRANTS.lowerLeft.map((num) => (
                       <InteractiveToothSvg
@@ -840,8 +881,24 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
                   </div>
                 </div>
                 <div className="odo-arch-header">
-                  <span>Lower Right (Q4: 48–41)</span>
-                  <span>Lower Left (Q3: 31–38)</span>
+                  <button
+                    type="button"
+                    className="odo-quad-pill"
+                    onClick={() => handleSelectQuadrant(PERMANENT_QUADRANTS.lowerRight)}
+                    title="Select all teeth in Q4 (Lower Right)"
+                  >
+                    <span className="odo-quad-code">Q4</span>
+                    <span>Lower Right (48–41)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="odo-quad-pill"
+                    onClick={() => handleSelectQuadrant(PERMANENT_QUADRANTS.lowerLeft)}
+                    title="Select all teeth in Q3 (Lower Left)"
+                  >
+                    <span className="odo-quad-code">Q3</span>
+                    <span>Lower Left (31–38)</span>
+                  </button>
                 </div>
               </div>
             )}
@@ -869,25 +926,35 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
           {/* E. Tooth Details Side Panel */}
           <aside className="odo-detail-panel" data-testid="odo-detail-panel">
             {selectedTeeth.length === 0 ? (
-              <div className="odo-empty-state">
-                <strong style={{ display: 'block', marginBottom: '6px', color: '#0f172a' }}>No Tooth Selected</strong>
-                Click any tooth on the odontogram to inspect surfaces, record diagnoses, add planned treatments, or review tooth-wise history. Hold Ctrl/Shift or enable Multi-Select to chart multiple teeth at once.
+              <div className="odo-empty-state odo-detail-empty">
+                <div className="odo-detail-empty-icon">
+                  <Stethoscope size={22} />
+                </div>
+                <strong>Select a Tooth to Inspect</strong>
+                <p>
+                  Click any tooth on the dental chart to record surface conditions, add planned treatments, or inspect clinical history. Hold <kbd>Ctrl</kbd> or toggle <strong>Multi-Select</strong> for batch charting.
+                </p>
               </div>
             ) : (
               <>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                  <div>
-                    <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>
-                      {selectedTeeth.length === 1
-                        ? `Tooth #${primaryTooth} — ${getFdiToothName(primaryTooth!)}`
-                        : `${selectedTeeth.length} Teeth Selected (${selectedTeeth.join(', ')})`}
-                    </div>
-                    {primaryTooth && selectedTeeth.length === 1 && (
-                      <div style={{ fontSize: '12px', color: '#64748b', textTransform: 'capitalize' }}>
-                        Type: {getFdiToothType(primaryTooth)}
+                <div className="odo-selected-header">
+                  {selectedTeeth.length === 1 && primaryTooth ? (
+                    <>
+                      <span className="odo-selected-badge">#{primaryTooth}</span>
+                      <div className="odo-selected-meta">
+                        <div className="odo-selected-title">{getFdiToothName(primaryTooth)}</div>
+                        <div className="odo-selected-sub">
+                          <span className="odo-type-tag">{getFdiToothType(primaryTooth)}</span>
+                          <span>FDI Notation</span>
+                        </div>
                       </div>
-                    )}
-                  </div>
+                    </>
+                  ) : (
+                    <div className="odo-selected-meta">
+                      <div className="odo-selected-title">{selectedTeeth.length} Teeth Selected</div>
+                      <div className="odo-selected-sub">{selectedTeeth.map((n) => `#${n}`).join(', ')}</div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Surface Selector */}
@@ -1023,29 +1090,29 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
                   <div className="odo-panel-section">
                     <h4>Recorded Conditions ({primaryToothConditions.length})</h4>
                     {primaryToothConditions.length === 0 ? (
-                      <div style={{ fontSize: '12px', color: '#64748b' }}>No conditions recorded for Tooth #{primaryTooth}.</div>
+                      <div style={{ fontSize: '12px', color: 'var(--odo-text-muted)' }}>No conditions recorded for Tooth #{primaryTooth}.</div>
                     ) : (
                       primaryToothConditions.map((c) => (
                         <div key={c.id} className="odo-item-card">
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                            <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                            <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--odo-text-strong)' }}>
                               <span className="odo-legend-dot" style={{ background: c.colorHex || '#dc2626' }} />
                               {c.conditionName}
                             </strong>
-                            <span className="odo-badge" style={{ background: '#f1f5f9', color: '#334155' }}>
+                            <span className="odo-badge" style={{ background: 'var(--odo-surface-raised)', color: 'var(--odo-text)', border: '1px solid var(--odo-line)' }}>
                               {c.clinicalState}
                             </span>
                           </div>
-                          <div style={{ color: '#64748b', fontSize: '11.5px' }}>
+                          <div style={{ color: 'var(--odo-text-muted)', fontSize: '11.5px' }}>
                             Surfaces: <strong>{c.surfaces.join(', ')}</strong> · {new Date(c.diagnosedAt).toLocaleDateString()}
                           </div>
-                          {c.notes && <div style={{ color: '#334155' }}>{c.notes}</div>}
+                          {c.notes && <div style={{ color: 'var(--odo-text)' }}>{c.notes}</div>}
                           {canWrite && (
                             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                               <button
                                 type="button"
                                 onClick={() => handleArchiveCondition(c)}
-                                style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '11px', cursor: 'pointer' }}
+                                style={{ background: 'none', border: 'none', color: 'var(--odo-text-muted)', fontSize: '11px', cursor: 'pointer' }}
                               >
                                 Archive
                               </button>
@@ -1062,7 +1129,7 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
                   <div className="odo-panel-section">
                     <h4>Treatments ({primaryToothTreatments.length})</h4>
                     {primaryToothTreatments.length === 0 ? (
-                      <div style={{ fontSize: '12px', color: '#64748b' }}>No treatments linked to Tooth #{primaryTooth}.</div>
+                      <div style={{ fontSize: '12px', color: 'var(--odo-text-muted)' }}>No treatments linked to Tooth #{primaryTooth}.</div>
                     ) : (
                       primaryToothTreatments.map((t) => (
                         <div key={t.id} className="odo-item-card">
@@ -1122,14 +1189,14 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
                   <div className="odo-panel-section">
                     <h4>Tooth #{primaryTooth} History</h4>
                     {primaryToothHistories.length === 0 ? (
-                      <div style={{ fontSize: '12px', color: '#64748b' }}>No historical events yet.</div>
+                      <div style={{ fontSize: '12px', color: 'var(--odo-text-muted)' }}>No historical events yet.</div>
                     ) : (
                       primaryToothHistories.slice(0, 8).map((h) => (
-                        <div key={h.id} style={{ fontSize: '11.5px', borderLeft: '2px solid #cbd5e1', paddingLeft: '8px', color: '#475569' }}>
+                        <div key={h.id} style={{ fontSize: '11.5px', borderLeft: '2px solid var(--odo-line-strong)', paddingLeft: '8px', color: 'var(--odo-text)' }}>
                           <div>
                             <strong>{h.action.replace(/_/g, ' ')}</strong> · {new Date(h.changedAt).toLocaleDateString()}
                           </div>
-                          <div style={{ color: '#64748b' }}>
+                          <div style={{ color: 'var(--odo-text-muted)' }}>
                             By {h.changedByName || 'Dentist'}{h.surfaces.length ? ` · Surfaces: ${h.surfaces.join('/')}` : ''}
                           </div>
                         </div>

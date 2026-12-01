@@ -21,7 +21,6 @@ function getSurfaceColor(
   surfaceCode: string,
   conditions: OdontogramConditionRecord[],
 ): string | null {
-  // Prioritize active conditions matching this specific surface
   for (const c of conditions) {
     if (c.status !== 'ACTIVE') continue
     if (['MISSING', 'EXTRACTED', 'UNERUPTED'].includes(c.conditionCode)) continue
@@ -34,6 +33,29 @@ function getSurfaceColor(
     }
   }
   return null
+}
+
+/** Smooth anatomical crown silhouette path inside local 32x34 crown box */
+function getCrownPath(toothType: string, isUpper: boolean): string {
+  if (toothType === 'molar') {
+    return isUpper
+      ? 'M 4 2 C 11 0, 21 0, 28 2 C 31.5 5, 32 14, 30 23 C 29 29, 25 33, 21 32 C 18 31.5, 16 32.5, 11 32 C 7 33, 3 29, 2 23 C 0 14, 0.5 5, 4 2 Z'
+      : 'M 4 30 C 11 32, 21 32, 28 30 C 31.5 27, 32 18, 30 9 C 29 3, 25 -1, 21 0 C 18 0.5, 16 -0.5, 11 0 C 7 -1, 3 3, 2 9 C 0 18, 0.5 27, 4 30 Z'
+  }
+  if (toothType === 'premolar') {
+    return isUpper
+      ? 'M 6 2 C 12 0.5, 20 0.5, 26 2 C 29.5 6, 30 15, 28 24 C 26.5 30, 22 32.5, 16 32 C 10 32.5, 5.5 30, 4 24 C 2 15, 2.5 6, 6 2 Z'
+      : 'M 6 30 C 12 31.5, 20 31.5, 26 30 C 29.5 26, 30 17, 28 8 C 26.5 2, 22 -0.5, 16 0 C 10 -0.5, 5.5 2, 4 8 C 2 17, 2.5 26, 6 30 Z'
+  }
+  if (toothType === 'canine') {
+    return isUpper
+      ? 'M 7 2 C 12 0.5, 20 0.5, 25 2 C 28 7, 28 18, 25 25 C 22 30.5, 18.5 33.5, 16 33.5 C 13.5 33.5, 10 30.5, 7 25 C 4 18, 4 7, 7 2 Z'
+      : 'M 7 30 C 12 31.5, 20 31.5, 25 30 C 28 25, 28 14, 25 7 C 22 1.5, 18.5 -1.5, 16 -1.5 C 13.5 -1.5, 10 1.5, 7 7 C 4 14, 4 25, 7 30 Z'
+  }
+  // Incisor
+  return isUpper
+    ? 'M 7 2 C 12 1, 20 1, 25 2 C 27.5 6, 28 19, 26.5 28 C 25.5 31.5, 21 32.5, 16 32.5 C 11 32.5, 6.5 31.5, 5.5 28 C 4 19, 4.5 6, 7 2 Z'
+    : 'M 7 30 C 12 31, 20 31, 25 30 C 27.5 26, 28 13, 26.5 4 C 25.5 0.5, 21 -0.5, 16 -0.5 C 11 -0.5, 6.5 0.5, 5.5 4 C 4 13, 4.5 26, 7 30 Z'
 }
 
 export const InteractiveToothSvg: React.FC<InteractiveToothSvgProps> = ({
@@ -61,13 +83,12 @@ export const InteractiveToothSvg: React.FC<InteractiveToothSvgProps> = ({
     activeConditions.length > 0 &&
     activeConditions.every((c) => c.conditionCode === 'HEALTHY')
 
-  // Planned treatment indicator (never shows planned extraction as already extracted)
   const hasPlannedTreatment = treatments.some((t) =>
     ['PLANNED', 'IN_PROGRESS'].includes(t.treatmentStatus),
   )
   const hasCompletedTreatment = treatments.some((t) => t.treatmentStatus === 'COMPLETED')
+  const hasAnyFinding = activeConditions.length > 0 || treatments.length > 0
 
-  // Surface-specific colors (only highlighted if that surface is affected)
   const topSurface = isUpper ? (anterior ? 'F' : 'B') : 'L'
   const bottomSurface = isUpper ? 'L' : (anterior ? 'F' : 'B')
   const centerSurface = anterior ? 'I' : 'O'
@@ -80,30 +101,19 @@ export const InteractiveToothSvg: React.FC<InteractiveToothSvgProps> = ({
   const rightColor = getSurfaceColor(rightSurface, activeConditions)
   const centerColor = getSurfaceColor(centerSurface, activeConditions)
 
-  const scale = isPrimary ? 0.86 : 1
-  const width = Math.round((toothType === 'molar' ? 42 : toothType === 'premolar' ? 36 : 32) * scale)
-  const height = Math.round(76 * scale)
+  const crownY = isUpper ? 36 : 7
+  const rootY = isUpper ? 5 : 44
+  const crownPath = getCrownPath(toothType, isUpper)
 
-  const crownFill = isMissingOrExtracted
-    ? '#f1f5f9'
+  const stateClass = isMissingOrExtracted
+    ? ' is-missing'
     : hasCrown
-      ? '#fef3c7'
+      ? ' is-crown'
       : isHealthy
-        ? '#f0fdf4'
-        : '#ffffff'
-
-  const crownStroke = isSelected
-    ? '#0b8185'
-    : isMissingOrExtracted
-      ? '#94a3b8'
-      : hasCrown
-        ? '#d97706'
-        : isHealthy
-          ? '#16a34a'
-          : '#cbd5e1'
-
-  const rootY = isUpper ? 6 : 44
-  const crownY = isUpper ? 34 : 6
+        ? ' is-healthy'
+        : hasAnyFinding
+          ? ' is-examined'
+          : ''
 
   const statusSummary = [
     ...activeConditions.map((c) => `${c.conditionName} (${c.surfaces.join('/')})`),
@@ -113,7 +123,7 @@ export const InteractiveToothSvg: React.FC<InteractiveToothSvgProps> = ({
   return (
     <button
       type="button"
-      className={`odo-tooth-btn${isSelected ? ' odo-tooth-btn--selected' : ''}${isMissingOrExtracted ? ' odo-tooth-btn--missing' : ''}`}
+      className={`odo-tooth-btn${isSelected ? ' odo-tooth-btn--selected' : ''}${isMissingOrExtracted ? ' odo-tooth-btn--missing' : ''}${isPrimary ? ' odo-tooth-btn--primary' : ''}${stateClass}`}
       onClick={(e) => onSelect(toothNumber, e.ctrlKey || e.metaKey || e.shiftKey)}
       aria-label={`Tooth ${toothNumber} ${getFdiToothName(toothNumber)}${statusSummary ? `: ${statusSummary}` : ''}`}
       aria-pressed={isSelected}
@@ -127,156 +137,130 @@ export const InteractiveToothSvg: React.FC<InteractiveToothSvgProps> = ({
       )}
 
       <svg
-        width={width}
-        height={height}
-        viewBox="0 0 40 74"
-        className="odo-tooth-svg"
+        viewBox="0 0 44 78"
+        className={`odo-tooth-svg odo-tooth-svg--${toothType}`}
         aria-hidden="true"
       >
-        {/* Root anatomy (molar = 2 roots, premolar/canine/incisor = 1 tapered root) */}
+        {/* Root anatomy */}
         {!isMissingOrExtracted && (
           <g opacity={isUnerupted ? 0.45 : 1}>
             {hasImplant ? (
-              <g>
-                <rect
-                  x="15"
-                  y={rootY}
-                  width="10"
-                  height="24"
-                  rx="2"
-                  fill="#ccfbf1"
-                  stroke="#0d9488"
-                  strokeWidth="1.5"
-                />
-                <line x1="15" y1={rootY + 5} x2="25" y2={rootY + 7} stroke="#0d9488" strokeWidth="1.2" />
-                <line x1="15" y1={rootY + 11} x2="25" y2={rootY + 13} stroke="#0d9488" strokeWidth="1.2" />
-                <line x1="15" y1={rootY + 17} x2="25" y2={rootY + 19} stroke="#0d9488" strokeWidth="1.2" />
+              <g className="odo-implant-fixture">
+                <rect x="17" y={rootY} width="10" height="27" rx="2.5" />
+                <line x1="16.5" y1={rootY + 5} x2="27.5" y2={rootY + 7} />
+                <line x1="16.5" y1={rootY + 11} x2="27.5" y2={rootY + 13} />
+                <line x1="16.5" y1={rootY + 17} x2="27.5" y2={rootY + 19} />
+                <line x1="16.5" y1={rootY + 23} x2="27.5" y2={rootY + 25} />
               </g>
             ) : toothType === 'molar' ? (
               <g>
                 <path
+                  className="odo-root-path"
                   d={
                     isUpper
-                      ? 'M 10 34 C 8 22, 9 12, 13 6 C 16 12, 17 20, 19 26 C 21 20, 23 12, 27 6 C 31 12, 32 22, 30 34 Z'
-                      : 'M 10 40 C 8 52, 9 62, 13 68 C 16 62, 17 54, 19 48 C 21 54, 23 62, 27 68 C 31 62, 32 52, 30 40 Z'
+                      ? 'M 10 38 C 7.5 25, 8.5 11, 13.5 4.5 C 16.5 10, 18.5 19, 22 25 C 25.5 19, 27.5 10, 30.5 4.5 C 35.5 11, 36.5 25, 34 38 Z'
+                      : 'M 10 40 C 7.5 53, 8.5 67, 13.5 73.5 C 16.5 68, 18.5 59, 22 53 C 25.5 59, 27.5 68, 30.5 73.5 C 35.5 67, 36.5 53, 34 40 Z'
                   }
-                  fill="#f8fafc"
-                  stroke={isSelected ? '#0b8185' : '#cbd5e1'}
-                  strokeWidth="1.3"
                 />
                 {hasRct && (
-                  <>
-                    <line x1="14" y1={isUpper ? 10 : 64} x2="17" y2={isUpper ? 34 : 40} stroke="#7c3aed" strokeWidth="2" strokeLinecap="round" />
-                    <line x1="26" y1={isUpper ? 10 : 64} x2="23" y2={isUpper ? 34 : 40} stroke="#7c3aed" strokeWidth="2" strokeLinecap="round" />
-                  </>
+                  <g className="odo-rct-canals">
+                    <path d={isUpper ? 'M 14 8 Q 14.5 22 18 36' : 'M 14 70 Q 14.5 56 18 42'} />
+                    <path d={isUpper ? 'M 30 8 Q 29.5 22 26 36' : 'M 30 70 Q 29.5 56 26 42'} />
+                  </g>
                 )}
               </g>
             ) : (
               <g>
                 <path
+                  className="odo-root-path"
                   d={
                     isUpper
-                      ? 'M 13 34 C 13 21, 16 11, 20 5 C 24 11, 27 21, 27 34 Z'
-                      : 'M 13 40 C 13 53, 16 63, 20 69 C 24 63, 27 53, 27 40 Z'
+                      ? 'M 14 38 C 13.5 24, 16.5 11, 22 4 C 27.5 11, 30.5 24, 30 38 Z'
+                      : 'M 14 40 C 13.5 54, 16.5 67, 22 74 C 27.5 67, 30.5 54, 30 40 Z'
                   }
-                  fill="#f8fafc"
-                  stroke={isSelected ? '#0b8185' : '#cbd5e1'}
-                  strokeWidth="1.3"
                 />
                 {hasRct && (
-                  <line x1="20" y1={isUpper ? 9 : 65} x2="20" y2={isUpper ? 34 : 40} stroke="#7c3aed" strokeWidth="2.2" strokeLinecap="round" />
+                  <path
+                    className="odo-rct-canals"
+                    d={isUpper ? 'M 22 8 L 22 36' : 'M 22 70 L 22 42'}
+                  />
                 )}
               </g>
             )}
           </g>
         )}
 
-        {/* Crown + 5-surface anatomical map */}
-        <g transform={`translate(5, ${crownY})`} opacity={isUnerupted ? 0.5 : 1}>
-          {/* Outer crown contour */}
-          <rect
-            x="0"
-            y="0"
-            width="30"
-            height="32"
-            rx={toothType === 'molar' ? 7 : toothType === 'premolar' ? 8 : 6}
-            fill={crownFill}
-            stroke={crownStroke}
-            strokeWidth={isSelected ? 2.2 : 1.4}
-            strokeDasharray={isMissingOrExtracted ? '3 2' : undefined}
+        {/* Crown silhouette + anatomical surface target */}
+        <g transform={`translate(6, ${crownY})`} opacity={isUnerupted ? 0.5 : 1}>
+          <path
+            d={crownPath}
+            className="odo-crown-path"
+            strokeDasharray={isMissingOrExtracted ? '3 2.5' : undefined}
           />
 
-          {/* Surface polygons (only highlighted when that surface has an active condition) */}
+          {/* Subtle enamel reflection arc */}
           {!isMissingOrExtracted && (
-            <g>
-              {/* Top surface (Buccal/Facial or Lingual) */}
+            <path
+              className="odo-crown-sheen"
+              d={isUpper ? 'M 7 5 Q 16 2.5 25 5' : 'M 7 27 Q 16 29.5 25 27'}
+            />
+          )}
+
+          {/* 5-surface clinical overlay */}
+          {!isMissingOrExtracted && (
+            <g transform="translate(1, 0)">
               <polygon
-                points="3,2 27,2 21,9 9,9"
-                fill={topColor || 'transparent'}
-                fillOpacity={topColor ? 0.85 : 0}
-                stroke="#e2e8f0"
-                strokeWidth="0.6"
+                points="4,3 26,3 20.5,9.5 9.5,9.5"
+                className="odo-mini-surf"
+                style={topColor ? { fill: topColor, fillOpacity: 0.88 } : undefined}
               />
-              {/* Bottom surface */}
               <polygon
-                points="9,23 21,23 27,30 3,30"
-                fill={bottomColor || 'transparent'}
-                fillOpacity={bottomColor ? 0.85 : 0}
-                stroke="#e2e8f0"
-                strokeWidth="0.6"
+                points="9.5,22.5 20.5,22.5 26,29 4,29"
+                className="odo-mini-surf"
+                style={bottomColor ? { fill: bottomColor, fillOpacity: 0.88 } : undefined}
               />
-              {/* Left surface (Mesial or Distal) */}
               <polygon
-                points="2,3 9,9 9,23 2,29"
-                fill={leftColor || 'transparent'}
-                fillOpacity={leftColor ? 0.85 : 0}
-                stroke="#e2e8f0"
-                strokeWidth="0.6"
+                points="3,4 9.5,9.5 9.5,22.5 3,28"
+                className="odo-mini-surf"
+                style={leftColor ? { fill: leftColor, fillOpacity: 0.88 } : undefined}
               />
-              {/* Right surface */}
               <polygon
-                points="28,3 28,29 21,23 21,9"
-                fill={rightColor || 'transparent'}
-                fillOpacity={rightColor ? 0.85 : 0}
-                stroke="#e2e8f0"
-                strokeWidth="0.6"
+                points="27,4 27,28 20.5,22.5 20.5,9.5"
+                className="odo-mini-surf"
+                style={rightColor ? { fill: rightColor, fillOpacity: 0.88 } : undefined}
               />
-              {/* Center surface (Occlusal or Incisal) */}
               <rect
-                x="9"
-                y="9"
-                width="12"
-                height="14"
-                rx="2"
-                fill={centerColor || 'transparent'}
-                fillOpacity={centerColor ? 0.88 : 0}
-                stroke="#cbd5e1"
-                strokeWidth="0.8"
+                x="9.5"
+                y="9.5"
+                width="11"
+                height="13"
+                rx="2.5"
+                className="odo-mini-surf odo-mini-surf--center"
+                style={centerColor ? { fill: centerColor, fillOpacity: 0.92 } : undefined}
               />
             </g>
           )}
 
           {/* Missing / Extracted X marker */}
           {isMissingOrExtracted && (
-            <g stroke="#64748b" strokeWidth="1.8" strokeLinecap="round">
-              <line x1="6" y1="6" x2="24" y2="26" />
-              <line x1="24" y1="6" x2="6" y2="26" />
+            <g className="odo-missing-cross">
+              <line x1="7" y1="6" x2="25" y2="26" />
+              <line x1="25" y1="6" x2="7" y2="26" />
             </g>
           )}
 
-          {/* Impacted arrow indicator */}
+          {/* Impacted indicator */}
           {isImpacted && (
-            <path d="M 8 16 L 22 16 M 18 12 L 22 16 L 18 20" stroke="#ea580c" strokeWidth="1.8" fill="none" />
+            <path d="M 8 16 L 23 16 M 19 12 L 23 16 L 19 20" className="odo-impacted-arrow" />
           )}
         </g>
 
-        {/* Planned treatment indicator badge (amber ring/dot) */}
+        {/* Treatment indicator badge */}
         {hasPlannedTreatment && (
-          <circle cx="34" cy={isUpper ? 36 : 8} r="4.5" fill="#f59e0b" stroke="#ffffff" strokeWidth="1.2" />
+          <circle cx="38" cy={isUpper ? 37 : 8} r="4.2" className="odo-badge-dot is-planned" />
         )}
-        {/* Completed treatment subtle check dot */}
         {!hasPlannedTreatment && hasCompletedTreatment && (
-          <circle cx="34" cy={isUpper ? 36 : 8} r="4" fill="#16a34a" stroke="#ffffff" strokeWidth="1.2" />
+          <circle cx="38" cy={isUpper ? 37 : 8} r="3.8" className="odo-badge-dot is-done" />
         )}
       </svg>
 

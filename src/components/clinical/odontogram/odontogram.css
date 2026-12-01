@@ -1,14 +1,61 @@
+/* =====================================================================
+   DOCMATRIX INTERACTIVE ODONTOGRAM — DUAL-THEME & RESPONSIVE WORKSPACE
+   ===================================================================== */
+
 .odo-workspace {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 18px 20px;
+  --odo-surface: var(--surface, #ffffff);
+  --odo-surface-raised: var(--surface-raised, #ffffff);
+  --odo-surface-alt: var(--surface-alt, #f8fafc);
+  --odo-line: var(--line, #e2e8f0);
+  --odo-line-strong: var(--line-strong, #cbd5e1);
+  --odo-text: var(--text, #334155);
+  --odo-text-strong: var(--text-strong, #0f172a);
+  --odo-text-muted: var(--text-muted, #64748b);
+  --odo-accent: var(--teal-primary, #0b8185);
+  --odo-accent-tint: var(--teal-tint, rgba(11, 129, 133, 0.09));
+
+  /* Anatomical Tooth SVG Tokens (Light Mode) */
+  --odo-root-fill: #f1f5f9;
+  --odo-root-stroke: #94a3b8;
+  --odo-crown-fill: #ffffff;
+  --odo-crown-stroke: #94a3b8;
+  --odo-sheen: rgba(255, 255, 255, 0.9);
+  --odo-surf-line: #cbd5e1;
+
+  background: var(--odo-surface);
+  border: 1px solid var(--odo-line);
+  border-radius: 16px;
+  padding: 20px 22px;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  color: #0f172a;
+  color: var(--odo-text-strong);
+  box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.05);
 }
 
+:root[data-theme="dark"] .odo-workspace,
+[data-theme="dark"] .odo-workspace {
+  --odo-surface: #111c1d;
+  --odo-surface-raised: #162426;
+  --odo-surface-alt: rgba(255, 255, 255, 0.035);
+  --odo-line: rgba(220, 245, 240, 0.1);
+  --odo-line-strong: rgba(220, 245, 240, 0.18);
+  --odo-text: #c0cfcc;
+  --odo-text-strong: #f0f9f8;
+  --odo-text-muted: #879a97;
+  --odo-accent: #2cbdb7;
+  --odo-accent-tint: rgba(44, 189, 183, 0.14);
+
+  /* Anatomical Tooth SVG Tokens (Dark Mode) */
+  --odo-root-fill: #1b2c2e;
+  --odo-root-stroke: #4e6968;
+  --odo-crown-fill: #203437;
+  --odo-crown-stroke: #5f7f7d;
+  --odo-sheen: rgba(255, 255, 255, 0.16);
+  --odo-surf-line: rgba(220, 245, 240, 0.2);
+}
+
+/* ── Header ─────────────────────────────────────────────────────────── */
 .odo-header {
   display: flex;
   justify-content: space-between;
@@ -16,14 +63,14 @@
   flex-wrap: wrap;
   gap: 12px;
   padding-bottom: 14px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--odo-line);
 }
 
 .odo-header-title {
   margin: 0;
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--odo-text-strong);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -32,10 +79,15 @@
 .odo-header-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 6px 14px;
   margin-top: 6px;
   font-size: 12px;
-  color: #64748b;
+  color: var(--odo-text-muted);
+}
+
+.odo-header-meta strong {
+  color: var(--odo-text);
+  font-weight: 600;
 }
 
 .odo-header-actions {
@@ -50,32 +102,45 @@
   font-weight: 600;
   padding: 4px 10px;
   border-radius: 999px;
-  background: #f0fdf4;
-  color: #166534;
-  border: 1px solid #bbf7d0;
+  background: rgba(22, 163, 74, 0.1);
+  color: #15803d;
+  border: 1px solid rgba(22, 163, 74, 0.25);
 }
 
 .odo-save-pill--dirty {
-  background: #fef3c7;
-  color: #92400e;
-  border-color: #fde68a;
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.3);
 }
 
+:root[data-theme="dark"] .odo-save-pill {
+  color: #4ade80;
+  background: rgba(74, 222, 128, 0.12);
+  border-color: rgba(74, 222, 128, 0.3);
+}
+
+:root[data-theme="dark"] .odo-save-pill--dirty {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.3);
+}
+
+/* ── Sub-navigation & Toolbar ───────────────────────────────────────── */
 .odo-subnav {
   display: flex;
   gap: 6px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--odo-line);
   padding-bottom: 10px;
   flex-wrap: wrap;
 }
 
 .odo-subnav-btn {
   padding: 7px 14px;
-  border-radius: 8px;
+  border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
-  color: #475569;
-  font-size: 13px;
+  color: var(--odo-text-muted);
+  font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
   display: inline-flex;
@@ -85,14 +150,14 @@
 }
 
 .odo-subnav-btn:hover {
-  background: #f8fafc;
-  color: #0f172a;
+  background: var(--odo-surface-alt);
+  color: var(--odo-text-strong);
 }
 
 .odo-subnav-btn--active {
-  background: #f0fdfa;
-  color: #0b8185;
-  border-color: #99f6e4;
+  background: var(--odo-accent-tint);
+  color: var(--odo-accent);
+  border-color: rgba(11, 129, 133, 0.25);
 }
 
 .odo-toolbar {
@@ -101,67 +166,108 @@
   gap: 10px;
   align-items: center;
   justify-content: space-between;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 10px 12px;
+  background: var(--odo-surface-alt);
+  border: 1px solid var(--odo-line);
+  border-radius: 12px;
+  padding: 8px 12px;
 }
 
 .odo-toolbar-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 
 .odo-seg-btn {
-  padding: 5px 10px;
-  border-radius: 6px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #334155;
+  padding: 5px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--odo-line-strong);
+  background: var(--odo-surface-raised);
+  color: var(--odo-text);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.odo-seg-btn:hover {
+  border-color: var(--odo-accent);
+  color: var(--odo-accent);
 }
 
 .odo-seg-btn--active {
-  background: #0b8185;
+  background: var(--odo-accent);
   color: #ffffff;
-  border-color: #0b8185;
+  border-color: var(--odo-accent);
+  box-shadow: 0 2px 6px rgba(11, 129, 133, 0.24);
+}
+
+.odo-seg-btn--active:hover {
+  color: #ffffff;
 }
 
 .odo-search-input {
   padding: 5px 10px;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
+  border: 1px solid var(--odo-line-strong);
+  border-radius: 8px;
   font-size: 12px;
   width: 120px;
-  background: #ffffff;
+  background: var(--odo-surface-raised);
+  color: var(--odo-text-strong);
+  outline: none;
 }
 
+.odo-search-input:focus {
+  border-color: var(--odo-accent);
+}
+
+/* ── Main 2-Column Odontogram Grid ──────────────────────────────────── */
 .odo-main-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.65fr) minmax(310px, 1fr);
+  grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
   gap: 16px;
   align-items: start;
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1100px) {
   .odo-main-grid {
     grid-template-columns: 1fr;
   }
 }
 
+/* ── Chart Card & Responsive 16-Tooth Arch Grid ─────────────────────── */
 .odo-chart-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
+  background: var(--odo-surface-raised);
+  border: 1px solid var(--odo-line);
+  border-radius: 14px;
   padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 14px;
   overflow-x: auto;
+}
+
+.odo-empty-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--odo-accent-tint);
+  border: 1px solid rgba(11, 129, 133, 0.22);
+  color: var(--odo-text);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.odo-empty-banner strong {
+  color: var(--odo-text-strong);
+}
+
+.odo-empty-banner-icon {
+  color: var(--odo-accent);
+  flex-shrink: 0;
 }
 
 .odo-arch-section {
@@ -174,114 +280,450 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: #64748b;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.odo-arch-row {
-  display: flex;
+.odo-quad-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--odo-text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.odo-quad-pill:hover {
+  background: var(--odo-accent-tint);
+  border-color: rgba(11, 129, 133, 0.22);
+  color: var(--odo-accent);
+}
+
+.odo-quad-code {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  min-width: 640px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--odo-surface-alt);
+  border: 1px solid var(--odo-line);
+  color: var(--odo-accent);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+/* Fluid Grid Row: ALL 16 adult teeth fit cleanly without clipping 18 / 28 / 48 / 38 */
+.odo-arch-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 10px minmax(0, 1fr);
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+}
+
+.odo-arch-row--primary {
+  max-width: 78%;
+  margin: 0 auto;
 }
 
 .odo-quadrant {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 2px;
+  align-items: end;
+}
+
+.odo-quadrant--primary {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+
+@media (max-width: 640px) {
+  .odo-arch-row {
+    min-width: 560px;
+  }
+  .odo-arch-row--primary {
+    max-width: 100%;
+    min-width: 400px;
+  }
 }
 
 .odo-midline {
   width: 2px;
-  height: 74px;
-  background: #cbd5e1;
-  margin: 0 6px;
+  height: 82px;
+  margin: 0 auto;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--odo-line-strong) 20%,
+    var(--odo-line-strong) 80%,
+    transparent
+  );
   border-radius: 2px;
 }
 
-.odo-jaw-divider {
-  border: none;
-  border-top: 1.5px dashed #cbd5e1;
-  margin: 2px 0;
+.odo-occlusal-plane {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 2px;
+  user-select: none;
 }
 
+.odo-plane-line {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--odo-line), var(--odo-line-strong), var(--odo-line));
+}
+
+.odo-plane-side {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--odo-text-muted);
+}
+
+.odo-plane-center {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--odo-surface-alt);
+  border: 1px solid var(--odo-line);
+  color: var(--odo-text-muted);
+}
+
+/* ── Individual Anatomical Tooth Tile & SVG Art ─────────────────────── */
 .odo-tooth-btn {
+  width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 4px 2px;
-  border-radius: 8px;
+  gap: 3px;
+  padding: 5px 1px;
+  border-radius: 10px;
   border: 1.5px solid transparent;
   background: transparent;
   cursor: pointer;
-  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .odo-tooth-btn:hover {
-  background: #f0fdfa;
-  border-color: #99f6e4;
-  transform: translateY(-1px);
+  background: var(--odo-accent-tint);
+  border-color: rgba(11, 129, 133, 0.28);
+  transform: translateY(-2px);
 }
 
 .odo-tooth-btn--selected {
-  background: #ecfeff;
-  border-color: #0b8185;
-  box-shadow: 0 0 0 2px rgba(11, 129, 133, 0.15);
+  background: var(--odo-accent-tint);
+  border-color: var(--odo-accent);
+  box-shadow: 0 4px 12px -2px rgba(11, 129, 133, 0.24), inset 0 0 0 1px rgba(11, 129, 133, 0.15);
+  transform: translateY(-2px);
 }
 
 .odo-tooth-btn--missing {
-  opacity: 0.72;
+  opacity: 0.68;
 }
 
 .odo-tooth-num {
   font-size: 11px;
   font-weight: 700;
-  color: #334155;
+  font-variant-numeric: tabular-nums;
+  color: var(--odo-text);
   line-height: 1;
 }
 
+.odo-tooth-btn--selected .odo-tooth-num {
+  color: var(--odo-accent);
+  font-weight: 800;
+}
+
+.odo-tooth-svg {
+  width: 100%;
+  max-width: 40px;
+  height: auto;
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 1px 1.5px rgba(15, 23, 42, 0.05));
+}
+
+.odo-tooth-svg--premolar {
+  max-width: 36px;
+}
+
+.odo-tooth-svg--canine,
+.odo-tooth-svg--incisor {
+  max-width: 33px;
+}
+
+.odo-tooth-btn--primary .odo-tooth-svg {
+  max-width: 35px;
+}
+
+.odo-root-path {
+  fill: var(--odo-root-fill);
+  stroke: var(--odo-root-stroke);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+  transition: stroke 0.15s ease;
+}
+
+.odo-crown-path {
+  fill: var(--odo-crown-fill);
+  stroke: var(--odo-crown-stroke);
+  stroke-width: 1.45;
+  stroke-linejoin: round;
+  transition: fill 0.15s ease, stroke 0.15s ease;
+}
+
+.odo-crown-sheen {
+  fill: none;
+  stroke: var(--odo-sheen);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.odo-mini-surf {
+  fill: transparent;
+  stroke: var(--odo-surf-line);
+  stroke-width: 0.65;
+  transition: fill 0.15s ease;
+}
+
+.odo-mini-surf--center {
+  stroke-width: 0.8;
+}
+
+/* Tooth clinical state themes */
+.odo-tooth-btn.is-healthy .odo-crown-path {
+  fill: rgba(22, 163, 74, 0.1);
+  stroke: #16a34a;
+}
+
+.odo-tooth-btn.is-crown .odo-crown-path {
+  fill: rgba(245, 158, 11, 0.18);
+  stroke: #d97706;
+}
+
+.odo-tooth-btn.is-missing .odo-crown-path {
+  fill: var(--odo-surface-alt);
+  stroke: var(--odo-text-muted);
+}
+
+.odo-tooth-btn--selected .odo-crown-path,
+.odo-tooth-btn--selected .odo-root-path {
+  stroke: var(--odo-accent);
+}
+
+.odo-tooth-btn--selected .odo-crown-path {
+  stroke-width: 2;
+}
+
+.odo-implant-fixture rect {
+  fill: rgba(13, 148, 136, 0.18);
+  stroke: #0d9488;
+  stroke-width: 1.4;
+}
+
+.odo-implant-fixture line {
+  stroke: #0d9488;
+  stroke-width: 1.15;
+}
+
+.odo-rct-canals {
+  fill: none;
+  stroke: #7c3aed;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.odo-missing-cross line {
+  stroke: var(--odo-text-muted);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.odo-impacted-arrow {
+  fill: none;
+  stroke: #ea580c;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+
+.odo-badge-dot {
+  stroke: var(--odo-surface-raised);
+  stroke-width: 1.4;
+}
+
+.odo-badge-dot.is-planned {
+  fill: #f59e0b;
+}
+
+.odo-badge-dot.is-done {
+  fill: #16a34a;
+}
+
+/* ── Condition Legend Bar ───────────────────────────────────────────── */
 .odo-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  padding-top: 10px;
-  border-top: 1px solid #f1f5f9;
-  font-size: 11.5px;
-  color: #475569;
+  gap: 6px 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--odo-line);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--odo-text-muted);
 }
 
 .odo-legend-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--odo-surface-alt);
+  border: 1px solid var(--odo-line);
 }
 
 .odo-legend-dot {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   display: inline-block;
+  flex-shrink: 0;
 }
 
+/* ── Right Tooth Details Inspector Panel ────────────────────────────── */
 .odo-detail-panel {
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  padding: 16px;
+  background: var(--odo-surface-alt);
+  border: 1px solid var(--odo-line);
+  border-radius: 14px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+}
+
+@media (min-width: 1101px) {
+  .odo-detail-panel {
+    position: sticky;
+    top: 84px;
+  }
+}
+
+.odo-detail-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 18px;
+}
+
+.odo-detail-empty-icon {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--odo-accent-tint);
+  color: var(--odo-accent);
+  margin-bottom: 2px;
+}
+
+.odo-detail-empty strong {
+  font-size: 14px;
+  color: var(--odo-text-strong);
+}
+
+.odo-detail-empty p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--odo-text-muted);
+}
+
+.odo-detail-empty kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--odo-line-strong);
+  background: var(--odo-surface-raised);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.odo-selected-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--odo-surface-raised);
+  border: 1px solid var(--odo-line);
+}
+
+.odo-selected-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--odo-accent);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 3px 8px rgba(11, 129, 133, 0.25);
+}
+
+.odo-selected-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.odo-selected-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--odo-text-strong);
+  line-height: 1.25;
+}
+
+.odo-selected-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--odo-text-muted);
+}
+
+.odo-type-tag {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--odo-accent-tint);
+  color: var(--odo-accent);
+  font-weight: 700;
+  text-transform: capitalize;
+  font-size: 10.5px;
 }
 
 .odo-panel-section {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
+  background: var(--odo-surface-raised);
+  border: 1px solid var(--odo-line);
+  border-radius: 12px;
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -290,11 +732,14 @@
 
 .odo-panel-section h4 {
   margin: 0;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--odo-text-strong);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
 }
 
+/* ── 5-Surface Crown Target ─────────────────────────────────────────── */
 .odo-surface-selector {
   display: flex;
   align-items: center;
@@ -306,30 +751,38 @@
   flex-shrink: 0;
 }
 
+.odo-surf-frame {
+  fill: var(--odo-surface-alt);
+  stroke: var(--odo-line);
+  stroke-width: 1.2;
+}
+
 .odo-surf-poly {
-  fill: #f8fafc;
-  stroke: #94a3b8;
-  stroke-width: 1.5;
+  fill: var(--odo-surface-raised);
+  stroke: var(--odo-line-strong);
+  stroke-width: 1.35;
   cursor: pointer;
-  transition: fill 0.14s ease;
+  transition: fill 0.14s ease, stroke 0.14s ease;
 }
 
 .odo-surf-poly:hover {
-  fill: #ccfbf1;
+  fill: var(--odo-accent-tint);
+  stroke: var(--odo-accent);
 }
 
 .odo-surf-poly--active {
-  fill: #0b8185;
-  stroke: #0f766e;
+  fill: var(--odo-accent);
+  stroke: var(--odo-accent);
 }
 
 .odo-surf-label {
-  font-size: 11px;
-  font-weight: 700;
-  fill: #334155;
+  font-size: 10.5px;
+  font-weight: 800;
+  fill: var(--odo-text);
+  transition: fill 0.14s ease;
 }
 
-.odo-surf-poly--active + .odo-surf-label {
+.odo-surf-label.is-active {
   fill: #ffffff;
 }
 
@@ -341,21 +794,45 @@
 }
 
 .odo-surf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   padding: 4px 8px;
-  border-radius: 6px;
-  border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #334155;
+  border-radius: 7px;
+  border: 1px solid var(--odo-line-strong);
+  background: var(--odo-surface-raised);
+  color: var(--odo-text);
   font-size: 11.5px;
+  font-weight: 600;
   cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.odo-surf-pill:hover {
+  border-color: var(--odo-accent);
+  color: var(--odo-accent);
+}
+
+.odo-surf-pill-code {
+  font-weight: 800;
+  color: var(--odo-accent);
 }
 
 .odo-surf-pill--active {
-  background: #0b8185;
+  background: var(--odo-accent);
   color: #ffffff;
-  border-color: #0b8185;
+  border-color: var(--odo-accent);
 }
 
+.odo-surf-pill--active .odo-surf-pill-code {
+  color: #ffffff;
+}
+
+.odo-surf-pill--active:hover {
+  color: #ffffff;
+}
+
+/* ── Condition & Treatment Cards ────────────────────────────────────── */
 .odo-badge {
   display: inline-flex;
   align-items: center;
@@ -366,24 +843,25 @@
 }
 
 .odo-item-card {
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  padding: 9px 10px;
-  background: #ffffff;
+  border: 1px solid var(--odo-line);
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: var(--odo-surface-alt);
   display: flex;
   flex-direction: column;
   gap: 4px;
   font-size: 12px;
+  color: var(--odo-text);
 }
 
 .odo-empty-state {
   text-align: center;
   padding: 22px 16px;
-  color: #64748b;
+  color: var(--odo-text-muted);
   font-size: 13px;
-  background: #f8fafc;
-  border: 1px dashed #cbd5e1;
-  border-radius: 10px;
+  background: var(--odo-surface-alt);
+  border: 1px dashed var(--odo-line-strong);
+  border-radius: 12px;
 }
 
 .odo-perio-grid {

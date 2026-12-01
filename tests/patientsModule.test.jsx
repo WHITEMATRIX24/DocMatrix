@@ -118,10 +118,9 @@ describe('Patients Module Refactoring & Clinical Centralization', () => {
     expect(screen.getByRole('button', { name: /Edit Patient/i })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Book Appointment/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Record Consultation/i })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Tooth Chart/i })).toBeInTheDocument()
 
     // Main record tabs
-    const tabs = ['Overview', 'Medical History', 'Clinical', 'Billing', 'Documents', 'Activity']
+    const tabs = ['Overview', 'Medical History', 'Clinical', 'Dental Chart / Odontogram', 'Billing', 'Documents', 'Activity']
     for (const tab of tabs) {
       expect(screen.getByRole('button', { name: new RegExp(tab, 'i') })).toBeInTheDocument()
     }
