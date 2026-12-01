@@ -15,8 +15,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci --ignore-scripts
-      - run: npm ci --ignore-scripts
+      - run: npm ci --ignore-scripts --include=optional
+      - run: npm ci --ignore-scripts --include=optional
         working-directory: backend
       - run: npm audit --audit-level=low
       - run: npm audit --audit-level=low
