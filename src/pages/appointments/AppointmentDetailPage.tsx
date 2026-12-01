@@ -504,6 +504,14 @@ export const AppointmentDetailPage: React.FC = () => {
       <div className="appointment-action-controls">
         {appointment.status === 'completed' && canClinic(getPermissionUser(), 'appointment.schedule') && <Link className="btn-appt-action" to={`/appointments/new?patientId=${encodeURIComponent(appointment.patientId)}&revisitOfId=${encodeURIComponent(appointment.backendId || appointment.id)}`}>Book Revisit</Link>}
         {appointment.revisitOfId && <Link to={`/appointments/${appointment.revisitOfId}`}>Previous visit</Link>}
+        <Link
+          className="btn-appt-action"
+          to={`/patients/${encodeURIComponent(patient.id)}?tab=odontogram&appointmentId=${encodeURIComponent(appointment.backendId || appointment.id)}`}
+          data-testid="appt-open-odontogram-link"
+        >
+          <Stethoscope size={15} />
+          <span>Dental Chart / Odontogram</span>
+        </Link>
         <button
           type="button"
           className="btn-appt-action btn-appt-materials"

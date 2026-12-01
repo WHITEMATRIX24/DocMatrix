@@ -5,7 +5,9 @@ import {
   Controller,
   Delete,
   Get,
+  Optional,
   Param,
+  ParseIntPipe,
   Patch,
   Post,
   Put,
@@ -17,6 +19,15 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ClinicalService } from './clinical.service.js';
+import { OdontogramService } from './odontogram.service.js';
+import {
+  AddOdontogramConditionDto,
+  AddOdontogramTreatmentDto,
+  SavePeriodontalEntryDto,
+  UpdateOdontogramConditionDto,
+  UpdateOdontogramTreatmentDto,
+  UpsertOdontogramDto,
+} from './dto/odontogram.dto.js';
 import {
   SaveToothConditionDto,
   BatchSaveToothConditionsDto,
@@ -44,7 +55,10 @@ import type { Response } from 'express';
 @UseGuards(JwtAuthGuard, TenantGuard)
 @Controller()
 export class ClinicalController {
-  constructor(private clinicalService: ClinicalService) {}
+  constructor(
+    private clinicalService: ClinicalService,
+    @Optional() private odontogramService?: OdontogramService,
+  ) {}
 
   // -------------------------------------------------------------------------
   // CLINIC-LEVEL BULK / SYNC ENDPOINTS
@@ -142,6 +156,115 @@ export class ClinicalController {
     @Body() dto: BatchSaveToothConditionsDto,
   ) {
     return this.clinicalService.batchSaveToothChart(user.clinicId!, patientId, dto, user);
+  }
+
+  // -------------------------------------------------------------------------
+  // 1B. COMPREHENSIVE PATIENT-SPECIFIC ODONTOGRAM & PERIODONTAL ENDPOINTS
+  // -------------------------------------------------------------------------
+
+  @Get('patients/:patientId/odontogram')
+  @RequireOperation('clinical.read')
+  async getOdontogram(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('patientId') patientId: string,
+  ) {
+    return this.odontogramService!.getOdontogram(user.clinicId!, patientId);
+  }
+
+  @Post('patients/:patientId/odontogram')
+  @RequireOperation('clinical.write')
+  async upsertOdontogram(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('patientId') patientId: string,
+    @Body() dto: UpsertOdontogramDto,
+  ) {
+    return this.odontogramService!.upsertOdontogram(user.clinicId!, patientId, dto, user);
+  }
+
+  @Get('patients/:patientId/odontogram/history')
+  @RequireOperation('clinical.read')
+  async getOdontogramHistory(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('patientId') patientId: string,
+    @Query('toothNumber') toothNumber?: string,
+  ) {
+    const parsedTooth = toothNumber ? Number(toothNumber) : undefined;
+    return this.odontogramService!.getHistory(
+      user.clinicId!,
+      patientId,
+      Number.isInteger(parsedTooth) ? parsedTooth : undefined,
+    );
+  }
+
+  @Get('patients/:patientId/odontogram/teeth/:toothNumber')
+  @RequireOperation('clinical.read')
+  async getOdontogramTooth(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('patientId') patientId: string,
+    @Param('toothNumber', ParseIntPipe) toothNumber: number,
+  ) {
+    return this.odontogramService!.getToothDetails(user.clinicId!, patientId, toothNumber);
+  }
+
+  @Post('patients/:patientId/odontogram/conditions')
+  @RequireOperation('clinical.write')
+  async addOdontogramCondition(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('patientId') patientId: string,
+    @Body() dto: AddOdontogramConditionDto,
+  ) {
+    return this.odontogramService!.addCondition(user.clinicId!, patientId, dto, user);
+  }
+
+  @Patch('patients/:patientId/odontogram/conditions/:conditionId')
+  @RequireOperation('clinical.write')
+  async updateOdontogramCondition(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('patientId') patientId: string,
+    @Param('conditionId') conditionId: string,
+    @Body() dto: UpdateOdontogramConditionDto,
+  ) {
+    return this.odontogramService!.updateCondition(user.clinicId!, patientId, conditionId, dto, user);
+  }
+
+  @Get('patients/:patientId/odontogram/treatments')
+  @RequireOperation('clinical.read')
+  async getOdontogramTreatments(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('patientId') patientId: string,
+  ) {
+    return this.odontogramService!.getTreatments(user.clinicId!, patientId);
+  }
+
+  @Post('patients/:patientId/odontogram/treatments')
+  @RequireOperation('clinical.write')
+  async addOdontogramTreatment(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('patientId') patientId: string,
+    @Body() dto: AddOdontogramTreatmentDto,
+  ) {
+    return this.odontogramService!.addTreatment(user.clinicId!, patientId, dto, user);
+  }
+
+  @Patch('patients/:patientId/odontogram/treatments/:treatmentId')
+  @RequireOperation('clinical.write')
+  async updateOdontogramTreatment(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('patientId') patientId: string,
+    @Param('treatmentId') treatmentId: string,
+    @Body() dto: UpdateOdontogramTreatmentDto,
+  ) {
+    return this.odontogramService!.updateTreatment(user.clinicId!, patientId, treatmentId, dto, user);
+  }
+
+  @Post('patients/:patientId/odontogram/periodontal')
+  @RequireOperation('clinical.write')
+  async savePeriodontalEntry(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('patientId') patientId: string,
+    @Body() dto: SavePeriodontalEntryDto,
+  ) {
+    return this.odontogramService!.savePeriodontalEntry(user.clinicId!, patientId, dto, user);
   }
 
   // -------------------------------------------------------------------------

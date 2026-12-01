@@ -166,6 +166,7 @@ model Clinic {
   patients        Patient[]
   appointments    Appointment[]
   toothConditions ToothCondition[]
+  odontograms     PatientOdontogram[]
   documents       PatientDocument[]
   consents        PatientConsent[]
   consentTemplates ConsentTemplate[]
@@ -298,6 +299,7 @@ model Patient {
   clinic          Clinic           @relation(fields: [clinicId], references: [id], onDelete: Restrict)
   appointments    Appointment[]
   toothConditions ToothCondition[]
+  odontograms     PatientOdontogram[]
   documents       PatientDocument[]
   consents        PatientConsent[]
   prescriptions   Prescription[]
@@ -383,6 +385,145 @@ model ToothCondition {
 
   @@unique([clinicId, patientId, toothNumber])
   @@index([clinicId, patientId])
+}
+
+// ------------------------------------------
+// Comprehensive Patient-Specific Odontogram & Periodontal Models
+// ------------------------------------------
+
+model PatientOdontogram {
+  id                 String   @id @default(uuid())
+  clinicId           String
+  patientId          String
+  dentitionType      String   @default("PERMANENT") // 'PERMANENT' | 'PRIMARY' | 'MIXED'
+  lastExaminedAt     DateTime?
+  treatingDoctorId   String?
+  treatingDoctorName String?
+  notes              String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  clinic        Clinic                @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+  patient       Patient               @relation(fields: [patientId, clinicId], references: [id, clinicId], onDelete: Restrict)
+  conditions    OdontogramCondition[]
+  treatments    OdontogramTreatment[]
+  histories     OdontogramHistory[]
+  periodontal   PeriodontalEntry[]
+
+  @@unique([clinicId, patientId])
+  @@unique([id, clinicId])
+  @@index([clinicId, updatedAt])
+}
+
+model OdontogramCondition {
+  id              String   @id @default(uuid())
+  clinicId        String
+  odontogramId    String
+  patientId       String
+  toothNumber     Int      // FDI 11-48 (permanent), 51-85 (primary)
+  toothType       String   // 'molar' | 'premolar' | 'canine' | 'incisor'
+  conditionCode   String   // e.g., 'CARIES', 'CROWN', 'RCT', 'MISSING', 'IMPLANT'
+  conditionName   String
+  category        String   @default("Pathology")
+  surfaces        String[] // ['M','D','B','L','O'] or ['M','D','F','L','I'] or ['WHOLE']
+  clinicalState   String   @default("EXISTING") // 'EXISTING' | 'PLANNED' | 'COMPLETED'
+  status          String   @default("ACTIVE") // 'ACTIVE' | 'RESOLVED' | 'ARCHIVED'
+  severity        String?
+  colorHex        String?
+  notes           String?
+  appointmentId   String?
+  diagnosedById   String?
+  diagnosedByName String?
+  diagnosedAt     DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  odontogram PatientOdontogram @relation(fields: [odontogramId], references: [id], onDelete: Cascade)
+
+  @@unique([id, clinicId])
+  @@index([clinicId, odontogramId, toothNumber])
+  @@index([clinicId, patientId, status])
+}
+
+model OdontogramTreatment {
+  id              String    @id @default(uuid())
+  clinicId        String
+  odontogramId    String
+  patientId       String
+  toothNumber     Int
+  surfaces        String[]
+  treatmentPlanId String?
+  appointmentId   String?
+  invoiceId       String?
+  procedureCode   String?
+  procedureName   String
+  category        String?
+  priority        String    @default("MEDIUM") // 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT'
+  estimatedCost   Decimal   @default(0.00) @db.Decimal(10, 2)
+  treatmentStatus String    @default("PLANNED") // 'PLANNED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED'
+  plannedDate     DateTime?
+  completedDate   DateTime?
+  performedById   String?
+  performedByName String?
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  odontogram PatientOdontogram @relation(fields: [odontogramId], references: [id], onDelete: Cascade)
+
+  @@unique([id, clinicId])
+  @@index([clinicId, odontogramId, toothNumber])
+  @@index([clinicId, patientId, treatmentStatus])
+  @@index([clinicId, invoiceId])
+}
+
+model OdontogramHistory {
+  id            String   @id @default(uuid())
+  clinicId      String
+  odontogramId  String
+  patientId     String
+  toothNumber   Int?
+  surfaces      String[]
+  action        String   // 'CONDITION_ADDED' | 'CONDITION_UPDATED' | 'CONDITION_ARCHIVED' | 'TREATMENT_PLANNED' | 'TREATMENT_UPDATED' | 'TREATMENT_COMPLETED' | 'TREATMENT_BILLED' | 'PERIODONTAL_RECORDED' | 'CHART_UPDATED'
+  previousValue Json?
+  newValue      Json?
+  appointmentId String?
+  treatmentId   String?
+  changedById   String?
+  changedByName String?
+  notes         String?
+  changedAt     DateTime @default(now())
+
+  odontogram PatientOdontogram @relation(fields: [odontogramId], references: [id], onDelete: Cascade)
+
+  @@index([clinicId, odontogramId, changedAt])
+  @@index([clinicId, patientId, toothNumber])
+}
+
+model PeriodontalEntry {
+  id                String   @id @default(uuid())
+  clinicId          String
+  odontogramId      String
+  patientId         String
+  toothNumber       Int
+  pocketDepths      Json?    // { mb, b, db, ml, l, dl } in mm
+  gingivalMargins   Json?    // { mb, b, db, ml, l, dl } in mm
+  cal               Json?    // clinical attachment loss in mm
+  bleedingOnProbing Boolean  @default(false)
+  recession         Int?
+  mobility          Int?     // 0, 1, 2, 3
+  furcation         Int?     // 0, 1, 2, 3
+  plaque            Boolean  @default(false)
+  calculus          Boolean  @default(false)
+  notes             String?
+  recordedById      String?
+  recordedByName    String?
+  recordedAt        DateTime @default(now())
+
+  odontogram PatientOdontogram @relation(fields: [odontogramId], references: [id], onDelete: Cascade)
+
+  @@index([clinicId, odontogramId, toothNumber])
+  @@index([clinicId, patientId, recordedAt])
 }
 
 // ------------------------------------------

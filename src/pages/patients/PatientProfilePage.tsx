@@ -63,6 +63,7 @@ import { TreatmentPlanModal } from '@/components/clinical/TreatmentPlanModal'
 import { TreatmentPlanDetailsModal } from '@/components/clinical/TreatmentPlanDetailsModal'
 import { TreatmentPlanPrintModal } from '@/components/clinical/TreatmentPlanPrintModal'
 import { ConsentDocumentModal } from '@/components/clinical/ConsentDocumentModal'
+import { OdontogramWorkspace } from '@/components/clinical/odontogram/OdontogramWorkspace'
 import {
   DEFAULT_FRONTEND_CONSENT_TEMPLATES,
   downloadConsentPdfFromBackend,
@@ -80,7 +81,7 @@ import '@/pages/clinical/prescriptions.css'
 import '@/pages/clinical/clinicalNotes.css'
 import '@/pages/clinical/treatmentPlans.css'
 
-type MainTabKey = 'overview' | 'medical' | 'clinical' | 'billing' | 'documents' | 'activity'
+type MainTabKey = 'overview' | 'medical' | 'clinical' | 'odontogram' | 'billing' | 'documents' | 'activity'
 type ClinicalSubTabKey = 'prescriptions' | 'notes' | 'plans'
 type DocumentsSubTabKey = 'documents' | 'consents'
 
@@ -88,6 +89,7 @@ type TabKey =
   | 'overview'
   | 'medical'
   | 'clinical'
+  | 'odontogram'
   | 'timeline'
   | 'activity'
   | 'billing'
@@ -100,6 +102,7 @@ const TAB_KEYS: TabKey[] = [
   'overview',
   'medical',
   'clinical',
+  'odontogram',
   'timeline',
   'activity',
   'billing',
@@ -277,6 +280,7 @@ export const PatientProfilePage: React.FC = () => {
     if (rawTab === 'timeline' || rawTab === 'activity') {
       return 'activity'
     }
+    if (rawTab === 'odontogram') return 'odontogram'
     if (rawTab === 'medical') return 'medical'
     if (rawTab === 'billing') return 'billing'
     return 'overview'
@@ -1126,6 +1130,16 @@ export const PatientProfilePage: React.FC = () => {
           )}
         </button>
 
+        <button
+          type="button"
+          className={`pat-tab-btn ${activeMainTab === 'odontogram' ? 'is-active' : ''}`}
+          onClick={() => setTab('odontogram')}
+          data-testid="tab-odontogram"
+        >
+          <Layers size={15} />
+          <span>Dental Chart / Odontogram</span>
+        </button>
+
         {tabAllowed('billing') && (<button
           type="button"
           className={`pat-tab-btn ${activeMainTab === 'billing' ? 'is-active' : ''}`}
@@ -1898,6 +1912,14 @@ export const PatientProfilePage: React.FC = () => {
               </div>
             )}
           </div>
+        )}
+
+        {activeMainTab === 'odontogram' && (
+          <OdontogramWorkspace
+            patient={patient}
+            appointmentId={searchParams.get('appointmentId') || undefined}
+            onOpenTreatmentPlans={() => setTab('plans')}
+          />
         )}
 
         {/* TAB 5: DOCUMENTS (X-rays & Documents, Consent Records) */}
