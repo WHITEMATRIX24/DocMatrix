@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useClinicData, retrySync, dismissSyncError, isDemoSession } from '@/services/clinicStore'
 import { useAdaptiveInventory } from '@/services/adaptiveInventoryStore'
+import { localDate } from '@/pages/billing/BillingShared'
 
 function SyncStatusIndicator() {
   const { syncStatus, syncError } = useClinicData()
@@ -175,7 +176,7 @@ export default function StaffPortal({
   const [currentTime, setCurrentTime] = useState('11:20 AM')
 
   const isDemo = isDemoSession()
-  const { patients = [], syncStatus, syncError } = useClinicData() || {}
+  const { patients = [], appointments = [], syncStatus, syncError } = useClinicData() || {}
   const { items: inventoryItems = [] } = useAdaptiveInventory()
 
   const headerMatchedPatients = useMemo(() => {
@@ -200,13 +201,27 @@ export default function StaffPortal({
       return NOTIFICATIONS
     }
     const notifs = []
-    const allergyPatients = (Array.isArray(patients) ? patients : []).filter((p) => p.allergies === 'yes' || p.conditions === 'yes')
+    const today = localDate()
+    const patientsWithApptToday = new Set(
+      (Array.isArray(appointments) ? appointments : [])
+        .filter((a) => a.date === today && a.status !== 'cancelled' && a.status !== 'no-show')
+        .map((a) => String(a.patientId || '').toLowerCase())
+        .filter(Boolean)
+    )
+    const allergyPatients = (Array.isArray(patients) ? patients : []).filter((p) => {
+      const hasAlert = p.allergies === 'yes' || p.conditions === 'yes' || p.medications === 'yes'
+      if (!hasAlert) return false
+      const pid = String(p.id || '').toLowerCase()
+      const bid = String(p.backendId || '').toLowerCase()
+      const pcode = String(p.patientCode || '').toLowerCase()
+      return (pid && patientsWithApptToday.has(pid)) || (bid && patientsWithApptToday.has(bid)) || (pcode && patientsWithApptToday.has(pcode))
+    })
     for (const p of allergyPatients.slice(0, 3)) {
       notifs.push({
         tone: 'red',
         icon: CircleAlert,
         title: `Medical Alert: ${p.firstName} ${p.lastName}`,
-        body: p.allergiesDetails || p.conditionsDetails || 'Allergies noted in medical record.',
+        body: p.allergiesDetails || p.conditionsDetails || p.medicationsDetails || 'Medical alert noted in record.',
         time: 'Active'
       })
     }
@@ -221,7 +236,7 @@ export default function StaffPortal({
       })
     }
     return notifs
-  }, [isDemo, patients, inventoryItems])
+  }, [isDemo, patients, appointments, inventoryItems])
 
   // Close popovers on click outside or Escape
   useEffect(() => {

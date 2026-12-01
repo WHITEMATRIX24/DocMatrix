@@ -1,7 +1,7 @@
 import { browserLocalStorage, browserSessionStorage } from '@/services/browserStorage';
 import React from 'react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { billingApi } from '@/services/billingApi'
 import {
@@ -16,7 +16,6 @@ import {
 import { apiClient } from '@/services/apiClient'
 import { STORAGE_KEYS } from '@/services/authService'
 import { NewInvoicePage } from '@/pages/billing/NewInvoicePage'
-import { PaymentDialog } from '@/pages/billing/BillingShared'
 
 describe('DocMatrix — Billing Reliability & Failure Recovery Suite', () => {
   const mockUser = {
@@ -175,11 +174,9 @@ describe('DocMatrix — Billing Reliability & Failure Recovery Suite', () => {
   // -------------------------------------------------------------------------
   it('Test 4: Prevents duplicate submissions and preserves form data when backend rejects', async () => {
     let apiCallCount = 0
-    let resolveApi: any
     let rejectApi: any
 
-    const pendingPromise = new Promise((resolve, reject) => {
-      resolveApi = resolve
+    const pendingPromise = new Promise((_resolve, reject) => {
       rejectApi = reject
     })
 
@@ -222,7 +219,9 @@ describe('DocMatrix — Billing Reliability & Failure Recovery Suite', () => {
     expect(apiCallCount).toBe(1) // No duplicate API submission!
 
     // Reject the backend API call
-    rejectApi(new Error('PostgreSQL sequence allocation failed'))
+    await act(async () => {
+      rejectApi(new Error('PostgreSQL sequence allocation failed'))
+    })
 
     await waitFor(() => {
       expect(screen.getByText(/PostgreSQL sequence allocation failed/i)).toBeInTheDocument()

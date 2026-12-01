@@ -309,4 +309,112 @@ describe('ClinicalNotesService', () => {
       }),
     ).rejects.toThrow(BadRequestException);
   });
+
+  // 13. CREATE CLINICAL NOTE WITH VALID APPOINTMENT ID
+  it('creates and persists a clinical note linked to a valid appointment', async () => {
+    const mockAppt = {
+      id: 'appt-101',
+      clinicId: mockClinicId,
+      patientId: mockPatient.id,
+      visitType: 'Root Canal Treatment',
+      treatmentType: 'Root Canal Treatment',
+      status: 'IN_PROGRESS',
+    };
+    prisma.patient.findFirst.mockResolvedValue(mockPatient);
+    prisma.user.findFirst.mockResolvedValue(mockDoctorUser);
+    prisma.appointment.findFirst.mockResolvedValue(mockAppt);
+    prisma.clinicalNote.create.mockResolvedValue({
+      id: 'cn-appt-1',
+      clinicId: mockClinicId,
+      noteNumber: 'CN-1003',
+      patientId: mockPatient.id,
+      appointmentId: 'appt-101',
+      appointment: mockAppt,
+      status: 'DRAFT',
+    });
+
+    const result = await service.createClinicalNote(mockClinicId, mockDoctorUser, {
+      patientId: 'pt-1001',
+      appointmentId: 'appt-101',
+      chiefComplaint: 'Severe pain #46',
+      primaryDiagnosis: 'Irreversible Pulpitis',
+    });
+
+    expect(prisma.appointment.findFirst).toHaveBeenCalledWith({
+      where: { id: 'appt-101', clinicId: mockClinicId, patientId: mockPatient.id },
+    });
+    expect(prisma.clinicalNote.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          appointmentId: 'appt-101',
+        }),
+      }),
+    );
+    expect(result.appointmentId).toBe('appt-101');
+  });
+
+  // 14. RETRIEVE NOTES FILTERED BY APPOINTMENT ID
+  it('filters clinical notes by appointmentId in getClinicalNotes and getAppointmentClinicalNotes', async () => {
+    prisma.appointment.findFirst.mockResolvedValue({ id: 'appt-101' });
+    prisma.clinicalNote.findMany.mockResolvedValue([
+      { id: 'cn-1', clinicId: mockClinicId, appointmentId: 'appt-101' },
+    ]);
+
+    await service.getClinicalNotes(mockClinicId, { appointmentId: 'appt-101' });
+    expect(prisma.clinicalNote.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ clinicId: mockClinicId, appointmentId: 'appt-101' }),
+      }),
+    );
+
+    const byAppt = await service.getAppointmentClinicalNotes(mockClinicId, 'appt-101');
+    expect(byAppt).toHaveLength(1);
+    expect(prisma.appointment.findFirst).toHaveBeenCalledWith({
+      where: { id: 'appt-101', clinicId: mockClinicId },
+      select: { id: true },
+    });
+  });
+
+  // 15. PRESERVE APPOINTMENT ASSOCIATION ON DRAFT UPDATE (INCLUDING EMPTY STRING)
+  it('preserves existing appointmentId when updating without appointmentId or with empty string', async () => {
+    prisma.clinicalNote.findFirst.mockResolvedValue({
+      id: 'cn-1',
+      clinicId: mockClinicId,
+      status: 'DRAFT',
+      patientId: mockPatient.id,
+      appointmentId: 'appt-101',
+    });
+    prisma.clinicalNote.update.mockResolvedValue({
+      id: 'cn-1',
+      status: 'DRAFT',
+      appointmentId: 'appt-101',
+      chiefComplaint: 'Updated complaint',
+    });
+
+    await service.updateClinicalNote(mockClinicId, mockDoctorUser, 'cn-1', {
+      appointmentId: '',
+      chiefComplaint: 'Updated complaint',
+    });
+
+    const updateCall = prisma.clinicalNote.update.mock.calls[0][0];
+    expect(updateCall.data.appointment).toBeUndefined();
+  });
+
+  // 16. REJECT CROSS-PATIENT / CROSS-CLINIC APPOINTMENT ON UPDATE
+  it('throws BadRequestException when updating note with an invalid or cross-patient appointmentId', async () => {
+    prisma.clinicalNote.findFirst.mockResolvedValue({
+      id: 'cn-1',
+      clinicId: mockClinicId,
+      status: 'DRAFT',
+      patientId: mockPatient.id,
+      appointmentId: 'appt-101',
+    });
+    prisma.appointment.findFirst.mockResolvedValue(null);
+
+    await expect(
+      service.updateClinicalNote(mockClinicId, mockDoctorUser, 'cn-1', {
+        appointmentId: 'appt-other-patient',
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
 });

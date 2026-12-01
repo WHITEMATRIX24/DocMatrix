@@ -17,7 +17,15 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./tests/setup.js'],
     // backend/ has its own Jest + NestJS test setup
-    exclude: ['**/node_modules/**', '**/dist/**', 'backend/**', '_import_staff_web/**', 'audit-*/**'],
+    exclude: [
+      '**/node_modules/**',
+      '**/dist/**',
+      // Local verification artifacts can contain separate checkouts and dependencies.
+      '**/.verification/**',
+      'backend/**',
+      '_import_staff_web/**',
+      'audit-*/**'
+    ],
     testTimeout: 15000
   }
 })

@@ -174,7 +174,7 @@ export const NewPatientPage: React.FC = () => {
                 <div className="patient-intake-id"><span>Patient ID</span><strong>Assigned when registration is saved</strong><small>System generated</small></div>
                 <div className="patient-intake-grid">
                   <label className="patient-intake-field"><span>First name <b>*</b></span><input name="firstName" autoComplete="given-name" placeholder="Enter first name" required /></label>
-                  <label className="patient-intake-field"><span>Last name / surname</span><input name="lastName" autoComplete="family-name" placeholder="Enter last name" /></label>
+                  <label className="patient-intake-field"><span>Last name / surname <b>*</b></span><input name="lastName" autoComplete="family-name" placeholder="Enter last name" required /></label>
                   <div className="patient-intake-field patient-intake-field-wide"><span>Date of birth & Age <b>*</b></span><div className="patient-intake-inline-inputs">
                     <input name="dateOfBirth" type="date" aria-label="Date of birth" max={new Date().toISOString().slice(0, 10)} value={dob} onChange={handleDobChange} />
                     <input name="age" type="number" min="0" max="130" aria-label="Age in years" placeholder="Age in years" value={age} onChange={handleAgeChange} readOnly={Boolean(dob)} title={dob ? 'Age is calculated from Date of Birth' : 'Age in years'} style={dob ? { backgroundColor: 'var(--surface-subtle, #f8fafc)' } : undefined} />

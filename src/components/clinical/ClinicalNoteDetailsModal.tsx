@@ -18,6 +18,8 @@ import {
 import {
   ClinicalNoteRecord,
   addClinicalNoteAddendum,
+  useClinicData,
+  findAppointment,
 } from '../../services/clinicStore';
 import { PostTreatmentInstructionsModal } from './PostTreatmentInstructionsModal';
 import '../../pages/clinical/clinicalNotes.css';
@@ -37,8 +39,30 @@ export const ClinicalNoteDetailsModal: React.FC<ClinicalNoteDetailsModalProps> =
   onFinalize,
   onPrint,
 }) => {
+  const { appointments = [] } = useClinicData();
   const isFinal = note.status === 'FINALIZED';
   const isDraft = !isFinal;
+
+  const linkedAppointment = note.appointment;
+  const cachedAppointment = note.appointmentId ? findAppointment(appointments, note.appointmentId) : undefined;
+  const apptDate = linkedAppointment?.startTime
+    ? new Date(linkedAppointment.startTime).toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+      })
+    : linkedAppointment?.date || cachedAppointment?.date || '';
+  const apptTime = linkedAppointment?.startTime
+    ? new Date(linkedAppointment.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : linkedAppointment?.time || cachedAppointment?.time || '';
+  const apptTreatment =
+    linkedAppointment?.treatmentType ||
+    linkedAppointment?.visitType ||
+    linkedAppointment?.type ||
+    cachedAppointment?.treatmentType ||
+    cachedAppointment?.visitType ||
+    '';
+  const apptStatus = linkedAppointment?.status || cachedAppointment?.status || '';
 
   const [showInstructions, setShowInstructions] = useState(false);
   const [addendumText, setAddendumText] = useState('');
@@ -114,6 +138,21 @@ export const ClinicalNoteDetailsModal: React.FC<ClinicalNoteDetailsModalProps> =
               <p>
                 Patient: <strong>{patientName}</strong> ({patientCode}) · Doctor: <strong>{doctorName}</strong> · Date: {consultDateStr}
               </p>
+              <div style={{ marginTop: '6px', fontSize: '12px', color: 'var(--text-muted, #64748b)' }}>
+                {note.appointmentId || linkedAppointment ? (
+                  <span>
+                    Linked Appointment:{' '}
+                    <strong>
+                      {apptDate || 'Scheduled'}
+                      {apptTime ? ` at ${apptTime}` : ''}
+                    </strong>
+                    {apptTreatment ? ` · ${apptTreatment}` : ''}
+                    {apptStatus ? ` · Status: ${apptStatus}` : ''}
+                  </span>
+                ) : (
+                  <span>Unlinked Clinical Note (No appointment associated)</span>
+                )}
+              </div>
             </div>
           </div>
           <button

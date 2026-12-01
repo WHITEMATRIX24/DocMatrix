@@ -26,6 +26,7 @@ import {
   addClinicalNote,
   updateClinicalNote,
   finalizeClinicalNote,
+  fetchPatientAppointments,
   DENTAL_TREATMENTS,
 } from '../../services/clinicStore';
 import { useBillingData } from '../../services/billingStore';
@@ -201,6 +202,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
 interface ClinicalNoteModalProps {
   initialNote?: ClinicalNoteRecord | null;
   defaultPatientId?: string;
+  defaultAppointmentId?: string;
   onClose: () => void;
   onSaved: (note: ClinicalNoteRecord) => void;
   isPage?: boolean;
@@ -582,11 +584,12 @@ export function getRecommendedMaterials(procedureName?: string): string[] {
 export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
   initialNote,
   defaultPatientId,
+  defaultAppointmentId,
   onClose,
   onSaved,
   isPage = false,
 }) => {
-  const { patients = [] } = useClinicData();
+  const { patients = [], appointments = [] } = useClinicData();
   const currentUser = getCurrentUser();
 
   // Selected patient
@@ -603,6 +606,21 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
       return defaultPatientId;
     }
     return patients[0]?.backendId || patients[0]?.id || '';
+  });
+
+  // Linked appointment (explicitly empty unless editing an existing linked note or opened from an appointment)
+  const [selectedAppointmentId, setSelectedAppointmentId] = useState<string>(() => {
+    if (initialNote?.appointmentId) return initialNote.appointmentId;
+    if (initialNote?.appointment?.id) return initialNote.appointment.id;
+    if (defaultAppointmentId) {
+      const apptMatch = appointments.find(
+        (a) =>
+          a.id.toLowerCase() === defaultAppointmentId.toLowerCase() ||
+          (a.backendId && a.backendId.toLowerCase() === defaultAppointmentId.toLowerCase())
+      );
+      return apptMatch?.backendId || apptMatch?.id || defaultAppointmentId;
+    }
+    return '';
   });
 
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
@@ -715,7 +733,66 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
   const [confirmFinalizeOpen, setConfirmFinalizeOpen] = useState(false);
   const [patientDropdownOpen, setPatientDropdownOpen] = useState(false);
   const [consultTypeDropdownOpen, setConsultTypeDropdownOpen] = useState(false);
-  const isConsultationSectionActive = patientDropdownOpen || consultTypeDropdownOpen;
+  const [appointmentDropdownOpen, setAppointmentDropdownOpen] = useState(false);
+  const isConsultationSectionActive = patientDropdownOpen || consultTypeDropdownOpen || appointmentDropdownOpen;
+
+  const patientAppointments = useMemo(() => {
+    const pid = (activePatient?.id || '').toLowerCase();
+    const pBackendId = (activePatient?.backendId || '').toLowerCase();
+    const selId = selectedPatientId.toLowerCase();
+    return appointments
+      .filter((a) => {
+        const apid = (a.patientId || '').toLowerCase();
+        return (pid && apid === pid) || (pBackendId && apid === pBackendId) || (selId && apid === selId);
+      })
+      .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+  }, [appointments, activePatient, selectedPatientId]);
+
+  const appointmentOptions = useMemo(() => {
+    const opts = [
+      {
+        value: '',
+        label: 'Unlinked / Standalone Clinical Note',
+        sublabel: 'Not associated with a specific appointment',
+      },
+      ...patientAppointments.map((a) => ({
+        value: a.backendId || a.id,
+        label: `${a.date} at ${a.time} — ${a.treatmentType || a.visitType || 'Consultation'}`,
+        sublabel: `${a.status}${a.doctor ? ` · ${a.doctor}` : ''}`,
+      })),
+    ];
+
+    // If editing a note whose appointment isn't in the current appointments cache, preserve its option
+    const existingApptId = initialNote?.appointmentId || initialNote?.appointment?.id;
+    if (existingApptId && !opts.some((o) => o.value === existingApptId)) {
+      const apptDate = initialNote?.appointment?.startTime
+        ? initialNote.appointment.startTime.slice(0, 10)
+        : initialNote?.appointment?.date || initialNote?.visitDate || '';
+      const apptTime = initialNote?.appointment?.time || (initialNote?.appointment?.startTime ? new Date(initialNote.appointment.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '');
+      const apptType = initialNote?.appointment?.treatmentType || initialNote?.appointment?.visitType || initialNote?.appointment?.type || 'Linked Appointment';
+      opts.push({
+        value: existingApptId,
+        label: `${apptDate}${apptTime ? ` at ${apptTime}` : ''} — ${apptType}`.trim(),
+        sublabel: initialNote?.appointment?.status || 'Linked',
+      });
+    }
+    return opts;
+  }, [patientAppointments, initialNote]);
+
+  const activeAppointment = useMemo(() => {
+    if (!selectedAppointmentId) return undefined;
+    return patientAppointments.find(
+      (a) =>
+        a.id === selectedAppointmentId ||
+        a.backendId === selectedAppointmentId
+    );
+  }, [patientAppointments, selectedAppointmentId]);
+
+  useEffect(() => {
+    const pid = activePatient?.backendId || selectedPatientId;
+    if (!pid || defaultAppointmentId) return;
+    fetchPatientAppointments(pid).catch(() => null);
+  }, [activePatient?.backendId, selectedPatientId, defaultAppointmentId]);
 
   // Master procedure autocomplete / combobox state
   const { services: billingServices = [] } = useBillingData();
@@ -1154,8 +1231,20 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
       setLoading(true);
       setError(null);
 
+      const trimmedApptId = selectedAppointmentId.trim();
+      const appointmentPayloadField = initialNote?.id
+        ? trimmedApptId
+          ? { appointmentId: trimmedApptId }
+          : initialNote.appointmentId
+            ? { appointmentId: null }
+            : {}
+        : trimmedApptId
+          ? { appointmentId: trimmedApptId }
+          : {};
+
       const payload = {
         patientId: activePatient?.backendId || selectedPatientId,
+        ...appointmentPayloadField,
         doctorId: currentUser?.id || initialNote?.doctorId || undefined,
         doctorName: currentUser?.name || initialNote?.doctorName || undefined,
         consultationDate: consultationDate ? new Date(consultationDate).toISOString() : new Date().toISOString(),
@@ -1238,6 +1327,9 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
               value={selectedPatientId}
               onChange={(newPatientId) => {
                 setSelectedPatientId(newPatientId);
+                if (!defaultAppointmentId && !initialNote) {
+                  setSelectedAppointmentId('');
+                }
                 if (validationErrors.patient) {
                   setValidationErrors((prev) => {
                     const next = { ...prev };
@@ -1292,6 +1384,28 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
               onOpenChange={setConsultTypeDropdownOpen}
             />
           </div>
+        </div>
+
+        <div className="cn-form-group" style={{ marginTop: '12px' }}>
+          <label className="cn-label">Linked Appointment</label>
+          <SearchableSelect
+            value={selectedAppointmentId}
+            onChange={(newApptId) => setSelectedAppointmentId(newApptId)}
+            options={appointmentOptions}
+            placeholder="Select an appointment for this patient (optional)..."
+            disabled={Boolean(defaultAppointmentId) || Boolean(initialNote?.isFinalized)}
+            ariaLabel="Linked Appointment"
+            onOpenChange={setAppointmentDropdownOpen}
+          />
+          {activeAppointment ? (
+            <small style={{ display: 'block', marginTop: '4px', color: 'var(--teal-primary, #0f766e)', fontSize: '12px' }}>
+              Linked to appointment: {activeAppointment.date} at {activeAppointment.time} · {activeAppointment.treatmentType || activeAppointment.visitType} ({activeAppointment.status})
+            </small>
+          ) : !selectedAppointmentId ? (
+            <small style={{ display: 'block', marginTop: '4px', color: 'var(--text-muted, #64748b)', fontSize: '12px' }}>
+              No appointment selected — this note will be saved as an unlinked clinical note unless an appointment is chosen above.
+            </small>
+          ) : null}
         </div>
       </section>
 

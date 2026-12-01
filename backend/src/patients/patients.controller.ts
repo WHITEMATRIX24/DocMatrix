@@ -1,7 +1,7 @@
 import { LegalHoldDto } from './dto/legal-hold.dto.js';
 import { canPerform } from '../common/decorators/operation-permission.decorator.js';
 import { RequireOperation } from '../common/decorators/operation-permission.decorator.js';
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { PatientsService } from './patients.service.js';
 import { CreatePatientDto } from './dto/create-patient.dto.js';
 import { UpdatePatientDto } from './dto/update-patient.dto.js';
@@ -28,6 +28,15 @@ export class PatientsController {
     return this.patientView(user, await this.patientsService.listPatients(user.clinicId!, query));
   }
 
+  @Get(':id/medical-history-log')
+  @RequireOperation('patient.read')
+  async getMedicalHistoryLog(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    if (!canPerform(user, 'clinical.read') && !canPerform(user, 'patient.write')) {
+      throw new ForbiddenException('Insufficient permissions to view medical history log.');
+    }
+    return this.patientsService.getMedicalHistoryLog(user.clinicId!, id);
+  }
+
   @Get(':id')
   @RequireOperation('patient.read')
   async getPatient(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
@@ -47,7 +56,7 @@ export class PatientsController {
     @Param('id') id: string,
     @Body() dto: UpdatePatientDto,
   ) {
-    return this.patientView(user, await this.patientsService.updatePatient(user.clinicId!, id, dto));
+    return this.patientView(user, await this.patientsService.updatePatient(user.clinicId!, id, dto, user));
   }
 
   @Patch(':id/legal-hold')

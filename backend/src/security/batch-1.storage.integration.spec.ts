@@ -1,3 +1,4 @@
+import { createTestPdf } from '../../test/fixtures/pdf.js';
 import 'reflect-metadata';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Test } from '@nestjs/testing';
@@ -19,7 +20,7 @@ import {
 import { ClamAvScannerAdapter } from '../storage/malware-scanner.service.js';
 import { LocalStorageProvider } from '../storage/local-storage.provider.js';
 
-const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF');
+const pdf = await createTestPdf();
 Reflect.defineMetadata(
   'design:paramtypes',
   [ClinicalService],
@@ -83,7 +84,7 @@ describe('Batch 1: real HTTP multipart limits and preview headers', () => {
       if (kind === 'files')
         req = req.attach('file', pdf, 'one.pdf').attach('file', pdf, 'two.pdf');
       if (kind === 'fields')
-        for (let i = 0; i < 11; i++) req = req.field(`field${i}`, 'value');
+        for (let i = 0; i < 17; i++) req = req.field(`field${i}`, 'value');
       if (kind === 'field size')
         req = req.field('notes', 'x'.repeat(64 * 1024 + 1));
       expect([400, 413]).toContain((await req).status);
@@ -237,23 +238,23 @@ describe('Batch 1: local storage integration and strict content validation', () 
       expect(
         (await service.getDocumentBuffer(uploaded.fileKey)).buffer.equals(pdf),
       ).toBe(true);
-      expect(() =>
+      await expect(
         service.validateFile(pdf, 'consent.png', 'image/png'),
-      ).toThrow();
-      expect(() =>
+      ).rejects.toThrow();
+      await expect(
         service.validateFile(
           Buffer.from('not a PDF'),
           'consent.pdf',
           'application/pdf',
         ),
-      ).toThrow();
-      expect(() =>
+      ).rejects.toThrow();
+      await expect(
         service.validateFile(
           Buffer.from('<svg/>'),
           'consent.xml',
           'image/svg+xml',
         ),
-      ).toThrow();
+      ).rejects.toThrow();
     } finally {
       // Delete only the independently created test directory inside the OS temp directory.
       await fs.rm(root, { recursive: true });

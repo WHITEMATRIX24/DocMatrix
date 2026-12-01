@@ -18,6 +18,61 @@ import { Prisma } from '@prisma/client';
 export class ClinicalNotesService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private readonly appointmentSummarySelect = {
+    id: true,
+    clinicId: true,
+    patientId: true,
+    startTime: true,
+    endTime: true,
+    visitType: true,
+    treatmentType: true,
+    status: true,
+    priority: true,
+    bookingRef: true,
+    operatoryChair: true,
+  } as const;
+
+  private readonly noteInclude = {
+    patient: {
+      select: {
+        id: true,
+        patientCode: true,
+        firstName: true,
+        lastName: true,
+        gender: true,
+        dateOfBirth: true,
+        mobile: true,
+        medicalSafetyAlerts: true,
+      },
+    },
+    doctor: {
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        role: true,
+      },
+    },
+    appointment: {
+      select: {
+        id: true,
+        clinicId: true,
+        patientId: true,
+        startTime: true,
+        endTime: true,
+        visitType: true,
+        treatmentType: true,
+        status: true,
+        priority: true,
+        bookingRef: true,
+        operatoryChair: true,
+      },
+    },
+    addenda: {
+      orderBy: { createdAt: 'asc' as const },
+    },
+  };
+
   /**
    * Verified clinical practitioner authorization guard.
    * Finalization and auditable addenda strictly require DOCTOR role.
@@ -76,9 +131,14 @@ export class ClinicalNotesService {
       throw new NotFoundException('Patient not found in this clinic.');
     }
 
-    if (dto.appointmentId) {
+    const requestedAppointmentId =
+      typeof dto.appointmentId === 'string' && dto.appointmentId.trim()
+        ? dto.appointmentId.trim()
+        : undefined;
+
+    if (requestedAppointmentId) {
       const appt = await this.prisma.appointment.findFirst({
-        where: { id: dto.appointmentId, clinicId, patientId: patient.id },
+        where: { id: requestedAppointmentId, clinicId, patientId: patient.id },
       });
       if (!appt) {
         throw new BadRequestException(
@@ -111,7 +171,7 @@ export class ClinicalNotesService {
           noteNumber,
           patientId: patient.id,
           doctorId: doctor.id,
-          appointmentId: dto.appointmentId || null,
+          appointmentId: requestedAppointmentId || null,
           consultationDate: dto.consultationDate
             ? new Date(dto.consultationDate)
             : now,
@@ -165,29 +225,7 @@ export class ClinicalNotesService {
           finalizedById: shouldFinalize ? currentUser.id : null,
           finalizedByName: shouldFinalize ? (currentUser.fullName || (currentUser as any).name || 'Attending Doctor') : null,
         },
-        include: {
-          patient: {
-            select: {
-              id: true,
-              patientCode: true,
-              firstName: true,
-              lastName: true,
-              gender: true,
-              dateOfBirth: true,
-              mobile: true,
-              medicalSafetyAlerts: true,
-            },
-          },
-          doctor: {
-            select: {
-              id: true,
-              fullName: true,
-              email: true,
-              role: true,
-            },
-          },
-          addenda: true,
-        },
+        include: this.noteInclude,
       });
 
       return created;
@@ -207,6 +245,10 @@ export class ClinicalNotesService {
       } else {
         where.patientId = query.patientId;
       }
+    }
+
+    if (query.appointmentId?.trim()) {
+      where.appointmentId = query.appointmentId.trim();
     }
 
     if (query.doctorId) {
@@ -251,31 +293,7 @@ export class ClinicalNotesService {
     return this.prisma.clinicalNote.findMany({
       where,
       orderBy: [{ consultationDate: 'desc' }, { createdAt: 'desc' }],
-      include: {
-        patient: {
-          select: {
-            id: true,
-            patientCode: true,
-            firstName: true,
-            lastName: true,
-            gender: true,
-            dateOfBirth: true,
-            mobile: true,
-            medicalSafetyAlerts: true,
-          },
-        },
-        doctor: {
-          select: {
-            id: true,
-            fullName: true,
-            email: true,
-            role: true,
-          },
-        },
-        addenda: {
-          orderBy: { createdAt: 'asc' },
-        },
-      },
+      include: this.noteInclude,
     });
   }
 
@@ -347,9 +365,12 @@ export class ClinicalNotesService {
       );
     }
 
-    if (dto.appointmentId) {
+    const requestedAppointmentId =
+      typeof dto.appointmentId === 'string' ? dto.appointmentId.trim() : undefined;
+
+    if (requestedAppointmentId) {
       const appt = await tx.appointment.findFirst({
-        where: { id: dto.appointmentId, clinicId, patientId: existing.patientId },
+        where: { id: requestedAppointmentId, clinicId, patientId: existing.patientId },
       });
       if (!appt) {
         throw new BadRequestException(
@@ -360,10 +381,20 @@ export class ClinicalNotesService {
 
     const data: Prisma.ClinicalNoteUpdateInput = {};
 
-    if (dto.appointmentId !== undefined) {
-      data.appointment = dto.appointmentId
-        ? { connect: { id: dto.appointmentId } }
-        : { disconnect: true };
+    // Preserve existing appointmentId unless explicitly changed to a valid ID or explicitly null.
+    // Accidental empty strings ('') are ignored so they never silently disconnect a note.
+    if (dto.appointmentId === null) {
+      data.appointment = { disconnect: true };
+    } else if (requestedAppointmentId) {
+      data.appointment = {
+        connect: {
+          id_patientId_clinicId: {
+            id: requestedAppointmentId,
+            patientId: existing.patientId,
+            clinicId,
+          },
+        },
+      };
     }
     if (dto.consultationDate !== undefined) {
       data.consultationDate = new Date(dto.consultationDate);
@@ -449,29 +480,7 @@ export class ClinicalNotesService {
     return tx.clinicalNote.update({
       where: { id },
       data,
-      include: {
-        patient: {
-          select: {
-            id: true,
-            patientCode: true,
-            firstName: true,
-            lastName: true,
-            gender: true,
-            dateOfBirth: true,
-            mobile: true,
-            medicalSafetyAlerts: true,
-          },
-        },
-        doctor: {
-          select: {
-            id: true,
-            fullName: true,
-            email: true,
-            role: true,
-          },
-        },
-        addenda: true,
-      },
+      include: this.noteInclude,
     });
 
     }, { maxWait: 10000, timeout: 20000 });
@@ -511,29 +520,7 @@ export class ClinicalNotesService {
         finalizedById: currentUser.id,
         finalizedByName: currentUser.fullName || (currentUser as any).name || 'Attending Doctor',
       },
-      include: {
-        patient: {
-          select: {
-            id: true,
-            patientCode: true,
-            firstName: true,
-            lastName: true,
-            gender: true,
-            dateOfBirth: true,
-            mobile: true,
-            medicalSafetyAlerts: true,
-          },
-        },
-        doctor: {
-          select: {
-            id: true,
-            fullName: true,
-            email: true,
-            role: true,
-          },
-        },
-        addenda: true,
-      },
+      include: this.noteInclude,
     });
 
     }, { maxWait: 10000, timeout: 20000 });
@@ -589,31 +576,26 @@ export class ClinicalNotesService {
     return this.prisma.clinicalNote.findMany({
       where: { clinicId, patientId: patient.id },
       orderBy: [{ consultationDate: 'desc' }, { createdAt: 'desc' }],
-      include: {
-        patient: {
-          select: {
-            id: true,
-            patientCode: true,
-            firstName: true,
-            lastName: true,
-            gender: true,
-            dateOfBirth: true,
-            mobile: true,
-            medicalSafetyAlerts: true,
-          },
-        },
-        doctor: {
-          select: {
-            id: true,
-            fullName: true,
-            email: true,
-            role: true,
-          },
-        },
-        addenda: {
-          orderBy: { createdAt: 'asc' },
-        },
-      },
+      include: this.noteInclude,
+    });
+  }
+
+  /**
+   * Get notes linked to a specific appointment in the same clinic.
+   */
+  async getAppointmentClinicalNotes(clinicId: string, appointmentId: string) {
+    const appointment = await this.prisma.appointment.findFirst({
+      where: { id: appointmentId, clinicId },
+      select: { id: true },
+    });
+    if (!appointment) {
+      throw new NotFoundException('Appointment not found in this clinic.');
+    }
+
+    return this.prisma.clinicalNote.findMany({
+      where: { clinicId, appointmentId: appointment.id },
+      orderBy: [{ consultationDate: 'desc' }, { createdAt: 'desc' }],
+      include: this.noteInclude,
     });
   }
 }

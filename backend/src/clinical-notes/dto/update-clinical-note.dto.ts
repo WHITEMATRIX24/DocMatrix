@@ -6,12 +6,14 @@ import {
   IsString,
   Max,
   Min,
+  ValidateIf,
 } from 'class-validator';
 
 export class UpdateClinicalNoteDto {
+  @ValidateIf((o) => o.appointmentId !== null)
   @IsOptional()
   @IsString()
-  appointmentId?: string;
+  appointmentId?: string | null;
 
   @IsOptional()
   @IsDateString()

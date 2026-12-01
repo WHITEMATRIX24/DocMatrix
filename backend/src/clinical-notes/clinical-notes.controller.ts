@@ -111,4 +111,16 @@ export class ClinicalNotesController {
       patientId,
     );
   }
+
+  @Get('appointments/:appointmentId/clinical-notes')
+  @RequireOperation('clinical.read')
+  async getAppointmentClinicalNotes(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('appointmentId') appointmentId: string,
+  ) {
+    return this.clinicalNotesService.getAppointmentClinicalNotes(
+      user.clinicId!,
+      appointmentId,
+    );
+  }
 }

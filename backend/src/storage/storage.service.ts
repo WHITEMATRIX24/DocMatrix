@@ -1,5 +1,15 @@
+import { assertSafePdf } from './pdf-validation.js';
+import {
+  DOCUMENT_FORMATS,
+  MAX_DOCUMENT_SIZE_BYTES,
+} from '../shared/document-formats.js';
 import { assertDocumentOwnership } from './document-key.policy.js';
-import { Injectable, Logger, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  BadRequestException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import * as crypto from 'crypto';
 import * as path from 'path';
 import { S3StorageProvider } from './s3-storage.provider.js';
@@ -7,7 +17,7 @@ import { LocalStorageProvider } from './local-storage.provider.js';
 import { StorageProvider, DownloadResult } from './storage.interface.js';
 import { MalwareScannerService } from './malware-scanner.service.js';
 
-export const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
+export const MAX_FILE_SIZE_BYTES = MAX_DOCUMENT_SIZE_BYTES;
 
 export interface UploadDocumentParams {
   clinicId: string;
@@ -39,11 +49,18 @@ export class StorageService {
   ) {
     if (this.s3Provider.isAvailable()) {
       this.activeProvider = this.s3Provider;
-      this.logger.log('Active storage engine: AWS/Neon S3 Cloud Object Storage');
+      this.logger.log(
+        'Active storage engine: AWS/Neon S3 Cloud Object Storage',
+      );
     } else {
-      if (process.env.NODE_ENV === 'production') throw new Error('Production object storage credentials and bucket are required; local fallback is disabled.');
+      if (process.env.NODE_ENV === 'production')
+        throw new Error(
+          'Production object storage credentials and bucket are required; local fallback is disabled.',
+        );
       this.activeProvider = this.localProvider;
-      this.logger.warn('Active storage engine: Local Disk Storage (Provider integration pending or missing credentials)');
+      this.logger.warn(
+        'Active storage engine: Local Disk Storage (Provider integration pending or missing credentials)',
+      );
     }
   }
 
@@ -59,11 +76,15 @@ export class StorageService {
    * Inspects magic bytes and file header to verify authentic content types
    * and block unsafe executables, scripts, or disguised payloads.
    */
-  validateFile(
+  async validateFile(
     buffer: Buffer,
     originalName: string,
     claimedMimeType?: string,
-  ): { mimeType: string; extension: string } {
+  ): Promise<{
+    mimeType: string;
+    extension: string;
+    pdfScriptSample?: Buffer;
+  }> {
     if (!buffer || buffer.length === 0) {
       throw new BadRequestException('Empty file upload rejected.');
     }
@@ -75,42 +96,114 @@ export class StorageService {
     }
 
     const ext = path.extname(originalName).toLowerCase();
-    const reject = (): never => { throw new BadRequestException('Unsupported, malformed, or mismatched clinical document type.'); };
+    const reject = (): never => {
+      throw new BadRequestException(
+        'Unsupported, malformed, or mismatched clinical document type.',
+      );
+    };
+    const format = DOCUMENT_FORMATS.find((format) =>
+      (format.extensions as readonly string[]).includes(ext.slice(1)),
+    );
+    if (!format) return reject();
     let mimeType: string;
+    let pdfScriptSample: Buffer | undefined;
     let extension = ext;
-    if (ext === '.pdf' && buffer.toString('ascii', 0, 8).match(/^%PDF-[12]\.[0-9]/)) {
-      if (!buffer.subarray(-1024).includes(Buffer.from('%%EOF'))) return reject();
-      // Downloads/previews never execute scripts, launch actions or embedded attachments.
-      if (/\/(?:JavaScript|JS|Launch|OpenAction|AA|EmbeddedFile|RichMedia)\b/i.test(buffer.toString('latin1'))) return reject();
+    if (
+      ext === '.pdf' &&
+      buffer.toString('ascii', 0, 8).match(/^%PDF-[12]\.[0-9]/)
+    ) {
+      if (!buffer.subarray(-1024).includes(Buffer.from('%%EOF')))
+        return reject();
+      pdfScriptSample = await assertSafePdf(buffer);
       mimeType = 'application/pdf';
-    } else if (ext === '.png' && buffer.length >= 45 && buffer.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) {
-      let offset = 8, first = true, ended = false, hasData = false;
+    } else if (
+      ext === '.png' &&
+      buffer.length >= 45 &&
+      buffer
+        .subarray(0, 8)
+        .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    ) {
+      let offset = 8,
+        first = true,
+        ended = false,
+        hasData = false;
       while (offset + 12 <= buffer.length) {
-        const length = buffer.readUInt32BE(offset), type = buffer.toString('ascii', offset + 4, offset + 8);
+        const length = buffer.readUInt32BE(offset),
+          type = buffer.toString('ascii', offset + 4, offset + 8);
         if (length > buffer.length - offset - 12) return reject();
-        if (first && (type !== 'IHDR' || length !== 13 || !buffer.readUInt32BE(offset + 8) || !buffer.readUInt32BE(offset + 12))) return reject();
+        if (
+          first &&
+          (type !== 'IHDR' ||
+            length !== 13 ||
+            !buffer.readUInt32BE(offset + 8) ||
+            !buffer.readUInt32BE(offset + 12))
+        )
+          return reject();
         first = false;
         if (type === 'IDAT') hasData = true;
         offset += length + 12;
-        if (type === 'IEND') { ended = length === 0 && offset === buffer.length; break; }
+        if (type === 'IEND') {
+          ended = length === 0 && offset === buffer.length;
+          break;
+        }
       }
       if (!ended || !hasData) return reject();
       mimeType = 'image/png';
-    } else if (['.jpg', '.jpeg'].includes(ext) && buffer.length >= 12 && buffer[0] === 255 && buffer[1] === 216 && buffer[2] === 255 && buffer[buffer.length - 2] === 255 && buffer[buffer.length - 1] === 217) {
-      mimeType = 'image/jpeg'; extension = '.jpg';
-    } else if (ext === '.webp' && buffer.length >= 20 && buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP' && buffer.readUInt32LE(4) + 8 === buffer.length && ['VP8 ', 'VP8L', 'VP8X'].includes(buffer.toString('ascii', 12, 16))) {
+    } else if (
+      ['.jpg', '.jpeg'].includes(ext) &&
+      buffer.length >= 12 &&
+      buffer[0] === 255 &&
+      buffer[1] === 216 &&
+      buffer[2] === 255 &&
+      buffer[buffer.length - 2] === 255 &&
+      buffer[buffer.length - 1] === 217
+    ) {
+      mimeType = 'image/jpeg';
+      extension = '.jpg';
+    } else if (
+      ext === '.webp' &&
+      buffer.length >= 20 &&
+      buffer.toString('ascii', 0, 4) === 'RIFF' &&
+      buffer.toString('ascii', 8, 12) === 'WEBP' &&
+      buffer.readUInt32LE(4) + 8 === buffer.length &&
+      ['VP8 ', 'VP8L', 'VP8X'].includes(buffer.toString('ascii', 12, 16))
+    ) {
       mimeType = 'image/webp';
-    } else if (['.dcm', '.dicom'].includes(ext) && buffer.length >= 140 && buffer.toString('ascii', 128, 132) === 'DICM') {
-      mimeType = 'application/dicom'; extension = '.dcm';
+    } else if (
+      ['.dcm', '.dicom'].includes(ext) &&
+      buffer.length >= 140 &&
+      buffer.toString('ascii', 128, 132) === 'DICM'
+    ) {
+      mimeType = 'application/dicom';
+      extension = '.dcm';
     } else if (ext === '.txt' || ext === '.csv') {
       let content: string;
-      try { content = new TextDecoder('utf-8', { fatal: true }).decode(buffer); } catch { return reject(); }
-      // oxlint-disable-next-line no-control-regex -- Reject binary control bytes in UTF-8 text.
-      if (/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(content) || /<(?:svg|html|script|iframe|object)\b|<\?xml/i.test(content)) return reject();
+      try {
+        content = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+      } catch {
+        return reject();
+      }
+      if (
+        // oxlint-disable-next-line no-control-regex -- Reject binary control bytes in UTF-8 text.
+        /[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(content) ||
+        /<(?:svg|html|script|iframe|object)\b|<\?xml/i.test(content)
+      )
+        return reject();
       mimeType = ext === '.csv' ? 'text/csv' : 'text/plain';
     } else return reject();
-    if (claimedMimeType && !['application/octet-stream', mimeType].includes(claimedMimeType.toLowerCase())) return reject();
-    return { mimeType, extension };
+    if (format.mimeType !== mimeType) return reject();
+    if (
+      claimedMimeType &&
+      !['application/octet-stream', mimeType].includes(
+        claimedMimeType.toLowerCase(),
+      )
+    )
+      return reject();
+    return {
+      mimeType,
+      extension,
+      ...(pdfScriptSample ? { pdfScriptSample } : {}),
+    };
   }
 
   /**
@@ -135,7 +228,11 @@ export class StorageService {
     category: string,
     sanitizedFilename: string,
   ): string {
-    const categorySlug = category.toLowerCase().replace(/[^a-z0-9]/g, '-').slice(0, 20) || 'other';
+    const categorySlug =
+      category
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, '-')
+        .slice(0, 20) || 'other';
     const timestamp = Date.now();
     const uniqueId = crypto.randomUUID();
     return `clinics/${clinicId}/patients/${patientId}/${categorySlug}/${timestamp}-${uniqueId}-${sanitizedFilename}`;
@@ -144,16 +241,41 @@ export class StorageService {
   /**
    * Uploads patient clinical document into active storage provider with metadata
    */
-  async uploadPatientDocument(params: UploadDocumentParams): Promise<UploadDocumentResult> {
-    const { mimeType, extension } = this.validateFile(
+  async uploadPatientDocument(
+    params: UploadDocumentParams,
+  ): Promise<UploadDocumentResult> {
+    const { mimeType, extension, pdfScriptSample } = await this.validateFile(
       params.buffer,
       params.originalFilename,
       params.claimedMimeType,
     );
 
-    if (this.malwareScanner) await this.malwareScanner.scanBuffer(params.buffer, params.originalFilename);
-    else if (process.env.NODE_ENV === 'production' || process.env.SCANNER_REQUIRED === 'true') {
-      throw new ServiceUnavailableException('Required antivirus scanning is unavailable.');
+    const scanStarted = performance.now();
+    try {
+      if (this.malwareScanner) {
+        if (pdfScriptSample)
+          await this.malwareScanner.scanBuffer(
+            params.buffer,
+            params.originalFilename,
+            { pdfScriptSample },
+          );
+        else
+          await this.malwareScanner.scanBuffer(
+            params.buffer,
+            params.originalFilename,
+          );
+      } else if (
+        process.env.NODE_ENV === 'production' ||
+        process.env.SCANNER_REQUIRED === 'true'
+      ) {
+        throw new ServiceUnavailableException(
+          'Required antivirus scanning is unavailable.',
+        );
+      }
+    } finally {
+      this.logger.log(
+        `Document upload timing: malwareScanMs=${Math.round(performance.now() - scanStarted)}`,
+      );
     }
 
     const safeBaseName = this.sanitizeFilename(
@@ -168,19 +290,28 @@ export class StorageService {
     );
 
     const sizeMb = (params.buffer.length / (1024 * 1024)).toFixed(2);
-    const fileSizeStr = params.buffer.length > 1024 * 1024 ? `${sizeMb} MB` : `${Math.round(params.buffer.length / 1024)} KB`;
+    const fileSizeStr =
+      params.buffer.length > 1024 * 1024
+        ? `${sizeMb} MB`
+        : `${Math.round(params.buffer.length / 1024)} KB`;
 
-    await this.activeProvider.upload({
-      key: objectKey,
-      buffer: params.buffer,
-      mimeType,
-      metadata: {
-        clinicId: params.clinicId,
-        patientId: params.patientId,
-        category: params.category,
-        doctorName: params.doctorName || 'Attending Doctor',
-      },
-    });
+    const storageStarted = performance.now();
+    try {
+      await this.activeProvider.upload({
+        key: objectKey,
+        buffer: params.buffer,
+        mimeType,
+        metadata: {
+          clinicId: params.clinicId,
+          patientId: params.patientId,
+          category: params.category,
+        },
+      });
+    } finally {
+      this.logger.log(
+        `Document upload timing: storageWriteMs=${Math.round(performance.now() - storageStarted)} provider=${this.providerName} bytes=${params.buffer.length}`,
+      );
+    }
 
     return {
       fileKey: objectKey,
@@ -194,10 +325,17 @@ export class StorageService {
   /**
    * Retrieves binary buffer of document from active storage provider
    */
-  async getClinicDocumentBuffer(clinicId: string, patientId: string, fileKey: string): Promise<DownloadResult> {
+  async getClinicDocumentBuffer(
+    clinicId: string,
+    patientId: string,
+    fileKey: string,
+  ): Promise<DownloadResult> {
     assertDocumentOwnership(fileKey, clinicId, patientId);
-    if (fileKey.startsWith('clinics/') || fileKey.startsWith(`${clinicId}/`)) return this.getDocumentBuffer(fileKey);
-    return this.localProvider.getBuffer(`${clinicId}/${path.basename(fileKey)}`);
+    if (fileKey.startsWith('clinics/') || fileKey.startsWith(`${clinicId}/`))
+      return this.getDocumentBuffer(fileKey);
+    return this.localProvider.getBuffer(
+      `${clinicId}/${path.basename(fileKey)}`,
+    );
   }
 
   async getDocumentBuffer(fileKey: string): Promise<DownloadResult> {
@@ -212,7 +350,11 @@ export class StorageService {
     filename?: string,
     expiresInSeconds: number = 900,
   ): Promise<string | null> {
-    return this.activeProvider.getSignedDownloadUrl(fileKey, filename, expiresInSeconds);
+    return this.activeProvider.getSignedDownloadUrl(
+      fileKey,
+      filename,
+      expiresInSeconds,
+    );
   }
 
   /**
@@ -222,4 +364,3 @@ export class StorageService {
     await this.activeProvider.delete(fileKey);
   }
 }
-

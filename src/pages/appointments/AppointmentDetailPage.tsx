@@ -1,3 +1,4 @@
+import { PatientDocumentsPanel } from '@/components/documents/PatientDocumentsPanel'
 import { validateWhatsAppPhone } from '@/services/whatsappService'
 import { canRescheduleAppointment, canTransitionAppointment, getAppointmentTimeSlots, getClinicNow, useClinicToday } from '@/services/appointmentPolicy'
 import { canClinic, getPermissionUser, type ClinicOperation } from '@/services/permissions'
@@ -19,7 +20,11 @@ import {
   Activity,
   History,
   Sparkles,
-  ChevronDown
+  ChevronDown,
+  Plus,
+  Eye,
+  Edit3,
+  CheckCircle2
 } from 'lucide-react'
 import { TreatmentMaterialUsageModal } from '@/components/inventory/TreatmentMaterialUsageModal'
 import { ConsentDocumentModal } from '@/components/clinical/ConsentDocumentModal'
@@ -28,12 +33,14 @@ import {
   isConsentPending,
   matchFrontendConsentTemplate,
 } from '@/services/consentService'
-import { type PatientConsentRecord } from '@/services/clinicStore'
+import { ClinicalNoteModal } from '@/components/clinical/ClinicalNoteModal'
+import { ClinicalNoteDetailsModal } from '@/components/clinical/ClinicalNoteDetailsModal'
 import {
   useClinicData,
   dismissSyncError,
   findAppointment,
   fetchAppointmentById,
+  fetchAppointmentClinicalNotes,
   isAuthenticatedClinic,
   updateAppointmentStatus,
   rescheduleAppointment,
@@ -43,6 +50,8 @@ import {
   checkDentistAvailability,
   formatShortBookingRef,
   type AppointmentStatus,
+  type ClinicalNoteRecord,
+  type PatientConsentRecord,
   type PatientRecord,
   type InvoiceRecord
 } from '@/services/clinicStore'
@@ -69,7 +78,7 @@ const STATUS_OPTIONS: { value: AppointmentStatus; label: string; permission?: st
 export const AppointmentDetailPage: React.FC = () => {
   const navigate = useNavigate()
   const { id } = useParams()
-  const { patients, appointments, patientConsents = [] } = useClinicData()
+  const { patients, appointments, patientConsents = [], clinicalNotes = [] } = useClinicData()
   const clinicToday = useClinicToday()
 
   const appointment = useMemo(() => findAppointment(appointments, id), [appointments, id])
@@ -185,6 +194,34 @@ export const AppointmentDetailPage: React.FC = () => {
   const [whatsAppType, setWhatsAppType] = useState<'confirmation' | 'reminder_24h' | 'reminder_2h' | 'recall'>('confirmation')
   const [activeInvoice, setActiveInvoice] = useState<InvoiceRecord | null>(null)
   const [invoiceToast, setInvoiceToast] = useState<InvoiceSuccessToastData | null>(null)
+  const [noteModalOpen, setNoteModalOpen] = useState(false)
+  const [editingNote, setEditingNote] = useState<ClinicalNoteRecord | null>(null)
+  const [viewingNote, setViewingNote] = useState<ClinicalNoteRecord | null>(null)
+  const [notesLoading, setNotesLoading] = useState(false)
+
+  const canonicalAppointmentId = appointment?.backendId || appointment?.id || ''
+
+  const appointmentClinicalNotes = useMemo(() => {
+    if (!appointment) return []
+    const ids = new Set([appointment.id, appointment.backendId].filter(Boolean) as string[])
+    return (clinicalNotes as ClinicalNoteRecord[]).filter(
+      (cn) => cn.appointmentId && ids.has(cn.appointmentId)
+    )
+  }, [clinicalNotes, appointment])
+
+  useEffect(() => {
+    let active = true
+    if (!canonicalAppointmentId || !isAuthenticatedClinic()) return
+    setNotesLoading(true)
+    fetchAppointmentClinicalNotes(canonicalAppointmentId)
+      .catch(() => [])
+      .finally(() => {
+        if (active) setNotesLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [canonicalAppointmentId])
 
   useEffect(() => {
     if (appointment) {
@@ -559,6 +596,106 @@ export const AppointmentDetailPage: React.FC = () => {
         </div>
       )}
 
+      {/* Dedicated Clinical Notes Section for This Appointment */}
+      <div className="appointment-history-box" style={{ marginBottom: '16px' }}>
+        <div className="history-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <FileText size={15} />
+            <h4 style={{ margin: 0 }}>Clinical Notes ({appointmentClinicalNotes.length})</h4>
+          </div>
+          {canClinic(getPermissionUser(), 'clinical.write') && (
+            <button
+              type="button"
+              className="btn-confirm-reschedule"
+              style={{ padding: '6px 12px', fontSize: '12.5px' }}
+              onClick={() => setNoteModalOpen(true)}
+            >
+              <Plus size={14} />
+              <span>Add Clinical Note</span>
+            </button>
+          )}
+        </div>
+
+        {notesLoading && appointmentClinicalNotes.length === 0 ? (
+          <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-muted, #64748b)' }}>
+            Loading clinical notes for this appointment...
+          </p>
+        ) : appointmentClinicalNotes.length > 0 ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {appointmentClinicalNotes.map((note) => {
+              const isFinal = note.status === 'FINALIZED'
+              const noteDate = note.consultationDate ? note.consultationDate.slice(0, 10) : note.visitDate
+              const docName = note.doctor?.fullName || note.finalizedByName || note.doctorName || 'Attending Doctor'
+              return (
+                <div
+                  key={note.id}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '12px',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--border, #e2e8f0)',
+                    background: 'var(--surface, #ffffff)',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: '13px' }}>{note.noteNumber || note.id}</strong>
+                      <span style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)' }}>
+                        {noteDate} · {docName}
+                      </span>
+                      {isFinal ? (
+                        <span className="cn-badge cn-badge-finalized">
+                          <CheckCircle2 size={11} /> Finalized
+                        </span>
+                      ) : (
+                        <span className="cn-badge cn-badge-draft">
+                          <Clock size={11} /> Draft
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ fontSize: '13px', marginTop: '4px', color: 'var(--text-strong, #0f172a)' }}>
+                      {note.chiefComplaint || note.complaint}
+                    </div>
+                    {note.primaryDiagnosis && (
+                      <div style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)' }}>
+                        Diagnosis: {note.primaryDiagnosis}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className="btn-cancel"
+                      style={{ padding: '5px 10px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                      onClick={() => setViewingNote(note)}
+                    >
+                      <Eye size={13} /> View
+                    </button>
+                    {!isFinal && canClinic(getPermissionUser(), 'clinical.write') && (
+                      <button
+                        type="button"
+                        className="btn-cancel"
+                        style={{ padding: '5px 10px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                        onClick={() => setEditingNote(note)}
+                      >
+                        <Edit3 size={13} /> Edit
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-muted, #64748b)' }}>
+            No clinical notes linked to this appointment yet.
+          </p>
+        )}
+      </div>
+
       {/* Module Integration Bar */}
       <div className="appointment-module-integrations">
         <h4>Connect Patient Workflow</h4>
@@ -571,9 +708,9 @@ export const AppointmentDetailPage: React.FC = () => {
             <Stethoscope size={14} />
             <span>Dental Tooth Chart</span>
           </Link>
-          <Link to={`/clinical/notes?patientId=${patient.id}`}>
+          <Link to={`/clinical/notes?patientId=${patient.id}&appointmentId=${encodeURIComponent(canonicalAppointmentId)}`}>
             <FileText size={14} />
-            <span>Add Clinical Note</span>
+            <span>Clinical Notes Page</span>
           </Link>
           <Link to={`/clinical/treatment-plans?patientId=${patient.id}`}>
             <Activity size={14} />
@@ -815,6 +952,55 @@ export const AppointmentDetailPage: React.FC = () => {
         toast={invoiceToast}
         onClose={() => setInvoiceToast(null)}
       />
+      {patient && canClinic(getPermissionUser(), 'document.read') && <PatientDocumentsPanel key={appointment.backendId || appointment.id} patientId={patient.backendId || patient.id} appointmentId={appointment.backendId || appointment.id} />}
+
+      {/* Clinical Note Create Modal (pre-linked to this appointment) */}
+      {noteModalOpen && (
+        <ClinicalNoteModal
+          defaultPatientId={patient.backendId || patient.id}
+          defaultAppointmentId={canonicalAppointmentId}
+          onClose={() => setNoteModalOpen(false)}
+          onSaved={(saved) => {
+            setNoteModalOpen(false)
+            setViewingNote(saved)
+            if (canonicalAppointmentId) {
+              fetchAppointmentClinicalNotes(canonicalAppointmentId).catch(() => null)
+            }
+          }}
+        />
+      )}
+
+      {/* Clinical Note Edit Modal */}
+      {editingNote && (
+        <ClinicalNoteModal
+          initialNote={editingNote}
+          defaultPatientId={patient.backendId || patient.id}
+          defaultAppointmentId={editingNote.appointmentId || canonicalAppointmentId}
+          onClose={() => setEditingNote(null)}
+          onSaved={(updated) => {
+            setEditingNote(null)
+            setViewingNote(updated)
+            if (canonicalAppointmentId) {
+              fetchAppointmentClinicalNotes(canonicalAppointmentId).catch(() => null)
+            }
+          }}
+        />
+      )}
+
+      {/* Clinical Note Details Modal */}
+      {viewingNote && (
+        <ClinicalNoteDetailsModal
+          note={viewingNote}
+          onClose={() => setViewingNote(null)}
+          onEdit={(n) => {
+            setViewingNote(null)
+            setEditingNote(n)
+          }}
+          onPrint={() => {
+            navigate(`/clinical/notes?patientId=${patient.id}&appointmentId=${encodeURIComponent(canonicalAppointmentId)}`)
+          }}
+        />
+      )}
     </section>
   )
 }

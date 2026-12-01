@@ -37,12 +37,19 @@ export const ClinicalNotesPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'FINALIZED' | 'DRAFT'>('ALL');
   const [dateFilter, setDateFilter] = useState('');
   const initialPatientParam = params.get('patientId') || '';
+  const initialAppointmentParam = params.get('appointmentId') || '';
+  const [appointmentFilter, setAppointmentFilter] = useState(initialAppointmentParam);
+
+  React.useEffect(() => {
+    setAppointmentFilter(initialAppointmentParam);
+  }, [initialAppointmentParam]);
 
   const handleOpenNewNote = () => {
-    const targetUrl = initialPatientParam
-      ? `/clinical/notes/new?patientId=${encodeURIComponent(initialPatientParam)}`
-      : '/clinical/notes/new';
-    navigate(targetUrl);
+    const query = new URLSearchParams();
+    if (initialPatientParam) query.set('patientId', initialPatientParam);
+    if (appointmentFilter) query.set('appointmentId', appointmentFilter);
+    const qs = query.toString();
+    navigate(qs ? `/clinical/notes/new?${qs}` : '/clinical/notes/new');
   };
 
   // Modals state
@@ -102,6 +109,11 @@ export const ClinicalNotesPage: React.FC = () => {
         if (pId !== match && pCode !== match) return false;
       }
 
+      // 1b. Appointment filter if present
+      if (appointmentFilter) {
+        if (note.appointmentId !== appointmentFilter) return false;
+      }
+
       // 2. Status filter
       if (statusFilter === 'FINALIZED' && note.status !== 'FINALIZED') return false;
       if (statusFilter === 'DRAFT' && note.status === 'FINALIZED') return false;
@@ -138,7 +150,7 @@ export const ClinicalNotesPage: React.FC = () => {
 
       return true;
     });
-  }, [clinicalNotes, statusFilter, dateFilter, searchTerm, initialPatientParam]);
+  }, [clinicalNotes, statusFilter, dateFilter, searchTerm, initialPatientParam, appointmentFilter]);
 
   return (
     <div className="cn-workspace" data-testid="feature-page-clin.notes">
@@ -263,6 +275,17 @@ export const ClinicalNotesPage: React.FC = () => {
             className="cn-date-input"
             title="Filter by consultation date"
           />
+
+          {appointmentFilter && (
+            <button
+              type="button"
+              className="cn-btn cn-btn-secondary cn-btn-sm"
+              onClick={() => setAppointmentFilter('')}
+              title="Showing notes linked to the selected appointment — click to show all notes"
+            >
+              Appointment Filter Active · Clear ✕
+            </button>
+          )}
         </div>
 
         <div className="cn-tabs-group">
@@ -469,6 +492,7 @@ export const ClinicalNotesPage: React.FC = () => {
       {isNewModalOpen && (
         <ClinicalNoteModal
           defaultPatientId={initialPatientParam}
+          defaultAppointmentId={initialAppointmentParam || undefined}
           onClose={() => setIsNewModalOpen(false)}
           onSaved={(newNote) => {
             setIsNewModalOpen(false);

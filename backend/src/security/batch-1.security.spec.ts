@@ -155,18 +155,18 @@ describe('Batch 1 audit regression cases', () => {
     }
   });
 
-  it('#11 rejects active SVG content disguised as XML', () => {
+  it('#11 rejects active SVG content disguised as XML', async () => {
     const service = new StorageService(
       { isAvailable: () => false } as any,
       {} as any,
     );
-    expect(() =>
+    await expect(
       service.validateFile(
         Buffer.from('<svg><script>alert(1)</script></svg>'),
         'report.xml',
         'image/svg+xml',
       ),
-    ).toThrow();
+    ).rejects.toThrow();
   });
 
   it('#12 rejects string or negative nested deduction quantities', async () => {

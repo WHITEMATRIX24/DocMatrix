@@ -1,6 +1,7 @@
 import { validateProductionSecurity } from './common/config/production-security.config.js';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { getCorsOptions } from './common/config/cors.config.js';
 import { getJwtSecret } from './common/config/jwt.config.js';
@@ -87,6 +88,19 @@ async function bootstrap() {
       forbidNonWhitelisted: true,
     }),
   );
+
+  if (process.env.NODE_ENV !== 'production' || process.env.ENABLE_SWAGGER === 'true') {
+    const swaggerConfig = new DocumentBuilder()
+      .setTitle('DocMatrix Clinic API')
+      .setDescription('Live OpenAPI contract generated from DocMatrix controllers and DTOs.')
+      .setVersion('1.0')
+      .addBearerAuth()
+      .build();
+    const document = SwaggerModule.createDocument(app, swaggerConfig);
+    SwaggerModule.setup('api-docs', app, document, {
+      jsonDocumentUrl: 'api-docs-json',
+    });
+  }
 
   const port = process.env.PORT ?? 3000;
   await app.listen(port);

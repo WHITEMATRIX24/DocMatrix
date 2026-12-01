@@ -1,7 +1,9 @@
 import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { ClinicalNoteModal } from '@/components/clinical/ClinicalNoteModal';
+import { ClinicalNotesPage } from '@/pages/clinical/ClinicalNotesPage';
 import * as clinicStore from '@/services/clinicStore';
 import * as authService from '@/services/authService';
 
@@ -592,6 +594,305 @@ describe('ClinicalNoteModal — Validation and Finalize Workflow', () => {
       expect(emergencyOption).toBeInTheDocument();
       fireEvent.click(emergencyOption);
       expect(typeInput).toHaveValue('Emergency / Acute Pain Relief');
+    });
+  });
+
+  describe('Appointment Linking Workflow', () => {
+    it('automatically locks and submits defaultAppointmentId when opened from an appointment', async () => {
+      vi.spyOn(clinicStore, 'useClinicData').mockReturnValue({
+        patients: [
+          { id: 'pt-1001', backendId: 'pat-uuid-1', firstName: 'Aavany', lastName: 'Nair', mobile: '9188272967' },
+        ],
+        appointments: [
+          {
+            id: 'appt-uuid-1',
+            backendId: 'appt-uuid-1',
+            patientId: 'pat-uuid-1',
+            date: '2026-11-27',
+            time: '10:30',
+            treatmentType: 'Root Canal Treatment',
+            visitType: 'RCT',
+            status: 'in-progress',
+            doctor: 'Dr. Arun',
+          },
+        ],
+        clinicalNotes: [],
+      });
+      const addSpy = vi.spyOn(clinicStore, 'addClinicalNote').mockResolvedValue({
+        id: 'cn-new-1',
+        patientId: 'pat-uuid-1',
+        appointmentId: 'appt-uuid-1',
+        chiefComplaint: 'Pain #46',
+        primaryDiagnosis: 'Pulpitis',
+        status: 'DRAFT',
+      });
+
+      render(
+        <ClinicalNoteModal
+          defaultPatientId="pat-uuid-1"
+          defaultAppointmentId="appt-uuid-1"
+          onClose={mockOnClose}
+          onSaved={mockOnSaved}
+        />
+      );
+
+      const apptInput = screen.getByLabelText('Linked Appointment');
+      expect(apptInput).toBeDisabled();
+      expect(apptInput.value).toContain('2026-11-27 at 10:30');
+
+      fireEvent.change(screen.getByLabelText(/Patient's Primary Concern/i), {
+        target: { value: 'Pain #46' },
+      });
+      fireEvent.change(screen.getByLabelText(/Primary Diagnosis/i), {
+        target: { value: 'Pulpitis' },
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /Save as Draft/i }));
+
+      await waitFor(() => {
+        expect(addSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            patientId: 'pat-uuid-1',
+            appointmentId: 'appt-uuid-1',
+          })
+        );
+      });
+    });
+
+    it('filters appointments to active patient and does not auto-select latest when opened from patient profile', async () => {
+      vi.spyOn(clinicStore, 'useClinicData').mockReturnValue({
+        patients: [
+          { id: 'pt-1001', backendId: 'pat-uuid-1', firstName: 'Aavany', lastName: 'Nair', mobile: '9188272967' },
+        ],
+        appointments: [
+          {
+            id: 'appt-p1',
+            backendId: 'appt-p1',
+            patientId: 'pat-uuid-1',
+            date: '2026-11-25',
+            time: '09:30',
+            treatmentType: 'Scaling & Polishing',
+            visitType: 'Cleaning',
+            status: 'completed',
+          },
+          {
+            id: 'appt-other-patient',
+            backendId: 'appt-other-patient',
+            patientId: 'pat-uuid-999',
+            date: '2026-11-26',
+            time: '11:00',
+            treatmentType: 'Extraction',
+            visitType: 'Extraction',
+            status: 'completed',
+          },
+        ],
+        clinicalNotes: [],
+      });
+      const addSpy = vi.spyOn(clinicStore, 'addClinicalNote').mockResolvedValue({
+        id: 'cn-new-2',
+        patientId: 'pat-uuid-1',
+        appointmentId: 'appt-p1',
+        chiefComplaint: 'Sensitivity',
+        primaryDiagnosis: 'Gingivitis',
+        status: 'DRAFT',
+      });
+
+      render(
+        <ClinicalNoteModal
+          defaultPatientId="pat-uuid-1"
+          onClose={mockOnClose}
+          onSaved={mockOnSaved}
+        />
+      );
+
+      const apptInput = screen.getByLabelText('Linked Appointment');
+      expect(apptInput).not.toBeDisabled();
+      expect(apptInput).toHaveValue('Unlinked / Standalone Clinical Note');
+
+      fireEvent.focus(apptInput);
+      expect(await screen.findByRole('menuitem', { name: /2026-11-25 at 09:30/i })).toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: /2026-11-26 at 11:00/i })).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('menuitem', { name: /2026-11-25 at 09:30/i }));
+
+      fireEvent.change(screen.getByLabelText(/Patient's Primary Concern/i), {
+        target: { value: 'Sensitivity' },
+      });
+      fireEvent.change(screen.getByLabelText(/Primary Diagnosis/i), {
+        target: { value: 'Gingivitis' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Save as Draft/i }));
+
+      await waitFor(() => {
+        expect(addSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            patientId: 'pat-uuid-1',
+            appointmentId: 'appt-p1',
+          })
+        );
+      });
+    });
+
+    it('preserves existing appointmentId when editing a draft clinical note', async () => {
+      vi.spyOn(clinicStore, 'useClinicData').mockReturnValue({
+        patients: [
+          { id: 'pt-1001', backendId: 'pat-uuid-1', firstName: 'Aavany', lastName: 'Nair', mobile: '9188272967' },
+        ],
+        appointments: [
+          {
+            id: 'appt-p1',
+            backendId: 'appt-p1',
+            patientId: 'pat-uuid-1',
+            date: '2026-11-25',
+            time: '09:30',
+            treatmentType: 'Scaling & Polishing',
+            visitType: 'Cleaning',
+            status: 'completed',
+          },
+        ],
+        clinicalNotes: [],
+      });
+      const updateSpy = vi.spyOn(clinicStore, 'updateClinicalNote').mockResolvedValue({
+        id: 'cn-draft-1',
+        patientId: 'pat-uuid-1',
+        appointmentId: 'appt-p1',
+        chiefComplaint: 'Updated complaint',
+        primaryDiagnosis: 'Gingivitis',
+        status: 'DRAFT',
+      });
+
+      render(
+        <ClinicalNoteModal
+          initialNote={{
+            id: 'cn-draft-1',
+            patientId: 'pat-uuid-1',
+            appointmentId: 'appt-p1',
+            chiefComplaint: 'Initial complaint',
+            primaryDiagnosis: 'Gingivitis',
+            status: 'DRAFT',
+            visitDate: '2026-11-25',
+            complaint: 'Initial complaint',
+            findings: '',
+            plan: '',
+            createdAt: '2026-11-25T09:30:00Z',
+          }}
+          onClose={mockOnClose}
+          onSaved={mockOnSaved}
+        />
+      );
+
+      fireEvent.change(screen.getByLabelText(/Patient's Primary Concern/i), {
+        target: { value: 'Updated complaint' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Save as Draft/i }));
+
+      await waitFor(() => {
+        expect(updateSpy).toHaveBeenCalledWith(
+          'cn-draft-1',
+          expect.objectContaining({
+            appointmentId: 'appt-p1',
+            chiefComplaint: 'Updated complaint',
+          })
+        );
+      });
+    });
+
+    it('surfaces backend rejection error banner and keeps modal open without fake save', async () => {
+      vi.spyOn(clinicStore, 'useClinicData').mockReturnValue({
+        patients: [
+          { id: 'pt-1001', backendId: 'pat-uuid-1', firstName: 'Aavany', lastName: 'Nair', mobile: '9188272967' },
+        ],
+        appointments: [
+          {
+            id: 'appt-p1',
+            backendId: 'appt-p1',
+            patientId: 'pat-uuid-1',
+            date: '2026-11-25',
+            time: '09:30',
+            treatmentType: 'Scaling & Polishing',
+            visitType: 'Cleaning',
+            status: 'completed',
+          },
+        ],
+        clinicalNotes: [],
+      });
+      vi.spyOn(clinicStore, 'addClinicalNote').mockRejectedValue(
+        new Error('Linked appointment not found or does not belong to this patient and clinic.')
+      );
+
+      render(
+        <ClinicalNoteModal
+          defaultPatientId="pat-uuid-1"
+          defaultAppointmentId="appt-p1"
+          onClose={mockOnClose}
+          onSaved={mockOnSaved}
+        />
+      );
+
+      fireEvent.change(screen.getByLabelText(/Patient's Primary Concern/i), {
+        target: { value: 'Pain #46' },
+      });
+      fireEvent.change(screen.getByLabelText(/Primary Diagnosis/i), {
+        target: { value: 'Pulpitis' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: /Save as Draft/i }));
+
+      expect(
+        await screen.findByText(/Linked appointment not found or does not belong to this patient and clinic\./i)
+      ).toBeInTheDocument();
+      expect(mockOnSaved).not.toHaveBeenCalled();
+      expect(mockOnClose).not.toHaveBeenCalled();
+    });
+
+    it('filters ClinicalNotesPage by appointmentId query param and clears filter on click', () => {
+      vi.spyOn(clinicStore, 'useClinicData').mockReturnValue({
+        patients: [
+          { id: 'pt-1001', backendId: 'pat-uuid-1', firstName: 'Aavany', lastName: 'Nair', mobile: '9188272967' },
+        ],
+        appointments: [],
+        clinicalNotes: [
+          {
+            id: 'cn-1',
+            noteNumber: 'CN-1001',
+            patientId: 'pt-1001',
+            appointmentId: 'appt-1',
+            chiefComplaint: 'Appt 1 complaint',
+            primaryDiagnosis: 'Pulpitis',
+            status: 'DRAFT',
+            visitDate: '2026-11-25',
+            complaint: 'Appt 1 complaint',
+            findings: '',
+            plan: '',
+            createdAt: '2026-11-25T10:00:00Z',
+          },
+          {
+            id: 'cn-2',
+            noteNumber: 'CN-1002',
+            patientId: 'pt-1001',
+            appointmentId: 'appt-2',
+            chiefComplaint: 'Appt 2 complaint',
+            primaryDiagnosis: 'Gingivitis',
+            status: 'FINALIZED',
+            visitDate: '2026-11-26',
+            complaint: 'Appt 2 complaint',
+            findings: '',
+            plan: '',
+            createdAt: '2026-11-26T10:00:00Z',
+          },
+        ],
+      });
+
+      render(
+        <MemoryRouter initialEntries={['/clinical/notes?patientId=pt-1001&appointmentId=appt-1']}>
+          <ClinicalNotesPage />
+        </MemoryRouter>
+      );
+
+      expect(screen.getByText('Appt 1 complaint')).toBeInTheDocument();
+      expect(screen.queryByText('Appt 2 complaint')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /Appointment Filter Active/i }));
+      expect(screen.getByText('Appt 2 complaint')).toBeInTheDocument();
     });
   });
 });

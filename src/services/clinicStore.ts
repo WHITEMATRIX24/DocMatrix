@@ -193,10 +193,22 @@ export interface ClinicalNoteRecord {
     id: string
     fullName?: string
     name?: string
+    email?: string
     role?: string
   }
   appointment?: {
     id: string
+    clinicId?: string
+    patientId?: string
+    startTime?: string
+    endTime?: string
+    visitType?: string
+    treatmentType?: string
+    status?: string
+    priority?: string
+    bookingRef?: string
+    operatoryChair?: string
+    date?: string
     time?: string
     type?: string
   }
@@ -1974,8 +1986,32 @@ export const fetchAppointmentById = async (id: string): Promise<AppointmentRecor
     const afterSync = findAppointment(appointmentsState, id);
     if (afterSync) return afterSync;
   } catch { /* ignore */ }
-
   return null;
+};
+
+export const fetchPatientAppointments = async (patientId: string): Promise<AppointmentRecord[]> => {
+  const normalizedId = patientId.trim();
+  if (!normalizedId || !hasAuthToken()) {
+    return appointmentsState.filter(
+      (a) => a.patientId === normalizedId || a.patientId?.toLowerCase() === normalizedId.toLowerCase()
+    );
+  }
+  try {
+    const remote = await apiClient.get<any[]>(`/appointments?patientId=${encodeURIComponent(normalizedId)}`);
+    if (Array.isArray(remote)) {
+      const mapped = remote.map(mapRemoteAppointment);
+      const mappedById = new Map(mapped.map((m) => [m.backendId || m.id, m]));
+      const retained = appointmentsState.filter((a) => !mappedById.has(a.backendId || a.id));
+      appointmentsState = [...mapped, ...retained];
+      emitChange();
+      return mapped;
+    }
+  } catch (err) {
+    console.warn('[clinicStore] fetchPatientAppointments failed:', err);
+  }
+  return appointmentsState.filter(
+    (a) => a.patientId === normalizedId || a.patientId?.toLowerCase() === normalizedId.toLowerCase()
+  );
 };
 
 /**
@@ -2236,6 +2272,7 @@ export const syncWithBackend = async (): Promise<void> => {
             role: n.doctor.role,
           }
           : undefined,
+        appointment: n.appointment || undefined,
         createdAt: n.createdAt || new Date().toISOString(),
         updatedAt: n.updatedAt,
       }))
@@ -4979,7 +5016,7 @@ export const refreshPrescriptions = async (): Promise<void> => {
 export interface ClinicalNoteInput {
   id?: string;
   patientId: string;
-  appointmentId?: string;
+  appointmentId?: string | null;
   doctorId?: string;
   doctorName?: string;
   consultationDate?: string;
@@ -5098,6 +5135,129 @@ export const refreshClinicalNotes = async (): Promise<void> => {
   }
 };
 
+export const mapRemoteClinicalNote = (n: any): ClinicalNoteRecord => ({
+  id: n.id,
+  clinicId: n.clinicId,
+  patientId: n.patient?.patientCode || n.patientId,
+  appointmentId: n.appointmentId,
+  doctorId: n.doctorId,
+  noteNumber: n.noteNumber,
+  consultationDate: n.consultationDate,
+  consultationType: n.consultationType,
+  status: n.status,
+  finalizedAt: n.finalizedAt,
+  finalizedById: n.finalizedById,
+  finalizedByName: n.finalizedByName,
+  doctorName: n.doctor?.fullName || n.finalizedByName || 'Attending Doctor',
+  chiefComplaint: n.chiefComplaint,
+  symptoms: n.symptoms,
+  symptomDuration: n.symptomDuration,
+  painSeverity: n.painSeverity,
+  historyNotes: n.historyNotes,
+  extraoralFindings: n.extraoralFindings,
+  intraoralFindings: n.intraoralFindings,
+  toothSpecificFindings: n.toothSpecificFindings,
+  periodontalFindings: n.periodontalFindings,
+  examinationNotes: n.examinationNotes,
+  primaryDiagnosis: n.primaryDiagnosis,
+  additionalDiagnoses: n.additionalDiagnoses,
+  diagnosisNotes: n.diagnosisNotes,
+  treatmentPerformed: n.treatmentPerformed,
+  treatmentToothNumber: n.treatmentToothNumber,
+  treatmentDescription: n.treatmentDescription,
+  materialsUsed: n.materialsUsed,
+  treatmentOutcome: n.treatmentOutcome,
+  treatmentRecommendations: n.treatmentRecommendations,
+  referralNotes: n.referralNotes,
+  followUpRequired: n.followUpRequired,
+  followUpDate: n.followUpDate,
+  followUpInstructions: n.followUpInstructions,
+  patientAdvice: n.patientAdvice,
+  addenda: Array.isArray(n.addenda) ? n.addenda : [],
+  visitDate: n.consultationDate ? n.consultationDate.slice(0, 10) : (n.createdAt ? n.createdAt.slice(0, 10) : getTodayDateStr()),
+  complaint: n.chiefComplaint || '',
+  findings: n.examinationNotes || n.intraoralFindings || '',
+  plan: n.treatmentRecommendations || n.treatmentPerformed || '',
+  patient: n.patient
+    ? {
+      id: n.patient.id,
+      patientCode: n.patient.patientCode,
+      firstName: n.patient.firstName,
+      lastName: n.patient.lastName,
+      gender: n.patient.gender,
+      dateOfBirth: n.patient.dateOfBirth,
+      mobile: n.patient.mobile,
+      medicalSafetyAlerts: Array.isArray(n.patient.medicalSafetyAlerts)
+        ? n.patient.medicalSafetyAlerts
+        : [],
+    }
+    : undefined,
+  doctor: n.doctor
+    ? {
+      id: n.doctor.id,
+      fullName: n.doctor.fullName,
+      email: n.doctor.email,
+      role: n.doctor.role,
+    }
+    : undefined,
+  appointment: n.appointment,
+  createdAt: n.createdAt || new Date().toISOString(),
+  updatedAt: n.updatedAt,
+});
+
+export const fetchClinicalNoteById = async (id: string): Promise<ClinicalNoteRecord | null> => {
+  const normalizedId = id.trim();
+  if (!normalizedId) return null;
+  const existing = clinicalNotesState.find((n) => n.id === normalizedId);
+  if (!hasAuthToken()) return existing || null;
+
+  try {
+    const remote = await apiClient.get<any>(`/clinical-notes/${encodeURIComponent(normalizedId)}`);
+    if (remote?.id) {
+      const mapped = mapRemoteClinicalNote(remote);
+      const idx = clinicalNotesState.findIndex((n) => n.id === mapped.id);
+      if (idx >= 0) {
+        clinicalNotesState = clinicalNotesState.map((n, i) => (i === idx ? mapped : n));
+      } else {
+        clinicalNotesState = [mapped, ...clinicalNotesState];
+      }
+      emitChange();
+      return mapped;
+    }
+  } catch (err) {
+    console.warn('[clinicStore] fetchClinicalNoteById failed:', err);
+  }
+  return existing || null;
+};
+
+export const fetchAppointmentClinicalNotes = async (
+  appointmentId: string
+): Promise<ClinicalNoteRecord[]> => {
+  const normalizedId = appointmentId.trim();
+  if (!normalizedId) return [];
+
+  if (hasAuthToken()) {
+    try {
+      const remote = await apiClient.get<any[]>(`/appointments/${encodeURIComponent(normalizedId)}/clinical-notes`);
+      if (Array.isArray(remote)) {
+        const mapped: ClinicalNoteRecord[] = remote.map(mapRemoteClinicalNote);
+
+        const mappedById = new Map(mapped.map((m) => [m.id, m]));
+        const retainedOthers = clinicalNotesState.filter(
+          (cn) => cn.appointmentId !== normalizedId && !mappedById.has(cn.id)
+        );
+        clinicalNotesState = [...mapped, ...retainedOthers];
+        emitChange();
+        return mapped;
+      }
+    } catch (err) {
+      console.warn('[clinicStore] fetchAppointmentClinicalNotes failed:', err);
+    }
+  }
+
+  return clinicalNotesState.filter((cn) => cn.appointmentId === normalizedId);
+};
+
 export const addClinicalNote = (
   note: ClinicalNoteInput
 ): Promise<ClinicalNoteRecord> & ClinicalNoteRecord => {
@@ -5117,12 +5277,30 @@ export const addClinicalNote = (
   const examinationNotes = (note.examinationNotes || note.findings || '').trim();
   const treatmentRecommendations = (note.treatmentRecommendations || note.plan || '').trim();
 
+  const safeAppointmentId =
+    typeof note.appointmentId === 'string' && note.appointmentId.trim()
+      ? note.appointmentId.trim()
+      : undefined;
+  const matchedAppt = safeAppointmentId ? findAppointment(appointmentsState, safeAppointmentId) : undefined;
+  const resolvedBackendAppointmentId = matchedAppt?.backendId || matchedAppt?.id || safeAppointmentId;
+
   const localNote: ClinicalNoteRecord = {
     id: tempId,
     noteNumber: optimisticNumber,
     clinicId: undefined,
     patientId: matchedPatient?.id || note.patientId,
-    appointmentId: note.appointmentId,
+    appointmentId: resolvedBackendAppointmentId,
+    appointment: matchedAppt
+      ? {
+        id: matchedAppt.backendId || matchedAppt.id,
+        date: matchedAppt.date,
+        time: matchedAppt.time,
+        visitType: matchedAppt.visitType,
+        treatmentType: matchedAppt.treatmentType,
+        status: matchedAppt.status,
+        bookingRef: matchedAppt.bookingRef,
+      }
+      : undefined,
     doctorId: note.doctorId || 'doc-current',
     doctorName: note.doctorName || 'Attending Doctor',
     consultationDate: note.consultationDate || new Date().toISOString(),
@@ -5183,7 +5361,7 @@ export const addClinicalNote = (
       try {
         const created = await apiClient.post<any>('/clinical-notes', {
           patientId: matchedPatient?.backendId || note.patientId,
-          appointmentId: note.appointmentId,
+          appointmentId: resolvedBackendAppointmentId,
           doctorId: note.doctorId,
           consultationDate: note.consultationDate,
           consultationType: note.consultationType,
@@ -5221,6 +5399,7 @@ export const addClinicalNote = (
                 ...cn,
                 id: created.id,
                 noteNumber: created.noteNumber || cn.noteNumber,
+                appointmentId: created.appointmentId ?? cn.appointmentId,
                 status: created.status || cn.status,
                 finalizedAt: created.finalizedAt || cn.finalizedAt,
                 finalizedById: created.finalizedById || cn.finalizedById,
@@ -5237,8 +5416,10 @@ export const addClinicalNote = (
           return clinicalNotesState.find((c) => c.id === created.id) || localNote;
         }
       } catch (err) {
-        console.warn('[clinicStore] addClinicalNote backend sync failed (retained locally):', err);
-        // Retain the note locally so user data is never lost on network or sync failures
+        console.warn('[clinicStore] addClinicalNote failed on backend, rolling back:', err);
+        clinicalNotesState = prevNotes;
+        emitChange();
+        throw err;
       }
     }
     return localNote;
@@ -5254,10 +5435,44 @@ export const updateClinicalNote = async (
   id: string,
   patch: Partial<ClinicalNoteInput>
 ): Promise<ClinicalNoteRecord> => {
+  const prevNotes = [...clinicalNotesState];
+  const normalizedApptPatch =
+    patch.appointmentId === null
+      ? null
+      : typeof patch.appointmentId === 'string' && patch.appointmentId.trim()
+        ? patch.appointmentId.trim()
+        : undefined;
+  const matchedPatchAppt =
+    typeof normalizedApptPatch === 'string' ? findAppointment(appointmentsState, normalizedApptPatch) : undefined;
+  const resolvedPatchApptId =
+    normalizedApptPatch === null
+      ? null
+      : typeof normalizedApptPatch === 'string'
+        ? (matchedPatchAppt?.backendId || matchedPatchAppt?.id || normalizedApptPatch)
+        : undefined;
+
   clinicalNotesState = clinicalNotesState.map((cn) => {
     if (cn.id !== id) return cn;
     return {
       ...cn,
+      ...(resolvedPatchApptId === null
+        ? { appointmentId: undefined, appointment: undefined }
+        : typeof resolvedPatchApptId === 'string'
+          ? {
+            appointmentId: resolvedPatchApptId,
+            appointment: matchedPatchAppt
+              ? {
+                id: matchedPatchAppt.backendId || matchedPatchAppt.id,
+                date: matchedPatchAppt.date,
+                time: matchedPatchAppt.time,
+                visitType: matchedPatchAppt.visitType,
+                treatmentType: matchedPatchAppt.treatmentType,
+                status: matchedPatchAppt.status,
+                bookingRef: matchedPatchAppt.bookingRef,
+              }
+              : cn.appointment,
+          }
+          : {}),
       ...(patch.chiefComplaint !== undefined ? { chiefComplaint: patch.chiefComplaint.trim(), complaint: patch.chiefComplaint.trim() } : {}),
       ...(patch.primaryDiagnosis !== undefined ? { primaryDiagnosis: patch.primaryDiagnosis.trim() } : {}),
       ...(patch.examinationNotes !== undefined ? { examinationNotes: patch.examinationNotes.trim(), findings: patch.examinationNotes.trim() } : {}),
@@ -5296,13 +5511,21 @@ export const updateClinicalNote = async (
 
   if (hasAuthToken() && isLikelyBackendId) {
     try {
-      const updated = await apiClient.patch<any>(`/clinical-notes/${id}`, patch);
+      const apiPatch: Record<string, any> = { ...patch };
+      if (resolvedPatchApptId !== undefined) {
+        apiPatch.appointmentId = resolvedPatchApptId;
+      } else {
+        delete apiPatch.appointmentId;
+      }
+      const updated = await apiClient.patch<any>(`/clinical-notes/${id}`, apiPatch);
       if (updated?.id) {
         clinicalNotesState = clinicalNotesState.map((cn) =>
           cn.id === id
             ? {
               ...cn,
               ...updated,
+              appointmentId: updated.appointmentId ?? cn.appointmentId,
+              appointment: updated.appointment ?? cn.appointment,
               visitDate: updated.consultationDate ? updated.consultationDate.slice(0, 10) : cn.visitDate,
               complaint: updated.chiefComplaint || cn.complaint,
               findings: updated.examinationNotes || updated.intraoralFindings || cn.findings,
@@ -5314,8 +5537,10 @@ export const updateClinicalNote = async (
         return clinicalNotesState.find((c) => c.id === id)!;
       }
     } catch (err) {
-      console.warn('[clinicStore] updateClinicalNote backend sync failed (retained locally):', err);
-      // Retain the updated clinical note locally
+      console.warn('[clinicStore] updateClinicalNote failed on backend, rolling back:', err);
+      clinicalNotesState = prevNotes;
+      emitChange();
+      throw err;
     }
   }
 

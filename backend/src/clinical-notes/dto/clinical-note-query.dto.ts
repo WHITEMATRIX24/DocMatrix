@@ -7,6 +7,10 @@ export class ClinicalNoteQueryDto {
 
   @IsOptional()
   @IsString()
+  appointmentId?: string;
+
+  @IsOptional()
+  @IsString()
   doctorId?: string;
 
   @IsOptional()
