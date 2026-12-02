@@ -62,5 +62,17 @@ describe.skipIf(!url)('Invoice creation integrity on PostgreSQL', () => {
     const saved = await db.patient.findFirstOrThrow({ where: { id: result.id } });
     expect(saved).toMatchObject({ dateOfBirth: null, age: 42 });
   });
+  it('creates distinct unlinked services with identical descriptions and different operation keys', async () => {
+    const one = await service.createAndIssueInvoice(clinic.id, user, { ...request(), creationKey: randomUUID() });
+    const two = await service.createAndIssueInvoice(clinic.id, user, { ...request(), creationKey: randomUUID() });
+    expect(one.id).not.toBe(two.id);
+  });
+  it('replays an issued invoice key once and rejects reuse for changed line items', async () => {
+    const creationKey = randomUUID(); const dto = { ...request(), creationKey };
+    const [one, two] = await Promise.all([service.createAndIssueInvoice(clinic.id, user, dto), service.createAndIssueInvoice(clinic.id, user, dto)]);
+    expect(one.id).toBe(two.id);
+    expect(await db.invoice.count({ where: { clinicId: clinic.id, creationKey } })).toBe(1);
+    await expect(service.createAndIssueInvoice(clinic.id, user, { ...dto, items: [{ name: 'Review extended', quantity: 1, unitPrice: 900 }] })).rejects.toThrow('different request');
+  });
 
 });

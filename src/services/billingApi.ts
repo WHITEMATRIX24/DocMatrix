@@ -283,6 +283,7 @@ class BillingApiService {
   }
 
   async createAndIssueInvoice(data: {
+    creationKey?: string
     patientId: string
     appointmentId?: string
     treatmentPlanId?: string

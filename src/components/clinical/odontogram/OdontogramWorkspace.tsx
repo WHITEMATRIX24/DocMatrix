@@ -364,7 +364,7 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
     setSaving(true)
     setError('')
     try {
-      const inv = createItemisedInvoice({
+      const inv = await createItemisedInvoice({
         patientId: patient.id,
         appointmentId: trt.appointmentId || appointmentId || undefined,
         items: [
@@ -380,7 +380,6 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
         ],
         notes: `Generated from Odontogram completed procedure on Tooth #${trt.toothNumber}${trt.performedByName || activeDoctor ? ` (${trt.performedByName || activeDoctor})` : ''}.`,
       })
-      if ((inv as any)._syncPromise) await (inv as any)._syncPromise
       await updateOdontogramTreatment(
         effectivePatientId,
         trt.id,

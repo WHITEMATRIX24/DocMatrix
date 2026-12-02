@@ -19,7 +19,7 @@ import MeadowBlush from './components/originkit/ui/still-sunset-meadow'
 import { findDemoUserById, DEMO_USERS } from './mocks/auth'
 import { getCurrentUser, restoreSession, logout as authLogout, clearAllClinicStores, initAllClinicStores } from './services/authService'
 import { syncWithBackend, clearClinicStore, initClinicSession, isAuthenticatedClinic } from './services/clinicStore'
-import { AUTH_SESSION_CHANGED } from './services/authSession'
+import { AUTH_SESSION_CHANGED, getAuthSessionContext } from './services/authSession'
 
 export function getSafeNextPath(rawNext) {
   if (!rawNext) return '/dashboard'
@@ -819,9 +819,12 @@ export default function App() {
 
   // Refresh cached role/navigation after server-side role changes or revocation.
   useEffect(() => {
+    let sessionContext = getAuthSessionContext()
     const updateFromSession = () => {
+      const nextContext = getAuthSessionContext()
       const user = getCurrentUser()
-      if (!user) clearAllClinicStores()
+      if (!user || nextContext !== sessionContext) clearAllClinicStores()
+      sessionContext = nextContext
       setCurrentUser(previous => JSON.stringify(previous) === JSON.stringify(user) ? previous : user)
     }
     let checking = false
@@ -857,7 +860,7 @@ export default function App() {
     } else {
       initClinicSession()
     }
-  }, [currentUser, isPlatformAdminRoute])
+  }, [currentUser?.id, currentUser?.clinicId, currentUser?.role, currentUser?.isPlatformAdmin, currentUser?.canPractice, isPlatformAdminRoute])
 
   // Hash compatibility: support deep-linking via #/route if accessed
   useEffect(() => {

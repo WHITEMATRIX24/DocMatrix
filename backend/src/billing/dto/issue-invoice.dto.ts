@@ -5,6 +5,8 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsNotEmpty,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -34,6 +36,12 @@ export class UpfrontPaymentDto {
 }
 
 export class CreateAndIssueInvoiceDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  creationKey?: string;
+
   @IsString()
   patientId: string;
 

@@ -1,5 +1,7 @@
 import { browserLocalStorage, browserSessionStorage } from '@/services/browserStorage';
 import { verifiedBirthDate } from './patientImport'
+import { getAuthSessionContext } from './authSession'
+import { medicalHistoryPayload, mapMedicalHistory } from './medicalHistory'
 import { isClinicalStaffMember, subscribeStaff } from './clinicStaffStore'
 import { canClinic, getPermissionUser } from './permissions'
 import { useSyncExternalStore } from 'react'
@@ -1393,7 +1395,12 @@ let syncErrorState: string | null = null;
 let lastSyncTimeState: string | null = null;
 let currentSyncVersion = 0;
 let mutationContextVersion = 0;
-export const getClinicMutationVersion = () => mutationContextVersion;
+export const getClinicMutationVersion = () => JSON.stringify([mutationContextVersion, getAuthSessionContext()]);
+const assertMutationSession = (session: string) => {
+  if (getClinicMutationVersion() !== session) throw new Error('Session changed.');
+};
+type InvoiceSave = InvoiceRecord & Promise<InvoiceRecord>;
+const pendingInvoiceSaves = new Map<string, InvoiceSave>();
 
 const initialIsAuth = isAuthenticatedClinic();
 const activeKey = getStorageKey();
@@ -1667,6 +1674,7 @@ export const initClinicSession = (clinicId?: string) => {
  * Clear clinic-scoped store completely on logout or account switch
  */
 export const clearClinicStore = () => {
+  pendingInvoiceSaves.clear();
   mutationContextVersion++;
   currentSyncVersion++;
   const currentKey = getStorageKey();
@@ -1948,6 +1956,7 @@ export const mapRemoteAppointment = (a: any): AppointmentRecord => {
 };
 
 export const fetchAppointmentById = async (id: string): Promise<AppointmentRecord | null> => {
+  const session = getClinicMutationVersion();
   if (!id) return null;
   const existing = findAppointment(appointmentsState, id);
   if (existing) return existing;
@@ -1959,6 +1968,7 @@ export const fetchAppointmentById = async (id: string): Promise<AppointmentRecor
   try {
     if (resolvedId && !resolvedId.startsWith('APT-')) {
       const remote = await apiClient.get<any>(`/appointments/${resolvedId}`);
+      if (session !== getClinicMutationVersion()) return null;
       if (remote && remote.id) {
         if (id.startsWith('APT-')) {
           registerBookingRef(id, remote.id);
@@ -1978,11 +1988,13 @@ export const fetchAppointmentById = async (id: string): Promise<AppointmentRecor
       }
     }
   } catch {
-    // Fall through to full appointments sync if direct fetch fails
+    if (session !== getClinicMutationVersion()) return null;
+    // Fall through to full appointments sync if direct fetch fails.
   }
 
   try {
     await syncWithBackend();
+    if (session !== getClinicMutationVersion()) return null;
     const afterSync = findAppointment(appointmentsState, id);
     if (afterSync) return afterSync;
   } catch { /* ignore */ }
@@ -2085,7 +2097,7 @@ export const syncWithBackend = async (): Promise<void> => {
           backendId: p.id,
           firstName: p.firstName,
           lastName: p.lastName,
-          age: computeAgeFromDob(p.dateOfBirth, p.age) || '30',
+          age: computeAgeFromDob(p.dateOfBirth, p.age),
           dateOfBirth: p.dateOfBirth || '',
           gender: (p.gender || 'other').toLowerCase(),
           mobile: p.mobile,
@@ -2099,12 +2111,7 @@ export const syncWithBackend = async (): Promise<void> => {
           emergencyName: p.emergencyName || '',
           emergencyPhone: p.emergencyPhone || '',
           relationship: p.relationship || '',
-          allergies: p.medicalSafetyAlerts?.allergies ? 'yes' : 'no',
-          allergiesDetails: p.medicalSafetyAlerts?.allergies || '',
-          medications: p.medicalSafetyAlerts?.medications ? 'yes' : 'no',
-          medicationsDetails: p.medicalSafetyAlerts?.medications || '',
-          conditions: p.medicalSafetyAlerts?.conditions ? 'yes' : 'no',
-          conditionsDetails: p.medicalSafetyAlerts?.conditions || '',
+          ...mapMedicalHistory(p.medicalSafetyAlerts),
           createdAt: p.createdAt || new Date().toISOString(),
         }))
       : [];
@@ -2993,9 +3000,14 @@ export const sendAppointmentReminder = (
 
 export const savePatient = (data: Omit<PatientRecord, 'id' | 'createdAt'>): PatientRecord => {
   const mutationSession = getClinicMutationVersion();
-  const computedAge = (data.dateOfBirth ? computeAgeFromDob(data.dateOfBirth) : '') || (data.age ? String(data.age).trim() : '') || '30'
+  const dob = verifiedBirthDate(data.dateOfBirth);
+  if (data.dateOfBirth?.trim() && !dob) throw new Error('Date of birth is invalid.');
+  const enteredAge = data.age === undefined || data.age === null ? '' : String(data.age).trim();
+  if (enteredAge && (!Number.isInteger(Number(enteredAge)) || Number(enteredAge) < 0 || Number(enteredAge) > 130)) throw new Error('Age must be between 0 and 130.');
+  const computedAge = dob ? computeAgeFromDob(dob) : enteredAge;
   const newPatient: PatientRecord = {
     ...data,
+    dateOfBirth: dob || '',
     age: computedAge,
     id: generateNextPatientId(patientsState),
     createdAt: new Date().toISOString()
@@ -3009,16 +3021,12 @@ export const savePatient = (data: Omit<PatientRecord, 'id' | 'createdAt'>): Pati
       ? (browserSessionStorage.getItem('docmatrix_auth_token') || browserLocalStorage.getItem('docmatrix_auth_token'))
       : null;
     if (token) {
-      const parsedAge = Number(data.age);
-      const fallbackDob =
-        Number.isFinite(parsedAge) && parsedAge > 0 && parsedAge <= 120 && parsedAge !== 30
-          ? `${new Date().getFullYear() - Math.round(parsedAge)}-01-01`
-          : '1990-01-01';
       const syncPromise = apiClient.post('/patients', {
         patientCode: newPatient.id,
         firstName: data.firstName,
         lastName: data.lastName,
-        dateOfBirth: data.dateOfBirth || fallbackDob,
+        dateOfBirth: dob || undefined,
+        age: !dob && enteredAge !== '' ? Number(enteredAge) : undefined,
         gender: (data.gender || 'undisclosed').toUpperCase(),
         mobile: data.mobile || '0000000000',
         countryCode: data.countryCode || '+91',
@@ -3030,11 +3038,7 @@ export const savePatient = (data: Omit<PatientRecord, 'id' | 'createdAt'>): Pati
         emergencyName: data.emergencyName || undefined,
         emergencyPhone: data.emergencyPhone || undefined,
         relationship: data.relationship || undefined,
-        medicalSafetyAlerts: (data.allergies === 'yes' || data.conditions === 'yes' || data.medications === 'yes') ? {
-          allergies: data.allergiesDetails,
-          conditions: data.conditionsDetails,
-          medications: data.medicationsDetails,
-        } : undefined,
+        medicalSafetyAlerts: medicalHistoryPayload(data),
       }).then((created) => {
         if (getClinicMutationVersion() !== mutationSession) return;
         if (created?.id) {
@@ -3158,43 +3162,34 @@ const sanitizeTariffId = (serviceId?: string): string | undefined => {
 
 /** Create an itemised invoice; totals are computed from the line items. An optional upfront payment can be recorded. */
 export function createItemisedInvoice(details: {
+  creationKey?: string
   patientId: string
   items: InvoiceLineItem[]
   appointmentId?: string
   treatmentPlanId?: string
   notes?: string
   upfrontPayment?: Omit<InvoicePayment, 'id' | 'receivedAt'>
-}): InvoiceRecord {
+}): InvoiceSave {
+  const session = getClinicMutationVersion();
+  const creationKey = details.creationKey || crypto.randomUUID();
+  const pendingKey = JSON.stringify([session, details.appointmentId || creationKey]);
+  const pending = pendingInvoiceSaves.get(pendingKey);
+  if (pending) return pending;
+  // Explicit appointment linkage is an identity; descriptions are not.
   // Duplicate prevention check 1: Exact appointment match
   if (details.appointmentId) {
     const targetApptId = details.appointmentId
     const existing = invoicesState.find(
       (inv) =>
-        inv.status !== 'Void' &&
-        (inv.appointmentId === targetApptId ||
-          (inv.notes && inv.notes.includes(targetApptId)))
+        inv.status !== 'Void' && inv.status !== 'Cancelled' &&
+        inv.appointmentId === targetApptId
     )
     if (existing) {
       return Object.assign(Promise.resolve(existing), existing) as InvoiceRecord & Promise<InvoiceRecord>
     }
   }
 
-  // Duplicate prevention check 2: Same patient + same treatment description created today
   const treatmentDesc = details.items.map((i) => i.name).join(', ')
-  const todayStr = new Date().toISOString().slice(0, 10)
-  const existingSameConsultation = invoicesState.find((inv) => {
-    if (details.appointmentId || inv.appointmentId) return false
-    if (inv.status === 'Void') return false
-    if (inv.patientId !== details.patientId) return false
-    const invDate = (inv.createdAt || '').slice(0, 10)
-    if (invDate && invDate !== todayStr) return false
-    const d1 = (inv.description || '').toLowerCase().replace(/[^a-z0-9]/g, '')
-    const d2 = treatmentDesc.toLowerCase().replace(/[^a-z0-9]/g, '')
-    return d1 && d2 && (d1 === d2 || d1.includes(d2) || d2.includes(d1))
-  })
-  if (existingSameConsultation) {
-    return Object.assign(Promise.resolve(existingSameConsultation), existingSameConsultation) as InvoiceRecord & Promise<InvoiceRecord>
-  }
 
   const totals = details.items.reduce(
     (acc, item) => {
@@ -3208,19 +3203,19 @@ export function createItemisedInvoice(details: {
   )
   const amount = Math.round((totals.subtotal - totals.discount + totals.tax) * 100) / 100
   const now = new Date().toISOString()
-  const stamp = Date.now().toString()
+  const stamp = crypto.randomUUID()
 
   const payments: InvoicePayment[] = []
   if (details.upfrontPayment && details.upfrontPayment.amount > 0) {
     payments.push({
       ...details.upfrontPayment,
       amount: Math.min(details.upfrontPayment.amount, amount),
-      id: `PAY-${stamp.slice(-8)}`,
+      id: `PAY-${crypto.randomUUID()}`,
       receivedAt: now,
     })
   }
   const record: InvoiceRecord = {
-    id: `INV-${stamp.slice(-8)}`,
+    id: `INV-${stamp}`,
     patientId: details.patientId,
     description: treatmentDesc,
     amount,
@@ -3255,6 +3250,7 @@ export function createItemisedInvoice(details: {
       ? (targetApptId && apptNoteTag && !details.notes.includes(targetApptId) ? `${details.notes} | ${apptNoteTag}` : details.notes)
       : (apptNoteTag || undefined)
     const payload = {
+      creationKey,
       patientId: details.patientId,
       appointmentId: safeApptId,
       treatmentPlanId: safePlanId,
@@ -3280,6 +3276,7 @@ export function createItemisedInvoice(details: {
     }
 
     const promise = billingApi.createAndIssueInvoice(payload).then((created) => {
+      assertMutationSession(session);
       const syncedRecord: InvoiceRecord = {
         ...record,
         id: created.invoiceNumber || created.id,
@@ -3307,12 +3304,18 @@ export function createItemisedInvoice(details: {
       return syncedRecord
     }).catch((err) => {
       // Revert optimistic insert on backend failure
-      invoicesState = invoicesState.filter((inv) => inv.id !== record.id)
-      emitChange()
+      // Remove only this operation's optimistic object, never another session's records.
+      const remaining = invoicesState.filter((inv) => inv !== record);
+      if (remaining.length !== invoicesState.length) { invoicesState = remaining; emitChange(); }
+      assertMutationSession(session);
       throw err
     })
 
-    return Object.assign(promise, record) as InvoiceRecord & Promise<InvoiceRecord>
+    const save = Object.assign(promise, record) as InvoiceSave;
+    pendingInvoiceSaves.set(pendingKey, save);
+    const release = () => { if (pendingInvoiceSaves.get(pendingKey) === save) pendingInvoiceSaves.delete(pendingKey); };
+    void promise.then(release, release);
+    return save
   }
 
   // Demo / offline unauthenticated session: commit locally
@@ -3322,10 +3325,65 @@ export function createItemisedInvoice(details: {
 }
 
 /** Record a part or full payment against an invoice. The amount is capped at the remaining balance. */
+function refreshedInvoice(base: InvoiceRecord, remote: BackendInvoice): InvoiceRecord {
+  return {
+    ...base,
+    id: remote.invoiceNumber || base.id,
+    backendId: remote.id || base.backendId,
+    amount: Number(remote.totalAmount ?? base.amount),
+    subtotal: Number(remote.subtotal ?? base.subtotal),
+    discountTotal: Number(remote.discountTotal ?? base.discountTotal),
+    taxTotal: Number(remote.taxTotal ?? base.taxTotal),
+    status: remote.status ? toFrontendStatus(remote.status) : base.status,
+    payments: Array.isArray(remote.payments) ? remote.payments.map(p => ({
+      id: p.id, amount: p.type === 'REFUND' ? -Math.abs(Number(p.amount)) : Number(p.amount),
+      mode: toFrontendMode(p.mode) as PaymentMode, reference: p.reference || undefined,
+      receivedAt: p.receivedAt || new Date().toISOString(), type: p.type || 'PAYMENT',
+    })) : base.payments,
+  };
+}
+
+function commitInvoicePayment(invoice: InvoiceRecord, saved: any, fallback: InvoicePayment): InvoiceRecord {
+  const latest = invoicesState.find(row => row.id === invoice.id || row.backendId === (invoice.backendId || invoice.id)) || invoice;
+  const entry: InvoicePayment = {
+    ...fallback, id: saved?.id || fallback.id,
+    amount: fallback.type === 'REFUND' ? -Math.abs(Number(saved?.amount ?? fallback.amount)) : Number(saved?.amount ?? fallback.amount),
+    mode: saved?.mode ? toFrontendMode(saved.mode) as PaymentMode : fallback.mode,
+    receivedAt: saved?.receivedAt || fallback.receivedAt,
+  };
+  const updated = { ...latest, payments: [...(latest.payments || []).filter(p => p.id !== entry.id), entry] };
+  updated.status = deriveInvoiceStatus(updated);
+  invoicesState = invoicesState.map(row => row === latest ? updated : row);
+  emitChange();
+  return updated;
+}
+
+async function refreshConfirmedInvoice(invoice: InvoiceRecord, session: string, operation: 'Payment' | 'Refund'): Promise<InvoiceRecord> {
+  assertMutationSession(session);
+  const expected = invoicesState.find(row => row.id === invoice.id || row.backendId === invoice.backendId);
+  try {
+    const remote = await billingApi.getInvoiceById(invoice.backendId || invoice.id);
+    assertMutationSession(session);
+    const latest = invoicesState.find(row => row.id === invoice.id || row.backendId === invoice.backendId);
+    if (latest !== expected) return latest || invoice;
+    const updated = refreshedInvoice(invoice, remote);
+    invoicesState = invoicesState.map(row => row.id === invoice.id || row.backendId === invoice.backendId ? updated : row);
+    emitChange();
+    return updated;
+  } catch (error) {
+    assertMutationSession(session);
+    syncStatusState = 'FAILED';
+    syncErrorState = `${operation} saved, but invoice refresh failed. Refresh the record before retrying the ${operation.toLowerCase()}.`;
+    emitChange();
+    return invoicesState.find(row => row.id === invoice.id || row.backendId === invoice.backendId) || invoice;
+  }
+}
+
 export function recordInvoicePayment(
   invoiceId: string,
   payment: Omit<InvoicePayment, 'id' | 'receivedAt'> & { receivedAt?: string }
 ): (InvoiceRecord & Promise<InvoiceRecord>) | null {
+  const session = getClinicMutationVersion();
   const index = invoicesState.findIndex(
     (inv) => inv.id === invoiceId || inv.backendId === invoiceId
   )
@@ -3370,44 +3428,14 @@ export function recordInvoicePayment(
   updated.status = deriveInvoiceStatus(updated)
 
   if (isAuthenticatedClinic() && !isDemoSession()) {
-    const promise = billingApi
-      .recordPayment(targetId, {
-        amount: payment.amount,
-        mode: toBackendMode(payment.mode as any),
-        reference: payment.reference,
-        receivedAt: payment.receivedAt,
-      })
-      .then(async () => {
-        const updatedBackendInv = await billingApi.getInvoiceById(targetId)
-        const refreshed: InvoiceRecord = {
-          ...updated,
-          id: updatedBackendInv.invoiceNumber || updated.id,
-          backendId: updatedBackendInv.id,
-          amount: Number(updatedBackendInv.totalAmount) || updated.amount,
-          subtotal: Number(updatedBackendInv.subtotal) || updated.subtotal,
-          discountTotal: Number(updatedBackendInv.discountTotal) || updated.discountTotal,
-          taxTotal: Number(updatedBackendInv.taxTotal) || updated.taxTotal,
-          status: toFrontendStatus(updatedBackendInv.status),
-          payments: Array.isArray(updatedBackendInv.payments)
-            ? updatedBackendInv.payments.map((p: any) => ({
-                id: p.id,
-                amount: p.type === 'REFUND' ? -Math.abs(Number(p.amount) || 0) : (Number(p.amount) || 0),
-                mode: toFrontendMode(p.mode) as PaymentMode,
-                reference: p.reference || undefined,
-                receivedAt: p.receivedAt || new Date().toISOString(),
-                type: p.type || 'PAYMENT',
-              }))
-            : updated.payments,
-        }
-        // Authoritative database-confirmed update: commit to invoicesState only on success
-        invoicesState = invoicesState.map((inv) =>
-          inv.id === invoice.id || inv.backendId === invoice.backendId || inv.id === refreshed.id
-            ? refreshed
-            : inv
-        )
-        emitChange()
-        return refreshed
-      })
+    const promise = billingApi.recordPayment(targetId, {
+      amount: payment.amount, mode: toBackendMode(payment.mode as any),
+      reference: payment.reference, receivedAt: payment.receivedAt,
+    }).then(async saved => {
+      assertMutationSession(session);
+      const confirmed = commitInvoicePayment(invoice, saved, { ...updated.payments![updated.payments!.length - 1], type: 'PAYMENT' });
+      return refreshConfirmedInvoice(confirmed, session, 'Payment');
+    }).catch(error => { assertMutationSession(session); throw error; });
 
     return Object.assign(promise, updated) as InvoiceRecord & Promise<InvoiceRecord>
   }
@@ -3425,6 +3453,7 @@ export async function refundInvoicePayment(
   amountOrOpts: number | { amount: number; reason?: string },
   reasonArg?: string
 ): Promise<InvoiceRecord | null> {
+  const session = getClinicMutationVersion();
   const index = invoicesState.findIndex((inv) => inv.id === invoiceId || inv.backendId === invoiceId)
   if (index === -1) return null
   const invoice = invoicesState[index]
@@ -3436,38 +3465,15 @@ export async function refundInvoicePayment(
   if (refundAmt <= 0) return invoice
 
   if (isAuthenticatedClinic() && !isDemoSession()) {
-    await billingApi.refundPayment(paymentId, {
-      amount: refundAmt,
-      reason: reason?.trim() || 'Payment refunded',
-    })
-    const updatedBackendInv = await billingApi.getInvoiceById(targetId)
-    const refreshed: InvoiceRecord = {
-      ...invoice,
-      id: updatedBackendInv.invoiceNumber || invoice.id,
-      backendId: updatedBackendInv.id,
-      amount: Number(updatedBackendInv.totalAmount) || invoice.amount,
-      subtotal: Number(updatedBackendInv.subtotal) || invoice.subtotal,
-      discountTotal: Number(updatedBackendInv.discountTotal) || invoice.discountTotal,
-      taxTotal: Number(updatedBackendInv.taxTotal) || invoice.taxTotal,
-      status: toFrontendStatus(updatedBackendInv.status),
-      payments: Array.isArray(updatedBackendInv.payments)
-        ? updatedBackendInv.payments.map((p: any) => ({
-            id: p.id,
-            amount: p.type === 'REFUND' ? -Math.abs(Number(p.amount) || 0) : (Number(p.amount) || 0),
-            mode: toFrontendMode(p.mode) as PaymentMode,
-            reference: p.reference || undefined,
-            receivedAt: p.receivedAt || new Date().toISOString(),
-            type: p.type || 'PAYMENT',
-          }))
-        : invoice.payments,
-    }
-    invoicesState = invoicesState.map((inv) =>
-      inv.id === invoice.id || inv.backendId === invoice.backendId || inv.id === refreshed.id
-        ? refreshed
-        : inv
-    )
-    emitChange()
-    return refreshed
+    try {
+      const saved = await billingApi.refundPayment(paymentId, { amount: refundAmt, reason: reason?.trim() || 'Payment refunded' });
+      assertMutationSession(session);
+      const confirmed = commitInvoicePayment(invoice, saved, {
+        id: `REF-${crypto.randomUUID()}`, amount: -refundAmt, mode: original?.mode || 'Cash',
+        reference: `REFUND-${paymentId}`, receivedAt: new Date().toISOString(), type: 'REFUND',
+      });
+      return await refreshConfirmedInvoice(confirmed, session, 'Refund');
+    } catch (error) { assertMutationSession(session); throw error; }
   }
 
   const refundEntry: InvoicePayment = {
@@ -4706,7 +4712,8 @@ export const addPrescription = async (prescription: {
     instructions?: string
   }>
 }): Promise<PrescriptionRecord> => {
-  const tempId = `rx-${Date.now()}`;
+  const session = getClinicMutationVersion();
+  const tempId = `rx-${crypto.randomUUID()}`;
   const optimisticNumber = `RX-${1000 + prescriptionsState.length + 1}`;
 
   // Find matching patient record for local preview
@@ -4749,7 +4756,6 @@ export const addPrescription = async (prescription: {
       : undefined,
   };
 
-  const prevPrescriptions = [...prescriptionsState];
   prescriptionsState = [localPrescription, ...prescriptionsState];
   emitChange();
 
@@ -4765,6 +4771,7 @@ export const addPrescription = async (prescription: {
         items: prescription.items,
       });
 
+      assertMutationSession(session);
       if (created?.id) {
         prescriptionsState = prescriptionsState.map((rx) =>
           rx.id === tempId
@@ -4783,9 +4790,11 @@ export const addPrescription = async (prescription: {
         emitChange();
         return prescriptionsState.find((p) => p.id === created.id) || localPrescription;
       }
+      throw new Error('Prescription saving was not confirmed.');
     } catch (err) {
+      assertMutationSession(session);
       console.warn('[clinicStore] addPrescription failed on backend, rolling back:', err);
-      prescriptionsState = prevPrescriptions;
+      prescriptionsState = prescriptionsState.filter(rx => rx !== localPrescription);
       emitChange();
       throw err;
     }
@@ -4813,10 +4822,12 @@ export const updatePrescription = async (
     }>
   }
 ): Promise<void> => {
-  const prevPrescriptions = [...prescriptionsState];
+  const session = getClinicMutationVersion();
+  const original = prescriptionsState.find(rx => rx.id === id);
+  let optimistic: PrescriptionRecord | undefined;
   prescriptionsState = prescriptionsState.map((rx) => {
     if (rx.id !== id) return rx;
-    return {
+    optimistic = {
       ...rx,
       ...(patch.clinicalNoteId !== undefined ? { clinicalNoteId: patch.clinicalNoteId || undefined } : {}),
       ...(patch.diagnosis !== undefined ? { diagnosis: patch.diagnosis.trim() } : {}),
@@ -4838,15 +4849,17 @@ export const updatePrescription = async (
         }
         : {}),
     };
+    return optimistic;
   });
   emitChange();
 
   if (hasAuthToken()) {
     try {
       const updated = await apiClient.patch<any>(`/prescriptions/${id}`, patch);
+      assertMutationSession(session);
       if (updated?.id) {
         prescriptionsState = prescriptionsState.map((rx) =>
-          rx.id === id
+          rx === optimistic
             ? {
               ...rx,
               diagnosis: updated.diagnosis || rx.diagnosis,
@@ -4858,8 +4871,9 @@ export const updatePrescription = async (
         emitChange();
       }
     } catch (err) {
+      assertMutationSession(session);
       console.warn('[clinicStore] updatePrescription failed on backend, rolling back:', err);
-      prescriptionsState = prevPrescriptions;
+      if (original && optimistic) prescriptionsState = prescriptionsState.map(rx => rx === optimistic ? original : rx);
       emitChange();
       throw err;
     }
@@ -4944,9 +4958,11 @@ export const cancelPrescription = async (id: string, reason: string): Promise<vo
 };
 
 export const refreshPrescriptions = async (): Promise<void> => {
+  const session = getClinicMutationVersion();
   if (!hasAuthToken()) return;
   try {
     const remote = await apiClient.get<any[]>('/prescriptions');
+    assertMutationSession(session);
     if (Array.isArray(remote)) {
       prescriptionsState = remote.map((p: any) => ({
         id: p.id,
@@ -5005,6 +5021,7 @@ export const refreshPrescriptions = async (): Promise<void> => {
       emitChange();
     }
   } catch (err) {
+    assertMutationSession(session);
     console.warn('[clinicStore] refreshPrescriptions failed:', err);
   }
 };

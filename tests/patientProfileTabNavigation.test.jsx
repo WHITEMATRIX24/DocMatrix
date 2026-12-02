@@ -17,21 +17,22 @@ describe('Patient Profile Tab Navigation & Grouped Layout', () => {
     seedClinicFixture()
   })
 
-  it('renders exactly the 6 simplified main navigation tabs in order', async () => {
+  it('renders the seven main navigation tabs including the dental chart', async () => {
     renderAt('/patients/pt-1001')
 
     const tabsNav = await screen.findByRole('navigation', { name: /Patient Profile Sections/i }, { timeout: 10000 })
     expect(tabsNav).toBeInTheDocument()
 
     const tabButtons = within(tabsNav).getAllByRole('button')
-    expect(tabButtons).toHaveLength(6)
+    expect(tabButtons).toHaveLength(7)
 
     expect(tabButtons[0]).toHaveTextContent(/Overview/i)
     expect(tabButtons[1]).toHaveTextContent(/Medical History/i)
     expect(tabButtons[2]).toHaveTextContent(/Clinical/i)
-    expect(tabButtons[3]).toHaveTextContent(/Billing/i)
-    expect(tabButtons[4]).toHaveTextContent(/Documents/i)
-    expect(tabButtons[5]).toHaveTextContent(/Activity/i)
+    expect(tabButtons[3]).toHaveTextContent(/Dental Chart \/ Odontogram/i)
+    expect(tabButtons[4]).toHaveTextContent(/Billing/i)
+    expect(tabButtons[5]).toHaveTextContent(/Documents & Imaging/i)
+    expect(tabButtons[6]).toHaveTextContent(/Activity/i)
 
     // Verify Overview is active by default
     expect(tabButtons[0]).toHaveClass('is-active')
@@ -96,7 +97,7 @@ describe('Patient Profile Tab Navigation & Grouped Layout', () => {
 
     // Default is X-rays & Documents
     expect(xraysSubTab).toHaveClass('is-active')
-    expect(screen.getByRole('heading', { name: /Diagnostic Records & Radiographs/i })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /Documents & Imaging/i })).toBeInTheDocument()
 
     // Click Consent Records subtab
     fireEvent.click(consentsSubTab)

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { browserLocalStorage, browserSessionStorage } from '@/services/browserStorage';
-import { apiClient } from '@/services/apiClient';
+import { apiClient, requestNewAccessToken } from '@/services/apiClient';
 import { billingApi } from '@/services/billingApi';
-import { notifyAuthSessionChanged, notifyAuthSessionRefreshed } from '@/services/authSession';
+import { getAuthSessionVersion, notifyAuthSessionChanged, notifyAuthSessionRefreshed } from '@/services/authSession';
 import { addPrescription, cacheBackendInvoice, clearClinicStore, createItemisedInvoice, fetchAppointmentById, getClinicSnapshot,
   recordInvoicePayment, refundInvoicePayment, refreshPrescriptions, savePatient, updatePrescription } from '@/services/clinicStore';
 
@@ -135,5 +135,37 @@ describe('Clinic mutation response isolation', () => {
     expect((await results).every(result => result.status === 'rejected')).toBe(true);
     expect(create).toHaveBeenCalledTimes(1);
     expect(getClinicSnapshot().invoices).toEqual([]);
+  });
+  it('does not suppress a differently priced service whose description partially matches', async () => {
+    const create = vi.spyOn(billingApi, 'createAndIssueInvoice').mockImplementation(async payload => ({
+      ...invoice, id: crypto.randomUUID(), invoiceNumber: crypto.randomUUID(), totalAmount: payload.items[0].unitPrice,
+    }));
+    await createItemisedInvoice(details);
+    const second = await createItemisedInvoice({ ...details, items: [{ ...details.items[0], name: 'Review extended', unitPrice: 900 }] });
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(second.amount).toBe(900);
+  });
+  it('does not restore the old clinic list over newly saved records after an old edit fails', async () => {
+    vi.spyOn(apiClient, 'post').mockResolvedValueOnce({ id: 'rx-a' }).mockResolvedValueOnce({ id: 'rx-b' });
+    await addPrescription(prescription);
+    const remote = deferred(); vi.spyOn(apiClient, 'patch').mockReturnValue(remote.promise);
+    const pending = updatePrescription('rx-a', { diagnosis: 'Edited' });
+    const rejected = expect(pending).rejects.toThrow('Session changed');
+    clearClinicStore(); login('clinic-b', 'user-b');
+    await addPrescription({ ...prescription, patientId: 'patient-b' });
+    remote.reject(new Error('Old edit rejected')); await rejected;
+    expect(getClinicSnapshot().prescriptions.map(rx => rx.id)).toEqual(['rx-b']);
+  });
+  it('preserves a pending save through an actual same-principal token refresh', async () => {
+    const remote = deferred(); vi.spyOn(billingApi, 'createAndIssueInvoice').mockReturnValue(remote.promise);
+    const pending = createItemisedInvoice(details) as any;
+    const version = getAuthSessionVersion();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 200,
+      json: async () => ({ token: 'refreshed-synthetic-token', user: { id: 'user-a', clinicId: 'clinic-a', role: 'DOCTOR', clinicName: 'Updated' } }),
+    } as Response);
+    expect(await requestNewAccessToken()).toBe('refreshed-synthetic-token');
+    expect(getAuthSessionVersion()).toBe(version);
+    remote.resolve(invoice);
+    await expect(pending).resolves.toMatchObject({ backendId: invoice.id });
   });
 });

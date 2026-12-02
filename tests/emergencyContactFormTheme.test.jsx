@@ -29,6 +29,7 @@ describe('Emergency Contact Form Readability & Theme Harmony', () => {
     // Step 0: Fill minimum required fields to proceed to Step 1
     const firstNameInput = screen.getByPlaceholderText(/Enter first name/i);
     fireEvent.change(firstNameInput, { target: { value: 'Anita' } });
+    fireEvent.change(screen.getByPlaceholderText(/Enter last name/i), { target: { value: 'Synthetic' } });
 
     const ageInput = screen.getByLabelText(/Age in years/i);
     fireEvent.change(ageInput, { target: { value: '28' } });
@@ -42,6 +43,7 @@ describe('Emergency Contact Form Readability & Theme Harmony', () => {
     // Click Continue
     const continueBtn = screen.getByRole('button', { name: /Continue/i });
     fireEvent.click(continueBtn);
+    expect(screen.getByRole('heading', { name: /Emergency contact person/i })).toBeVisible();
   };
 
   it('renders Emergency Contact Person section with heading, icon, and explanation', () => {

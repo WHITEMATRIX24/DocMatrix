@@ -22,8 +22,8 @@ export class PatientsService {
   }
 
   private serializePatient(patient: any) {
-    const dob = patient.dateOfBirth instanceof Date ? patient.dateOfBirth : new Date(patient.dateOfBirth);
-    const age = this.calculateAge(dob);
+    const dob = patient.dateOfBirth ? (patient.dateOfBirth instanceof Date ? patient.dateOfBirth : new Date(patient.dateOfBirth)) : null;
+    const age = dob ? this.calculateAge(dob) : patient.age;
 
     return {
       id: patient.id,
@@ -32,8 +32,8 @@ export class PatientsService {
       firstName: patient.firstName,
       lastName: patient.lastName,
       fullName: `${patient.firstName} ${patient.lastName}`.trim(),
-      dateOfBirth: dob.toISOString().slice(0, 10),
-      age: String(age),
+      dateOfBirth: dob ? dob.toISOString().slice(0, 10) : null,
+      age: age === null || age === undefined ? '' : String(age),
       gender: patient.gender.toLowerCase(),
       mobile: patient.mobile,
       countryCode: patient.countryCode || '+91',
@@ -140,7 +140,7 @@ export class PatientsService {
       }
     }
 
-    const dob = new Date(dto.dateOfBirth);
+    const dob = dto.dateOfBirth ? new Date(dto.dateOfBirth) : null;
 
     const created = await tx.patient.create({
       data: {
@@ -149,6 +149,7 @@ export class PatientsService {
         firstName: dto.firstName.trim(),
         lastName: dto.lastName.trim(),
         dateOfBirth: dob,
+        age: dob ? null : dto.age ?? null,
         gender: dto.gender || 'UNDISCLOSED',
         mobile: dto.mobile.trim(),
         countryCode: dto.countryCode?.trim() || '+91',
@@ -238,7 +239,8 @@ export class PatientsService {
       data: {
         ...(dto.firstName && { firstName: dto.firstName.trim() }),
         ...(dto.lastName && { lastName: dto.lastName.trim() }),
-        ...(dto.dateOfBirth && { dateOfBirth: new Date(dto.dateOfBirth) }),
+        ...(dto.dateOfBirth !== undefined && { dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : null }),
+        ...(dto.age !== undefined && { age: dto.age }),
         ...(dto.gender && { gender: dto.gender }),
         ...(dto.mobile && { mobile: dto.mobile.trim() }),
         ...(dto.countryCode && { countryCode: dto.countryCode.trim() }),

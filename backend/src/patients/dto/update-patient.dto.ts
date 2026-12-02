@@ -1,4 +1,4 @@
-import { IsDateString, IsEnum, IsOptional, IsString } from 'class-validator';
+import { IsDateString, IsEnum, IsInt, IsOptional, IsString, Min, Max } from 'class-validator';
 import { Gender } from '@prisma/client';
 
 export class UpdatePatientDto {
@@ -12,7 +12,13 @@ export class UpdatePatientDto {
 
   @IsDateString()
   @IsOptional()
-  dateOfBirth?: string;
+  dateOfBirth?: string | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(130)
+  age?: number | null;
 
   @IsEnum(Gender)
   @IsOptional()
