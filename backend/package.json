@@ -22,6 +22,8 @@
     "prisma:generate": "prisma generate",
     "db:check": "node --env-file-if-exists=.env scripts/database-health.mjs",
     "test:db": "node scripts/isolated-db.mjs",
+    "test:db:consent": "node scripts/verify-consent-migration.mjs",
+    "db:reconcile:consent": "node scripts/reconcile-existing-consent.mjs",
     "test:db:browser": "node scripts/isolated-db.mjs --browser",
     "test:unit": "vitest run --exclude test/app.e2e-spec.ts --exclude test/auth-real-postgres.spec.ts --exclude src/security/batch-1.postgres.spec.ts --exclude src/security/hardening.postgres.spec.ts"
   },
