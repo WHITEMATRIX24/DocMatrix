@@ -21,6 +21,7 @@ const pg = new EmbeddedPostgres({
 const databaseUrl = name => `postgresql://batch_security:${password}@127.0.0.1:55440/${name}?schema=batch1_security`;
 const prisma = 'node_modules/prisma/build/index.js';
 let server;
+let pgCtl;
 
 function run(args, database = 'postgres', expectFailure = false) {
   const url = databaseUrl(database);
@@ -85,7 +86,8 @@ async function reproduceInspectedLayout(client) {
 try {
   await pg.initialise();
   const platform = process.platform === 'win32' ? 'windows' : process.platform;
-  const { postgres } = await import(`@embedded-postgres/${platform}-${process.arch}`);
+  const { postgres, pg_ctl } = await import(`@embedded-postgres/${platform}-${process.arch}`);
+  pgCtl = pg_ctl;
   server = spawn(postgres, ['-D', join(work, 'postgres'), '-p', '55440', '-h', '127.0.0.1'], {
     stdio: ['ignore', 'ignore', 'pipe'],
   });
@@ -217,7 +219,9 @@ try {
 } finally {
   if (server && server.exitCode === null) {
     const exited = new Promise(accept => server.once('exit', accept));
-    server.kill();
+    if (pgCtl) await new Promise(r => spawn(pgCtl, ['-D', join(work, 'postgres'), 'stop', '-m', 'immediate'], { stdio: 'ignore' }).once('exit', r).once('error', r));
+    if (server.exitCode === null) server.kill();
     await exited;
   }
+  server?.stderr?.destroy();
 }

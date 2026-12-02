@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { ClinicalService } from './clinical.service.js';
+import type { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
 
 const url = process.env.BATCH1_DATABASE_URL;
 if (url) {
@@ -17,7 +18,7 @@ describe.skipIf(!url)('Consent workflow on a migration-created PostgreSQL databa
   let service: ClinicalService;
   let clinic: { id: string };
   let patient: { id: string; patientCode: string };
-  let actor: { id: string; clinicId: string; fullName: string; role: 'DOCTOR'; email: string };
+  let actor: AuthenticatedUser;
   let appointment: { id: string };
 
   beforeAll(async () => {
@@ -32,7 +33,7 @@ describe.skipIf(!url)('Consent workflow on a migration-created PostgreSQL databa
     } });
     const doctor = await db.user.create({ data: {
       clinicId: clinic.id, fullName: 'Synthetic Dentist', email: `${randomUUID()}@example.test`,
-      passwordHash: 'not-a-login-hash', role: 'DOCTOR',
+      passwordHash: 'not-a-login-hash', role: 'DOCTOR', isPlatformAdmin: false, isPrimaryContact: false,
     } });
     actor = { ...doctor, clinicId: clinic.id, role: 'DOCTOR' };
     appointment = await db.appointment.create({ data: {
