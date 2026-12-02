@@ -59,6 +59,23 @@ $ npm run test:cov
 
 ## Deployment
 
+Build the release from a fresh checkout with the deployment environment configured:
+
+```bash
+npm ci --ignore-scripts
+npm run prisma:generate
+npm run build
+node dist/main.js
+```
+
+`npm run build` clears `dist` and compiles all backend sources without incremental
+build state. Keep `dist` and `*.tsbuildinfo` out of Git. Package the newly built
+`dist`, production dependencies (including the generated Prisma client), and
+`package.json`, or build `backend/Dockerfile`, which creates this artifact in a
+separate build stage. Verify startup with the release's runtime configuration
+before promoting it. The public `/` endpoint should return HTTP 200 and
+`Hello World!`; it is a startup smoke check, not a dedicated readiness endpoint.
+
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
 
 If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
