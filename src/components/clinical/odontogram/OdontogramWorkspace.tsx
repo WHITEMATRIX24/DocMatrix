@@ -364,27 +364,32 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
     setSaving(true)
     setError('')
     try {
-      const inv = createItemisedInvoice({
-        patientId: patient.id,
-        appointmentId: trt.appointmentId || appointmentId || undefined,
-        items: [
-          {
-            id: `odo-${trt.id}`,
-            name: `${trt.procedureName} (Tooth #${trt.toothNumber}${trt.surfaces.length ? ` · ${trt.surfaces.join('/')}` : ''})`,
-            toothNumber: String(trt.toothNumber),
-            qty: 1,
-            unitPrice: trt.estimatedCost || 0,
-            discount: 0,
-            gstRate: 0,
-          },
-        ],
-        notes: `Generated from Odontogram completed procedure on Tooth #${trt.toothNumber}${trt.performedByName || activeDoctor ? ` (${trt.performedByName || activeDoctor})` : ''}.`,
-      })
-      if ((inv as any)._syncPromise) await (inv as any)._syncPromise
+      const inv = await Promise.resolve(
+        createItemisedInvoice({
+          patientId: patient.id,
+          appointmentId: trt.appointmentId || appointmentId || undefined,
+          items: [
+            {
+              id: `odo-${trt.id}`,
+              name: `${trt.procedureName} (Tooth #${trt.toothNumber}${trt.surfaces.length ? ` · ${trt.surfaces.join('/')}` : ''})`,
+              toothNumber: String(trt.toothNumber),
+              qty: 1,
+              unitPrice: trt.estimatedCost || 0,
+              discount: 0,
+              gstRate: 0,
+            },
+          ],
+          notes: `Generated from Odontogram completed procedure on Tooth #${trt.toothNumber}${trt.performedByName || activeDoctor ? ` (${trt.performedByName || activeDoctor})` : ''}.`,
+        }),
+      )
+      const persistedInvoiceId = inv.backendId || inv.id
+      if (!persistedInvoiceId) {
+        throw new Error('Invoice could not be confirmed before linking to odontogram treatment.')
+      }
       await updateOdontogramTreatment(
         effectivePatientId,
         trt.id,
-        { invoiceId: inv.id },
+        { invoiceId: persistedInvoiceId },
         activeDoctor,
       )
       await loadChart()

@@ -449,5 +449,27 @@ describe('ReportsService', () => {
         ),
       ).rejects.toThrow(NotFoundException);
     });
+
+    it('bounds dataset queries with finite take limits and date windows', async () => {
+      await reportsService.getSummaryReport(mockClinicId, mockOwnerUser, {
+        fromDate: '2026-10-01',
+        toDate: '2026-10-31',
+      });
+      expect(prisma.patient.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ take: 5000 }),
+      );
+      expect(prisma.invoice.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          take: 5000,
+          where: expect.objectContaining({ OR: expect.any(Array) }),
+        }),
+      );
+      expect(prisma.treatmentPlan.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ take: 5000 }),
+      );
+      expect(prisma.appointment.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ take: 5000 }),
+      );
+    });
   });
 });

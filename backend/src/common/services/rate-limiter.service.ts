@@ -1,9 +1,11 @@
-import { Injectable, Logger, OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleDestroy, Optional, ServiceUnavailableException } from '@nestjs/common';
 import type { Request } from 'express';
 import { isIP } from 'node:net';
 import { RateLimitStore } from './rate-limit-store.interface.js';
 import { MemoryRateLimitStore } from './memory-rate-limit.store.js';
 import { RedisRateLimitStore } from './redis-rate-limit.store.js';
+import { AlertingService } from './alerting.service.js';
+import { sanitizeSecretString } from '../security/log-sanitizer.js';
 
 export interface RateLimitResult {
   allowed: boolean;
@@ -23,9 +25,10 @@ export interface LoginLockResult {
 export class RateLimiterService implements OnModuleDestroy {
   private readonly logger = new Logger(RateLimiterService.name);
   private store: RateLimitStore;
+  private readonly healthFallbackStore = new MemoryRateLimitStore();
   private readonly isMultiInstanceProduction: boolean;
 
-  constructor() {
+  constructor(@Optional() @Inject(AlertingService) private readonly alerting?: AlertingService) {
     const redisUrl = process.env.REDIS_URL;
     const storeType = process.env.RATE_LIMIT_STORE?.toLowerCase();
     this.isMultiInstanceProduction = process.env.NODE_ENV === 'production' && (storeType === 'redis' || !!redisUrl);
@@ -34,7 +37,9 @@ export class RateLimiterService implements OnModuleDestroy {
     if (redisUrl || storeType === 'redis') {
       if (redisUrl) {
         this.logger.log('Initializing Redis rate-limit store for multi-instance backend deployment.');
-        this.store = new RedisRateLimitStore(redisUrl);
+        this.store = new RedisRateLimitStore(redisUrl, (healthy, reason) => {
+          this.alerting?.notifyDependencyState('redis', healthy, reason);
+        });
       } else {
         this.logger.warn('RATE_LIMIT_STORE is set to "redis" but REDIS_URL is not defined. Falling back to memory with warning.');
         this.store = new MemoryRateLimitStore();
@@ -43,6 +48,41 @@ export class RateLimiterService implements OnModuleDestroy {
       this.logger.log('Initializing in-memory rate-limit store (Local/Single-instance mode).');
       this.store = new MemoryRateLimitStore();
     }
+  }
+
+  async checkRedisHealth(timeoutMs = 1500): Promise<{
+    configured: boolean;
+    store: string;
+    status: 'up' | 'down' | 'skipped';
+    latencyMs?: number;
+    error?: string;
+  }> {
+    const storeType = process.env.RATE_LIMIT_STORE?.toLowerCase() || 'memory';
+    const hasRedisUrl = Boolean(process.env.REDIS_URL?.trim());
+    if (!(this.store instanceof RedisRateLimitStore)) {
+      if (storeType === 'redis' || hasRedisUrl || process.env.NODE_ENV === 'production') {
+        return {
+          configured: hasRedisUrl,
+          store: this.getStoreName(),
+          status: 'down',
+          error: 'Redis rate-limit store is required but inactive.',
+        };
+      }
+      return {
+        configured: false,
+        store: this.getStoreName(),
+        status: 'skipped',
+      };
+    }
+
+    const result = await this.store.ping(timeoutMs);
+    return {
+      configured: true,
+      store: this.getStoreName(),
+      status: result.status,
+      latencyMs: result.latencyMs,
+      error: result.error,
+    };
   }
 
   /**
@@ -60,6 +100,7 @@ export class RateLimiterService implements OnModuleDestroy {
     if (this.store) {
       await this.store.destroy();
     }
+    await this.healthFallbackStore.destroy();
   }
 
   // Configuration getters with safe defaults
@@ -178,13 +219,31 @@ export class RateLimiterService implements OnModuleDestroy {
         resetAt,
       };
     } catch (err: any) {
+      const safeErr = sanitizeSecretString(err?.message || 'Rate-limit store failure');
+      this.alerting?.notifyDependencyState('redis', false, safeErr);
+
+      // Health probes must keep per-IP abuse throttling via local memory even when Redis is unavailable,
+      // so liveness never 503s and readiness returns structured dependency status instead of a guard error.
+      if (key.startsWith('rl:health:')) {
+        const res = await this.healthFallbackStore.increment(key, ttlSeconds);
+        const remaining = Math.max(0, limit - res.count);
+        const resetAt = now + res.ttlRemainingSeconds * 1000;
+        return {
+          allowed: res.count <= limit,
+          limit,
+          remaining,
+          retryAfterSeconds: res.count > limit ? Math.max(1, res.ttlRemainingSeconds) : 0,
+          resetAt,
+        };
+      }
+
       if (this.isMultiInstanceProduction) {
-        this.logger.error(`CRITICAL: Shared rate-limit store failure in multi-instance production: ${err.message}`);
+        this.logger.error(`CRITICAL: Shared rate-limit store failure in multi-instance production: ${safeErr}`);
         if (process.env.NODE_ENV === 'production' || process.env.RATE_LIMIT_FAIL_CLOSED === 'true') {
           throw new ServiceUnavailableException('Rate-limiting infrastructure unavailable. Request rejected.');
         }
       } else {
-        this.logger.warn(`Rate-limit store error (local fallback): ${err.message}`);
+        this.logger.warn(`Rate-limit store error (local fallback): ${safeErr}`);
       }
 
       // Safe fallback under non-production or default fail-open policy
@@ -260,6 +319,14 @@ export class RateLimiterService implements OnModuleDestroy {
         this.logger.warn(
           `Security Notice: Brute-force threshold (${ipResult.count}) exceeded for IP ${ipPrefix} on account ${normalizedEmail}. Targeted lockout active for ${ipResult.ttlRemainingSeconds}s.`,
         );
+        this.alerting?.emit({
+          rule: 'BRUTE_FORCE_LOCKOUT',
+          severity: 'warning',
+          title: 'Login brute-force threshold exceeded',
+          summary: `Targeted lockout triggered for IP ${ipPrefix} (${ipResult.count} failed attempts).`,
+          fingerprint: `bf:${ipPrefix}:${normalizedEmail}`,
+          metadata: { ipPrefix, failures: ipResult.count, lockoutSeconds: ipResult.ttlRemainingSeconds },
+        });
         return {
           locked: true,
           retryAfterSeconds: ipResult.ttlRemainingSeconds,
@@ -272,6 +339,14 @@ export class RateLimiterService implements OnModuleDestroy {
         this.logger.warn(
           `Security Notice: Distributed credential attack detected on account ${normalizedEmail} (${accResult.count} failures). Temporary global protection active.`,
         );
+        this.alerting?.emit({
+          rule: 'DISTRIBUTED_CREDENTIAL_ATTACK',
+          severity: 'critical',
+          title: 'Distributed credential attack protection activated',
+          summary: `Distributed login failures (${accResult.count}) exceeded threshold for an account.`,
+          fingerprint: `dist_bf:${normalizedEmail}`,
+          metadata: { failures: accResult.count, lockoutSeconds: accResult.ttlRemainingSeconds },
+        });
         return {
           locked: true,
           retryAfterSeconds: accResult.ttlRemainingSeconds,

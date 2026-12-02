@@ -5,6 +5,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -44,6 +45,11 @@ export class CreateAndIssueInvoiceDto {
   @IsOptional()
   @IsString()
   treatmentPlanId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  creationKey?: string;
 
   @IsOptional()
   @IsString()

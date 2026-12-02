@@ -6,16 +6,21 @@ import {
 import { assertDocumentOwnership } from './document-key.policy.js';
 import {
   Injectable,
+  Inject,
   Logger,
+  Optional,
   BadRequestException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
+import * as fs from 'node:fs/promises';
 import * as path from 'path';
 import { S3StorageProvider } from './s3-storage.provider.js';
 import { LocalStorageProvider } from './local-storage.provider.js';
 import { StorageProvider, DownloadResult } from './storage.interface.js';
 import { MalwareScannerService } from './malware-scanner.service.js';
+import { AlertingService } from '../common/services/alerting.service.js';
+import { sanitizeSecretString } from '../common/security/log-sanitizer.js';
 
 export const MAX_FILE_SIZE_BYTES = MAX_DOCUMENT_SIZE_BYTES;
 
@@ -46,6 +51,7 @@ export class StorageService {
     private readonly s3Provider: S3StorageProvider,
     private readonly localProvider: LocalStorageProvider,
     private readonly malwareScanner?: MalwareScannerService,
+    @Optional() @Inject(AlertingService) private readonly alerting?: AlertingService,
   ) {
     if (this.s3Provider.isAvailable()) {
       this.activeProvider = this.s3Provider;
@@ -70,6 +76,58 @@ export class StorageService {
 
   isCloudStorageEnabled(): boolean {
     return this.activeProvider.providerName === 's3';
+  }
+
+  async checkStorageHealth(timeoutMs = 2500): Promise<{
+    provider: 's3' | 'local';
+    status: 'up' | 'down';
+    latencyMs: number;
+    encryption: string;
+    error?: string;
+  }> {
+    if (this.activeProvider.providerName === 's3') {
+      const res = await this.s3Provider.checkHealth(timeoutMs);
+      const healthy = res.status === 'up';
+      this.alerting?.notifyDependencyState('storage', healthy, res.error);
+      return {
+        provider: 's3',
+        status: healthy ? 'up' : 'down',
+        latencyMs: res.latencyMs,
+        encryption: res.encryption,
+        ...(res.error ? { error: res.error } : {}),
+      };
+    }
+
+    if (process.env.NODE_ENV === 'production') {
+      return {
+        provider: 'local',
+        status: 'down',
+        latencyMs: 0,
+        encryption: 'none',
+        error: 'Local storage fallback is disallowed in production.',
+      };
+    }
+
+    const started = performance.now();
+    try {
+      const baseDir = path.resolve(process.cwd(), 'storage', 'documents');
+      const fallbackDir = path.resolve(process.cwd(), 'storage');
+      await fs.access(baseDir).catch(() => fs.access(fallbackDir).catch(() => fs.access(process.cwd())));
+      return {
+        provider: 'local',
+        status: 'up',
+        latencyMs: Math.round(performance.now() - started),
+        encryption: 'local-filesystem',
+      };
+    } catch {
+      return {
+        provider: 'local',
+        status: 'down',
+        latencyMs: Math.round(performance.now() - started),
+        encryption: 'local-filesystem',
+        error: 'Local storage directory inaccessible',
+      };
+    }
   }
 
   /**
@@ -331,11 +389,12 @@ export class StorageService {
     fileKey: string,
   ): Promise<DownloadResult> {
     assertDocumentOwnership(fileKey, clinicId, patientId);
-    if (fileKey.startsWith('clinics/') || fileKey.startsWith(`${clinicId}/`))
-      return this.getDocumentBuffer(fileKey);
-    return this.localProvider.getBuffer(
-      `${clinicId}/${path.basename(fileKey)}`,
-    );
+    if (!/[\\/]/.test(fileKey) && !this.isCloudStorageEnabled()) {
+      return this.localProvider.getBuffer(
+        `${clinicId}/${path.basename(fileKey)}`,
+      );
+    }
+    return this.getDocumentBuffer(fileKey);
   }
 
   async getDocumentBuffer(fileKey: string): Promise<DownloadResult> {

@@ -136,8 +136,8 @@ describe('Patients Module Refactoring & Clinical Centralization', () => {
 
     // Switch to Documents Tab
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Patient Profile Sections' })).getByRole('button', { name: /Documents/i }))
-    expect(screen.getByText(/Diagnostic Records & Radiographs/i)).toBeInTheDocument()
-    expect(screen.getByText(/Diagnostic Digital RVG X-Ray/i)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /Documents & Imaging/i })).toBeInTheDocument()
+    expect(screen.getByTestId('tab-documents')).toBeInTheDocument()
 
     // Switch to Consent Records Sub-Tab (under Documents)
     fireEvent.click(screen.getByTestId('tab-consents'))
@@ -197,7 +197,7 @@ describe('Patients Module Refactoring & Clinical Centralization', () => {
         </Routes>
       </MemoryRouter>
     )
-    expect(screen.getByText(/Diagnostic Records & Radiographs/i)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /Documents & Imaging/i })).toBeInTheDocument()
     unmountDocs()
 
     // C. Pending Treatments deep link

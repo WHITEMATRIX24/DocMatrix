@@ -1,12 +1,20 @@
 import { Logger } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { RateLimitStore, CounterResult } from './rate-limit-store.interface.js';
+import { sanitizeSecretString } from '../security/log-sanitizer.js';
+
+export interface RedisHealthResult {
+  status: 'up' | 'down';
+  latencyMs: number;
+  error?: string;
+}
 
 export class RedisRateLimitStore implements RateLimitStore {
   readonly name = 'redis';
   private readonly logger = new Logger(RedisRateLimitStore.name);
   private client: Redis | null = null;
   private connected = false;
+  private lastError?: string;
 
   // Lua script for atomic increment with conditional expire
   private readonly INCR_SCRIPT = `
@@ -18,7 +26,10 @@ export class RedisRateLimitStore implements RateLimitStore {
     return {current, ttl}
   `;
 
-  constructor(private readonly redisUrl: string) {
+  constructor(
+    private readonly redisUrl: string,
+    private readonly onStateChange?: (healthy: boolean, reason?: string) => void,
+  ) {
     try {
       this.client = new Redis(this.redisUrl, {
         maxRetriesPerRequest: 2,
@@ -26,35 +37,119 @@ export class RedisRateLimitStore implements RateLimitStore {
         enableReadyCheck: true,
         lazyConnect: false,
         retryStrategy: (times) => {
-          if (times > 5) {
-            this.logger.error(`Redis connection failed after ${times} retries.`);
-            return null; // Stop retrying automatically after 5 attempts
+          // Never return null permanently: continue bounded exponential backoff
+          // so temporary Redis restarts/network blips recover automatically.
+          const delayMs = Math.min(times * 500, 15000);
+          if (times === 1 || times % 5 === 0) {
+            this.logger.warn(`Redis reconnect scheduled in ${delayMs}ms (attempt ${times}).`);
           }
-          return Math.min(times * 200, 2000);
+          return delayMs;
         },
       });
 
-      this.client.on('connect', () => {
+      this.client.on('ready', () => {
+        const recovered = !this.connected;
         this.connected = true;
+        this.lastError = undefined;
         this.logger.log('Connected to shared Redis rate-limiting store.');
+        if (recovered) {
+          this.onStateChange?.(true);
+        }
       });
 
       this.client.on('error', (err) => {
+        const safeMsg = sanitizeSecretString(err?.message || 'Redis connection error');
+        const wasConnected = this.connected;
         this.connected = false;
-        this.logger.error(`Redis rate-limit store error: ${err.message}`);
+        this.lastError = safeMsg;
+        this.logger.error(`Redis rate-limit store error: ${safeMsg}`);
+        if (wasConnected || !this.lastError) {
+          this.onStateChange?.(false, safeMsg);
+        } else {
+          this.onStateChange?.(false, safeMsg);
+        }
       });
 
       this.client.on('close', () => {
-        this.connected = false;
+        if (this.connected) {
+          this.connected = false;
+          this.onStateChange?.(false, this.lastError || 'Redis connection closed');
+        }
+      });
+
+      this.client.on('end', () => {
+        if (this.connected) {
+          this.connected = false;
+          this.onStateChange?.(false, this.lastError || 'Redis connection ended');
+        }
       });
     } catch (err: any) {
-      this.logger.error(`Failed to initialize Redis client: ${err.message}`);
+      const safeMsg = sanitizeSecretString(err?.message || 'Failed to initialize Redis client');
+      this.logger.error(`Failed to initialize Redis client: ${safeMsg}`);
       this.connected = false;
+      this.lastError = safeMsg;
+      this.onStateChange?.(false, safeMsg);
     }
   }
 
   isAvailable(): boolean {
     return this.connected && this.client !== null && this.client.status === 'ready';
+  }
+
+  getLastError(): string | undefined {
+    return this.lastError;
+  }
+
+  async ping(timeoutMs = 1500): Promise<RedisHealthResult> {
+    const started = performance.now();
+    if (!this.client) {
+      return {
+        status: 'down',
+        latencyMs: Math.round(performance.now() - started),
+        error: this.lastError || 'Redis client is not initialized.',
+      };
+    }
+
+    if (this.client.status !== 'ready') {
+      return {
+        status: 'down',
+        latencyMs: Math.round(performance.now() - started),
+        error: this.lastError || `Redis client status is ${this.client.status}.`,
+      };
+    }
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const pong = await Promise.race([
+        this.client.ping(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Redis PING timed out')), timeoutMs);
+        }),
+      ]);
+      if (pong !== 'PONG') {
+        return {
+          status: 'down',
+          latencyMs: Math.round(performance.now() - started),
+          error: `Unexpected Redis PING response: ${String(pong)}`,
+        };
+      }
+      this.connected = true;
+      this.lastError = undefined;
+      return {
+        status: 'up',
+        latencyMs: Math.round(performance.now() - started),
+      };
+    } catch (err: any) {
+      const safeErr = sanitizeSecretString(err?.message || 'Redis PING failed');
+      this.lastError = safeErr;
+      return {
+        status: 'down',
+        latencyMs: Math.round(performance.now() - started),
+        error: safeErr,
+      };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   async increment(key: string, ttlSeconds: number): Promise<CounterResult> {
@@ -77,8 +172,9 @@ export class RedisRateLimitStore implements RateLimitStore {
 
       return { count, ttlRemainingSeconds: ttl };
     } catch (err: any) {
-      this.logger.error(`Redis increment failed for key ${key}: ${err.message}`);
-      throw err;
+      const safeMsg = sanitizeSecretString(err?.message || 'Redis increment failed');
+      this.logger.error(`Redis increment failed for key ${key}: ${safeMsg}`);
+      throw new Error(safeMsg);
     }
   }
 
@@ -90,11 +186,12 @@ export class RedisRateLimitStore implements RateLimitStore {
       pipeline.ttl(key);
       const results = await pipeline.exec();
 
-      if (!results || !results[0] || !results[0][1]) {
+      if (!results || !results[0] || results[0][1] === null || results[0][1] === undefined) {
         return null;
       }
 
-      const count = parseInt(String(results[0][1]), 10);
+      const rawCount = results[0][1];
+      const count = typeof rawCount === 'number' ? rawCount : parseInt(typeof rawCount === 'string' ? rawCount : '', 10);
       const ttl = Number(results[1]?.[1] ?? -1);
 
       if (isNaN(count)) return null;
@@ -104,7 +201,7 @@ export class RedisRateLimitStore implements RateLimitStore {
         ttlRemainingSeconds: ttl > 0 ? ttl : 0,
       };
     } catch (err: any) {
-      this.logger.error(`Redis get failed for key ${key}: ${err.message}`);
+      this.logger.error(`Redis get failed for key ${key}: ${sanitizeSecretString(err?.message || 'error')}`);
       return null;
     }
   }
@@ -114,7 +211,7 @@ export class RedisRateLimitStore implements RateLimitStore {
     try {
       await this.client.set(key, String(value), 'EX', ttlSeconds);
     } catch (err: any) {
-      this.logger.error(`Redis set failed for key ${key}: ${err.message}`);
+      this.logger.error(`Redis set failed for key ${key}: ${sanitizeSecretString(err?.message || 'error')}`);
     }
   }
 
@@ -123,7 +220,7 @@ export class RedisRateLimitStore implements RateLimitStore {
     try {
       await this.client.del(key);
     } catch (err: any) {
-      this.logger.error(`Redis del failed for key ${key}: ${err.message}`);
+      this.logger.error(`Redis del failed for key ${key}: ${sanitizeSecretString(err?.message || 'error')}`);
     }
   }
 
@@ -139,4 +236,3 @@ export class RedisRateLimitStore implements RateLimitStore {
     }
   }
 }
-

@@ -4,6 +4,7 @@ import {
   PatientRecord,
   ClinicalNoteRecord,
   addPatientDocument,
+  hasAuthToken,
 } from './clinicStore';
 
 export type DentalReportType =
@@ -331,27 +332,34 @@ export async function saveDentalReport(
       params
     );
     if (res && res.success) {
-      // Sync document to local state
-      addPatientDocument({
-        patientId: params.patientId,
-        title: params.title,
-        category: 'Other',
-        fileName: `${params.reportType.toLowerCase()}_report.json`,
-        fileSize: '3 KB',
-        doctor: params.doctorName,
-        notes: JSON.stringify({
-          reportType: params.reportType,
-          finalizedAt: new Date().toISOString(),
-          reportData: params.content,
-        }),
-      });
+      // Sync already-persisted backend PDF document into local state without firing a duplicate upload POST.
+      addPatientDocument(
+        {
+          patientId: params.patientId,
+          title: params.title,
+          category: 'Other',
+          fileName: `${params.reportType.toLowerCase()}_report.pdf`,
+          fileSize: '3 KB',
+          mimeType: 'application/pdf',
+          doctor: params.doctorName,
+          notes: JSON.stringify({
+            reportType: params.reportType,
+            finalizedAt: new Date().toISOString(),
+            reportData: params.content,
+          }),
+        },
+        { localOnly: true, id: res.documentId },
+      );
       return res;
     }
   } catch (err) {
+    if (hasAuthToken()) {
+      throw err;
+    }
     console.warn('[DentalReportsApi] Backend save failed, saving to local store:', err);
   }
 
-  // Fallback to local clinicStore
+  // Fallback to local clinicStore only in offline/unauthenticated mode
   const localDoc = addPatientDocument({
     patientId: params.patientId,
     title: params.title,
@@ -365,7 +373,7 @@ export async function saveDentalReport(
       finalizedAt: new Date().toISOString(),
       reportData: params.content,
     }),
-  });
+  }, { localOnly: true });
 
   return { success: true, documentId: localDoc.id };
 }

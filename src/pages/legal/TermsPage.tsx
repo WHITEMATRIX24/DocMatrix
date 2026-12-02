@@ -86,10 +86,10 @@ export const TermsPage: React.FC = () => {
 
             <section>
               <h2 style={{ fontSize: '16px', fontWeight: '750', color: 'var(--charcoal-title, #1a2626)', marginBottom: '6px' }}>
-                3. Data Privacy & Compliance
+                3. Data Ownership, Subprocessors &amp; Legal Review Scope
               </h2>
               <p>
-                DocMatrix is designed in accordance with Indian healthcare standards and ABDM principles. Patient clinical notes and radiographic scans remain the sole property of the treating dental practice.
+                Patient clinical notes, tooth charts, and radiographic scans remain the sole property of the treating dental practice (Data Fiduciary). DocMatrix does not claim formal ABDM accreditation in this release; executed clinic/processor terms, subprocessor agreements, and statutory retention schedules must be approved by Indian legal counsel prior to production onboarding.
               </p>
             </section>
           </div>

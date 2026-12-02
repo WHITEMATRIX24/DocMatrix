@@ -1,4 +1,10 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import 'reflect-metadata';
+import { BadRequestException, ForbiddenException, NotFoundException, ValidationPipe } from '@nestjs/common';
+import {
+  AddOdontogramTreatmentDto,
+  SavePeriodontalEntryDto,
+  UpdateOdontogramTreatmentDto,
+} from './dto/odontogram.dto.js';
 import { OdontogramService } from './odontogram.service.js';
 import {
   ALL_FDI_TEETH,
@@ -16,11 +22,32 @@ describe('Patient-Specific Dental Tooth Chart (OdontogramService)', () => {
   let treatments: any[];
   let histories: any[];
   let periodontals: any[];
+  let consents: any[];
+  let clinicGovernancePolicies: any;
 
   const patients = [
     { id: 'pat-a-uuid', clinicId: 'clinic-1', patientCode: 'PAT-A', firstName: 'Aarav', lastName: 'Menon' },
     { id: 'pat-b-uuid', clinicId: 'clinic-1', patientCode: 'PAT-B', firstName: 'Meera', lastName: 'Nair' },
     { id: 'pat-other-clinic', clinicId: 'clinic-2', patientCode: 'PAT-A', firstName: 'Other', lastName: 'Clinic' },
+  ];
+
+  const appointments = [
+    { id: 'appt-1', clinicId: 'clinic-1', patientId: 'pat-a-uuid' },
+    { id: 'appt-pat-b', clinicId: 'clinic-1', patientId: 'pat-b-uuid' },
+    { id: 'appt-other-clinic', clinicId: 'clinic-2', patientId: 'pat-other-clinic' },
+  ];
+
+  const invoices = [
+    { id: 'INV-1', invoiceNumber: 'INV-1', clinicId: 'clinic-1', patientId: 'pat-a-uuid', status: 'ISSUED' },
+    { id: 'INV-101', invoiceNumber: 'INV-101', clinicId: 'clinic-1', patientId: 'pat-a-uuid', status: 'ISSUED' },
+    { id: 'INV-102', invoiceNumber: 'INV-102', clinicId: 'clinic-1', patientId: 'pat-a-uuid', status: 'ISSUED' },
+    { id: 'INV-PAT-B', invoiceNumber: 'INV-PAT-B', clinicId: 'clinic-1', patientId: 'pat-b-uuid', status: 'ISSUED' },
+    { id: 'INV-VOID', invoiceNumber: 'INV-VOID', clinicId: 'clinic-1', patientId: 'pat-a-uuid', status: 'VOID' },
+  ];
+
+  const treatmentPlans = [
+    { id: 'plan-a', clinicId: 'clinic-1', patientId: 'pat-a-uuid' },
+    { id: 'plan-pat-b', clinicId: 'clinic-1', patientId: 'pat-b-uuid' },
   ];
 
   beforeEach(() => {
@@ -29,8 +56,48 @@ describe('Patient-Specific Dental Tooth Chart (OdontogramService)', () => {
     treatments = [];
     histories = [];
     periodontals = [];
+    consents = [];
+    clinicGovernancePolicies = {};
 
     mockPrisma = {
+      clinic: {
+        findUnique: vi.fn(async () => ({ clinicalConfig: { governancePolicies: clinicGovernancePolicies } })),
+      },
+      appointment: {
+        findFirst: vi.fn(async ({ where }: any) =>
+          appointments.find((a) => a.id === where.id && a.clinicId === where.clinicId && a.patientId === where.patientId) || null,
+        ),
+      },
+      treatmentPlan: {
+        findFirst: vi.fn(async ({ where }: any) =>
+          treatmentPlans.find((tp) => tp.id === where.id && tp.clinicId === where.clinicId && tp.patientId === where.patientId) || null,
+        ),
+      },
+      invoice: {
+        findFirst: vi.fn(async ({ where }: any) =>
+          invoices.find(
+            (inv) =>
+              inv.clinicId === where.clinicId &&
+              inv.patientId === where.patientId &&
+              inv.status !== 'VOID' &&
+              where.OR?.some((o: any) => (o.id && inv.id === o.id) || (o.invoiceNumber && inv.invoiceNumber === o.invoiceNumber)),
+          ) || null,
+        ),
+      },
+      patientConsent: {
+        findFirst: vi.fn(async ({ where }: any) =>
+          consents.find(
+            (c) =>
+              c.clinicId === where.clinicId &&
+              c.patientId === where.patientId &&
+              ['Signed', 'PATIENT_SIGNED', 'DENTIST_VERIFIED', 'COMPLETED'].includes(c.status) &&
+              !c.revokedAt &&
+              !c.cancelledAt &&
+              Boolean(c.evidenceHash) &&
+              Boolean(c.signatureData || c.patientSignature || c.guardianSignature),
+          ) || null,
+        ),
+      },
       patient: {
         findFirst: vi.fn(async ({ where }: any) => {
           return (
@@ -297,5 +364,149 @@ describe('Patient-Specific Dental Tooth Chart (OdontogramService)', () => {
     const chart = await service.getOdontogram('clinic-1', 'PAT-A');
     expect(chart.periodontal).toHaveLength(1);
     expect(chart.conditions).toHaveLength(0);
+  });
+
+  it('A04: rejects cross-patient, cross-clinic, and void linked appointment/plan/invoice IDs', async () => {
+    await expect(
+      service.addTreatment('clinic-1', 'PAT-A', {
+        toothNumber: 36,
+        procedureName: 'Filling',
+        appointmentId: 'appt-pat-b',
+      }),
+    ).rejects.toThrow(NotFoundException);
+
+    await expect(
+      service.addTreatment('clinic-1', 'PAT-A', {
+        toothNumber: 36,
+        procedureName: 'Filling',
+        treatmentPlanId: 'plan-pat-b',
+      }),
+    ).rejects.toThrow(NotFoundException);
+
+    const trt = await service.addTreatment('clinic-1', 'PAT-A', {
+      toothNumber: 36,
+      procedureName: 'Composite Dental Restoration (Filling)',
+      appointmentId: 'appt-1',
+    });
+    await service.updateTreatment('clinic-1', 'PAT-A', trt.id, { treatmentStatus: 'COMPLETED' });
+
+    await expect(
+      service.updateTreatment('clinic-1', 'PAT-A', trt.id, { invoiceId: 'INV-PAT-B' }),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      service.updateTreatment('clinic-1', 'PAT-A', trt.id, { invoiceId: 'INV-VOID' }),
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      service.updateTreatment('clinic-1', 'PAT-A', trt.id, { appointmentId: 'appt-other-clinic' }),
+    ).rejects.toThrow(NotFoundException);
+  });
+
+  it('A05: enforces surgeryConsentPolicy on surgical tooth treatment transitions', async () => {
+    const extraction = await service.addTreatment('clinic-1', 'PAT-A', {
+      toothNumber: 48,
+      procedureName: 'Surgical Wisdom Tooth Extraction',
+      category: 'Oral Surgery',
+    });
+
+    await expect(
+      service.updateTreatment('clinic-1', 'PAT-A', extraction.id, { treatmentStatus: 'IN_PROGRESS' }),
+    ).rejects.toThrow(ForbiddenException);
+
+    await expect(
+      service.updateTreatment('clinic-1', 'PAT-A', extraction.id, { treatmentStatus: 'COMPLETED' }),
+    ).rejects.toThrow(ForbiddenException);
+
+    consents.push({
+      id: 'con-surg-1',
+      clinicId: 'clinic-1',
+      patientId: 'pat-a-uuid',
+      procedureName: 'Surgical Wisdom Tooth Extraction',
+      consentType: 'Surgical Wisdom Tooth Extraction',
+      status: 'COMPLETED',
+      evidenceHash: 'sha256-proof',
+      patientSignature: 'sig-data',
+      revokedAt: null,
+      cancelledAt: null,
+    });
+
+    const completed = await service.updateTreatment('clinic-1', 'PAT-A', extraction.id, {
+      treatmentStatus: 'COMPLETED',
+    });
+    expect(completed.treatmentStatus).toBe('COMPLETED');
+  });
+
+  it('A15: avoids duplicate active COMPLETED conditions across completed treatment transitions', async () => {
+    const t1 = await service.addTreatment('clinic-1', 'PAT-A', {
+      toothNumber: 26,
+      surfaces: ['O'],
+      procedureName: 'Composite Dental Restoration (Filling)',
+    });
+    await service.updateTreatment('clinic-1', 'PAT-A', t1.id, { treatmentStatus: 'COMPLETED' });
+
+    const t2 = await service.addTreatment('clinic-1', 'PAT-A', {
+      toothNumber: 26,
+      surfaces: ['O'],
+      procedureName: 'Composite Filling Polish & Finalization',
+    });
+    await service.updateTreatment('clinic-1', 'PAT-A', t2.id, {
+      treatmentStatus: 'COMPLETED',
+      resultingConditionCode: 'FILLING',
+    });
+
+    const details = await service.getToothDetails('clinic-1', 'PAT-A', 26);
+    const completedFillings = details.conditions.filter(
+      (c: any) => c.conditionCode === 'FILLING' && c.clinicalState === 'COMPLETED' && c.status === 'ACTIVE',
+    );
+    expect(completedFillings).toHaveLength(1);
+  });
+
+  it('A17: enforces strict ISO dates and numeric site-specific periodontal DTO validation', async () => {
+    const pipe = new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true });
+
+    await expect(
+      pipe.transform(
+        { toothNumber: 36, procedureName: 'Crown', plannedDate: 'not-a-date' },
+        { type: 'body', metatype: AddOdontogramTreatmentDto },
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      pipe.transform(
+        { completedDate: '31/12/2026' },
+        { type: 'body', metatype: UpdateOdontogramTreatmentDto },
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      pipe.transform(
+        { toothNumber: 36, pocketDepths: { evilKey: 3 } },
+        { type: 'body', metatype: SavePeriodontalEntryDto },
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      pipe.transform(
+        { toothNumber: 36, pocketDepths: { mb: 25 } },
+        { type: 'body', metatype: SavePeriodontalEntryDto },
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      pipe.transform(
+        { toothNumber: 36, gingivalMargins: { mb: -20 } },
+        { type: 'body', metatype: SavePeriodontalEntryDto },
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    const valid = await pipe.transform(
+      {
+        toothNumber: 36,
+        pocketDepths: { mb: 3, b: 2, db: 4, ml: 3, l: 2, dl: 3 },
+        gingivalMargins: { mb: -1, b: 0, db: 1 },
+        cal: { mb: 4, b: 2, db: 5 },
+      },
+      { type: 'body', metatype: SavePeriodontalEntryDto },
+    );
+    expect(valid.pocketDepths.mb).toBe(3);
   });
 });

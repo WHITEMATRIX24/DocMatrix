@@ -234,6 +234,7 @@ class BillingApiService {
     patientId: string
     appointmentId?: string
     treatmentPlanId?: string
+    creationKey?: string
     description?: string
     notes?: string
     internalNotes?: string
@@ -286,6 +287,7 @@ class BillingApiService {
     patientId: string
     appointmentId?: string
     treatmentPlanId?: string
+    creationKey?: string
     description?: string
     notes?: string
     internalNotes?: string

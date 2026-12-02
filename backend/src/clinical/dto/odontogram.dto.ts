@@ -1,6 +1,7 @@
 import {
   IsArray,
   IsBoolean,
+  IsDateString,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -11,8 +12,67 @@ import {
   Max,
   MaxLength,
   Min,
+  registerDecorator,
+  type ValidationArguments,
+  type ValidationOptions,
 } from 'class-validator';
 import { ALL_FDI_TEETH } from '../odontogram.catalog.js';
+
+const PERIODONTAL_SITE_KEYS = new Set([
+  'mb',
+  'b',
+  'db',
+  'ml',
+  'l',
+  'dl',
+  'mp',
+  'p',
+  'dp',
+  'mf',
+  'f',
+  'df',
+]);
+
+function IsPeriodontalSiteMap(
+  minVal: number,
+  maxVal: number,
+  validationOptions?: ValidationOptions,
+) {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: 'isPeriodontalSiteMap',
+      target: object.constructor,
+      propertyName,
+      constraints: [minVal, maxVal],
+      options: validationOptions,
+      validator: {
+        validate(value: unknown, args: ValidationArguments) {
+          if (value === undefined) return true;
+          if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+            return false;
+          }
+          const entries = Object.entries(value as Record<string, unknown>);
+          if (entries.length === 0 || entries.length > 12) return false;
+          const [min, max] = args.constraints as [number, number];
+          for (const [rawKey, rawNum] of entries) {
+            if (rawKey === '__proto__' || rawKey === 'constructor' || rawKey === 'prototype') {
+              return false;
+            }
+            const site = rawKey.trim().toLowerCase();
+            if (!PERIODONTAL_SITE_KEYS.has(site)) return false;
+            if (typeof rawNum !== 'number' || !Number.isFinite(rawNum)) return false;
+            if (rawNum < min || rawNum > max) return false;
+          }
+          return true;
+        },
+        defaultMessage(args: ValidationArguments) {
+          const [min, max] = args.constraints as [number, number];
+          return `${args.property} must map valid periodontal sites (${Array.from(PERIODONTAL_SITE_KEYS).join(', ')}) to numbers between ${min} and ${max}.`;
+        },
+      },
+    });
+  };
+}
 
 export class UpsertOdontogramDto {
   @IsString()
@@ -146,7 +206,7 @@ export class AddOdontogramTreatmentDto {
   @Min(0)
   estimatedCost?: number;
 
-  @IsString()
+  @IsDateString({}, { message: 'plannedDate must be a valid ISO-8601 date string.' })
   @IsOptional()
   plannedDate?: string;
 
@@ -185,11 +245,11 @@ export class UpdateOdontogramTreatmentDto {
   @Min(0)
   estimatedCost?: number;
 
-  @IsString()
+  @IsDateString({}, { message: 'plannedDate must be a valid ISO-8601 date string.' })
   @IsOptional()
   plannedDate?: string;
 
-  @IsString()
+  @IsDateString({}, { message: 'completedDate must be a valid ISO-8601 date string.' })
   @IsOptional()
   completedDate?: string;
 
@@ -223,14 +283,17 @@ export class SavePeriodontalEntryDto {
 
   @IsObject()
   @IsOptional()
+  @IsPeriodontalSiteMap(0, 20)
   pocketDepths?: Record<string, number>;
 
   @IsObject()
   @IsOptional()
+  @IsPeriodontalSiteMap(-15, 15)
   gingivalMargins?: Record<string, number>;
 
   @IsObject()
   @IsOptional()
+  @IsPeriodontalSiteMap(0, 20)
   cal?: Record<string, number>;
 
   @IsBoolean()

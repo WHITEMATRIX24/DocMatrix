@@ -6,6 +6,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
+import { surgeryConsentPolicy } from '../common/clinical-governance.js';
 import {
   ALL_FDI_TEETH,
   DENTAL_CONDITION_CATALOG,
@@ -60,6 +61,65 @@ export class OdontogramService {
       }
     }
     return cleaned.length > 0 ? cleaned : ['WHOLE'];
+  }
+
+  private surfacesSignature(surfaces: string[]): string {
+    return Array.from(new Set(surfaces.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)))
+      .sort()
+      .join('|');
+  }
+
+  private parseDateOrThrow(raw: string | undefined, fieldName: string): Date | null {
+    if (!raw) return null;
+    const parsed = new Date(raw);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new BadRequestException(`${fieldName} must be a valid ISO-8601 date.`);
+    }
+    return parsed;
+  }
+
+  private async validateLinkedEntities(
+    tx: any,
+    clinicId: string,
+    patientId: string,
+    links: {
+      appointmentId?: string | null;
+      treatmentPlanId?: string | null;
+      invoiceId?: string | null;
+    },
+  ): Promise<void> {
+    if (links.appointmentId) {
+      const appt = await tx.appointment?.findFirst({
+        where: { id: links.appointmentId, clinicId, patientId },
+        select: { id: true },
+      });
+      if (!appt) {
+        throw new NotFoundException('Specified appointment does not belong to this patient/clinic.');
+      }
+    }
+    if (links.treatmentPlanId) {
+      const plan = await tx.treatmentPlan?.findFirst({
+        where: { id: links.treatmentPlanId, clinicId, patientId },
+        select: { id: true },
+      });
+      if (!plan) {
+        throw new NotFoundException('Specified treatment plan does not belong to this patient/clinic.');
+      }
+    }
+    if (links.invoiceId) {
+      const invoice = await tx.invoice?.findFirst({
+        where: {
+          clinicId,
+          patientId,
+          status: { not: 'VOID' },
+          OR: [{ id: links.invoiceId }, { invoiceNumber: links.invoiceId }],
+        },
+        select: { id: true },
+      });
+      if (!invoice) {
+        throw new NotFoundException('Specified invoice does not belong to this patient/clinic.');
+      }
+    }
   }
 
   private async ensureOdontogram(
@@ -279,31 +339,69 @@ export class OdontogramService {
 
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw(Prisma.sql`SELECT id FROM "Patient" WHERE id=${patient.id} AND "clinicId"=${clinicId} FOR UPDATE`);
+      await this.validateLinkedEntities(tx, clinicId, patient.id, {
+        appointmentId: dto.appointmentId,
+      });
       const odontogram = await this.ensureOdontogram(tx, clinicId, patient.id, actor);
       const now = new Date();
+      const targetState = dto.clinicalState || 'EXISTING';
 
-      const created = await tx.odontogramCondition.create({
-        data: {
-          clinicId,
-          odontogramId: odontogram.id,
-          patientId: patient.id,
-          toothNumber: dto.toothNumber,
-          toothType,
-          conditionCode,
-          conditionName,
-          category,
-          surfaces,
-          clinicalState: dto.clinicalState || 'EXISTING',
-          status: 'ACTIVE',
-          severity: dto.severity || null,
-          colorHex,
-          notes: dto.notes?.trim() || null,
-          appointmentId: dto.appointmentId || null,
-          diagnosedById: actor?.id || null,
-          diagnosedByName: actor?.fullName || 'Dentist',
-          diagnosedAt: now,
-        },
-      });
+      let created: any;
+      if (targetState === 'COMPLETED') {
+        const existingCompleted = await tx.odontogramCondition.findMany({
+          where: {
+            clinicId,
+            odontogramId: odontogram.id,
+            toothNumber: dto.toothNumber,
+          },
+        });
+        const targetSig = this.surfacesSignature(surfaces);
+        const dup = existingCompleted.find(
+          (c: any) =>
+            c.conditionCode === conditionCode &&
+            c.clinicalState === 'COMPLETED' &&
+            c.status === 'ACTIVE' &&
+            this.surfacesSignature(c.surfaces || []) === targetSig,
+        );
+        if (dup) {
+          created = await tx.odontogramCondition.update({
+            where: { id: dup.id },
+            data: {
+              notes: dto.notes?.trim() || dup.notes,
+              appointmentId: dto.appointmentId || dup.appointmentId || null,
+              diagnosedById: actor?.id || dup.diagnosedById,
+              diagnosedByName: actor?.fullName || dup.diagnosedByName || 'Dentist',
+              diagnosedAt: now,
+            },
+          });
+        }
+      }
+
+      const wasDuplicateReused = Boolean(created);
+      if (!created) {
+        created = await tx.odontogramCondition.create({
+          data: {
+            clinicId,
+            odontogramId: odontogram.id,
+            patientId: patient.id,
+            toothNumber: dto.toothNumber,
+            toothType,
+            conditionCode,
+            conditionName,
+            category,
+            surfaces,
+            clinicalState: targetState,
+            status: 'ACTIVE',
+            severity: dto.severity || null,
+            colorHex,
+            notes: dto.notes?.trim() || null,
+            appointmentId: dto.appointmentId || null,
+            diagnosedById: actor?.id || null,
+            diagnosedByName: actor?.fullName || 'Dentist',
+            diagnosedAt: now,
+          },
+        });
+      }
 
       await tx.patientOdontogram.update({
         where: { id: odontogram.id },
@@ -321,7 +419,7 @@ export class OdontogramService {
           patientId: patient.id,
           toothNumber: dto.toothNumber,
           surfaces,
-          action: 'CONDITION_ADDED',
+          action: wasDuplicateReused ? 'CONDITION_UPDATED' : 'CONDITION_ADDED',
           previousValue: Prisma.JsonNull,
           newValue: {
             conditionId: created.id,
@@ -362,10 +460,39 @@ export class OdontogramService {
       if (!existing) {
         throw new NotFoundException(`Odontogram condition "${conditionId}" not found.`);
       }
+      await this.validateLinkedEntities(tx, clinicId, patient.id, {
+        appointmentId: dto.appointmentId,
+      });
 
       const nextSurfaces = dto.surfaces
         ? this.normalizeSurfaces(existing.toothNumber, dto.surfaces)
         : existing.surfaces;
+      const nextState = dto.clinicalState || existing.clinicalState;
+      const nextStatus = dto.status || existing.status;
+
+      if (nextState === 'COMPLETED' && nextStatus === 'ACTIVE') {
+        const siblings = await tx.odontogramCondition.findMany({
+          where: {
+            clinicId,
+            odontogramId: existing.odontogramId,
+            toothNumber: existing.toothNumber,
+          },
+        });
+        const targetSig = this.surfacesSignature(nextSurfaces);
+        const dup = siblings.find(
+          (c: any) =>
+            c.id !== existing.id &&
+            c.conditionCode === existing.conditionCode &&
+            c.clinicalState === 'COMPLETED' &&
+            c.status === 'ACTIVE' &&
+            this.surfacesSignature(c.surfaces || []) === targetSig,
+        );
+        if (dup) {
+          throw new BadRequestException(
+            `An active completed "${existing.conditionCode}" record already exists for tooth #${existing.toothNumber} on matching surfaces.`,
+          );
+        }
+      }
 
       const updated = await tx.odontogramCondition.update({
         where: { id: existing.id },
@@ -423,8 +550,14 @@ export class OdontogramService {
     const patient = await this.resolvePatient(clinicId, patientIdOrCode);
     const surfaces = this.normalizeSurfaces(dto.toothNumber, dto.surfaces);
 
+    const plannedDate = this.parseDateOrThrow(dto.plannedDate, 'plannedDate');
+
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw(Prisma.sql`SELECT id FROM "Patient" WHERE id=${patient.id} AND "clinicId"=${clinicId} FOR UPDATE`);
+      await this.validateLinkedEntities(tx, clinicId, patient.id, {
+        appointmentId: dto.appointmentId,
+        treatmentPlanId: dto.treatmentPlanId,
+      });
       const odontogram = await this.ensureOdontogram(tx, clinicId, patient.id, actor);
 
       const created = await tx.odontogramTreatment.create({
@@ -442,7 +575,7 @@ export class OdontogramService {
           priority: dto.priority || 'MEDIUM',
           estimatedCost: new Prisma.Decimal(dto.estimatedCost ?? 0),
           treatmentStatus: 'PLANNED', // Never auto-completed on creation
-          plannedDate: dto.plannedDate ? new Date(dto.plannedDate) : null,
+          plannedDate,
           notes: dto.notes?.trim() || null,
         },
       });
@@ -483,6 +616,14 @@ export class OdontogramService {
     actor?: AuthenticatedUser,
   ) {
     const patient = await this.resolvePatient(clinicId, patientIdOrCode);
+    const parsedPlanned =
+      dto.plannedDate !== undefined
+        ? (dto.plannedDate ? this.parseDateOrThrow(dto.plannedDate, 'plannedDate') : null)
+        : undefined;
+    const parsedCompleted = dto.completedDate
+      ? this.parseDateOrThrow(dto.completedDate, 'completedDate')
+      : undefined;
+
     return this.prisma.$transaction(async (tx) => {
       const existing = await tx.odontogramTreatment.findFirst({
         where: { id: treatmentId, clinicId, patientId: patient.id },
@@ -491,11 +632,16 @@ export class OdontogramService {
         throw new NotFoundException(`Odontogram treatment "${treatmentId}" not found.`);
       }
 
+      await this.validateLinkedEntities(tx, clinicId, patient.id, {
+        appointmentId: dto.appointmentId,
+        invoiceId: dto.invoiceId,
+      });
+
       // Prevent duplicate billing for the same completed procedure
       if (dto.invoiceId && existing.invoiceId && dto.invoiceId !== existing.invoiceId) {
         throw new BadRequestException('This completed procedure is already linked to an invoice.');
       }
-      if (dto.invoiceId && existing.treatmentStatus !== 'COMPLETED' && dto.treatmentStatus !== 'COMPLETED') {
+      if (dto.invoiceId && existing.treatmentStatus !== 'COMPLETED') {
         throw new BadRequestException('Only completed procedures can be linked to an invoice.');
       }
 
@@ -505,13 +651,24 @@ export class OdontogramService {
       }
 
       const nextStatus = dto.treatmentStatus || existing.treatmentStatus;
+      if (
+        dto.treatmentStatus &&
+        dto.treatmentStatus !== existing.treatmentStatus &&
+        (nextStatus === 'IN_PROGRESS' || nextStatus === 'COMPLETED')
+      ) {
+        await surgeryConsentPolicy(tx, clinicId, patient.id, {
+          category: existing.category || undefined,
+          procedureName: existing.procedureName,
+        });
+      }
+
       const isTransitioningToCompleted =
         existing.treatmentStatus !== 'COMPLETED' && nextStatus === 'COMPLETED';
       const nextSurfaces = dto.surfaces
         ? this.normalizeSurfaces(existing.toothNumber, dto.surfaces)
         : existing.surfaces;
       const completedDate = isTransitioningToCompleted
-        ? (dto.completedDate ? new Date(dto.completedDate) : new Date())
+        ? (parsedCompleted || new Date())
         : existing.completedDate;
 
       const updated = await tx.odontogramTreatment.update({
@@ -521,7 +678,7 @@ export class OdontogramService {
           surfaces: nextSurfaces,
           ...(dto.priority ? { priority: dto.priority } : {}),
           ...(dto.estimatedCost !== undefined ? { estimatedCost: new Prisma.Decimal(dto.estimatedCost) } : {}),
-          ...(dto.plannedDate !== undefined ? { plannedDate: dto.plannedDate ? new Date(dto.plannedDate) : null } : {}),
+          ...(parsedPlanned !== undefined ? { plannedDate: parsedPlanned } : {}),
           ...(dto.appointmentId !== undefined ? { appointmentId: dto.appointmentId } : {}),
           ...(dto.invoiceId !== undefined ? { invoiceId: dto.invoiceId } : {}),
           ...(dto.notes !== undefined ? { notes: dto.notes.trim() || null } : {}),
@@ -535,33 +692,64 @@ export class OdontogramService {
         },
       });
 
-      // When explicitly marked COMPLETED, update current clinical chart while preserving original diagnoses
+      // When explicitly marked COMPLETED, update current clinical chart without duplicating identical completed conditions
       if (isTransitioningToCompleted) {
         const resultingCode =
           dto.resultingConditionCode || this.inferConditionFromProcedure(existing.procedureName);
         if (resultingCode) {
           const def = findConditionDefinition(resultingCode);
-          await tx.odontogramCondition.create({
-            data: {
+          const resolvedCode = def?.code || resultingCode;
+          const targetSig = this.surfacesSignature(nextSurfaces);
+          const existingCompleted = await tx.odontogramCondition.findMany({
+            where: {
               clinicId,
               odontogramId: existing.odontogramId,
-              patientId: patient.id,
               toothNumber: existing.toothNumber,
-              toothType: getFdiToothType(existing.toothNumber),
-              conditionCode: def?.code || resultingCode,
-              conditionName: def?.name || existing.procedureName,
-              category: def?.category || 'Restorative',
-              surfaces: nextSurfaces,
-              clinicalState: 'COMPLETED',
-              status: 'ACTIVE',
-              colorHex: def?.colorHex || '#2563eb',
-              notes: `Completed: ${existing.procedureName}${dto.notes ? ` — ${dto.notes}` : ''}`,
-              appointmentId: dto.appointmentId || existing.appointmentId || null,
-              diagnosedById: actor?.id || null,
-              diagnosedByName: actor?.fullName || 'Dentist',
-              diagnosedAt: completedDate || new Date(),
             },
           });
+          const duplicateCondition = existingCompleted.find(
+            (c: any) =>
+              c.conditionCode === resolvedCode &&
+              c.clinicalState === 'COMPLETED' &&
+              c.status === 'ACTIVE' &&
+              this.surfacesSignature(c.surfaces || []) === targetSig,
+          );
+          const completionNote = `Completed: ${existing.procedureName}${dto.notes ? ` — ${dto.notes}` : ''}`;
+
+          if (duplicateCondition) {
+            await tx.odontogramCondition.update({
+              where: { id: duplicateCondition.id },
+              data: {
+                notes: completionNote,
+                appointmentId: dto.appointmentId || existing.appointmentId || duplicateCondition.appointmentId || null,
+                diagnosedById: actor?.id || duplicateCondition.diagnosedById,
+                diagnosedByName: actor?.fullName || duplicateCondition.diagnosedByName || 'Dentist',
+                diagnosedAt: completedDate || new Date(),
+              },
+            });
+          } else {
+            await tx.odontogramCondition.create({
+              data: {
+                clinicId,
+                odontogramId: existing.odontogramId,
+                patientId: patient.id,
+                toothNumber: existing.toothNumber,
+                toothType: getFdiToothType(existing.toothNumber),
+                conditionCode: resolvedCode,
+                conditionName: def?.name || existing.procedureName,
+                category: def?.category || 'Restorative',
+                surfaces: nextSurfaces,
+                clinicalState: 'COMPLETED',
+                status: 'ACTIVE',
+                colorHex: def?.colorHex || '#2563eb',
+                notes: completionNote,
+                appointmentId: dto.appointmentId || existing.appointmentId || null,
+                diagnosedById: actor?.id || null,
+                diagnosedByName: actor?.fullName || 'Dentist',
+                diagnosedAt: completedDate || new Date(),
+              },
+            });
+          }
         }
       }
 

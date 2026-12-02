@@ -1,11 +1,15 @@
 import {
   BadRequestException,
   ForbiddenException,
+  Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
+import { StorageService } from '../storage/storage.service.js';
 import {
   DentalReportType,
   GenerateDentalReportDto,
@@ -43,7 +47,86 @@ function formatDate(d: Date | string | null | undefined): string {
 
 @Injectable()
 export class DentalReportsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() @Inject(StorageService) private readonly storageService?: StorageService,
+  ) {}
+
+  private sanitizePdfText(text: string): string {
+    return String(text || '')
+      .replace(/₹/g, 'INR ')
+      .replace(/[^\x20-\x7E\n]/g, ' ')
+      .trim();
+  }
+
+  private async buildReportPdfBuffer(params: {
+    title: string;
+    patientLabel: string;
+    doctorName: string;
+    generatedAt: string;
+    executiveSummary?: string;
+    sections?: Array<{ title?: string; content?: string }>;
+  }): Promise<Buffer> {
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+
+    let page = pdf.addPage([595, 842]);
+    let y = 790;
+    const left = 50;
+    const maxWidth = 495;
+
+    const addLine = (raw: string, isHeading = false) => {
+      const clean = this.sanitizePdfText(raw);
+      if (!clean) {
+        y -= 10;
+        return;
+      }
+      const size = isHeading ? 11 : 9.5;
+      const activeFont = isHeading ? bold : font;
+      const words = clean.split(/\s+/);
+      const wrapped: string[] = [];
+      let line = '';
+      for (const word of words) {
+        const candidate = line ? `${line} ${word}` : word;
+        if (activeFont.widthOfTextAtSize(candidate, size) > maxWidth && line) {
+          wrapped.push(line);
+          line = word;
+        } else {
+          line = candidate;
+        }
+      }
+      if (line) wrapped.push(line);
+
+      for (const row of wrapped) {
+        if (y < 60) {
+          page = pdf.addPage([595, 842]);
+          y = 790;
+        }
+        page.drawText(row, { x: left, y, size, font: activeFont });
+        y -= isHeading ? 16 : 13;
+      }
+    };
+
+    addLine(params.title, true);
+    addLine(`Patient: ${params.patientLabel} | Doctor: ${params.doctorName}`);
+    addLine(`Generated: ${params.generatedAt}`);
+    y -= 8;
+    if (params.executiveSummary) {
+      addLine('Executive Summary', true);
+      addLine(params.executiveSummary);
+      y -= 8;
+    }
+    for (const sec of params.sections || []) {
+      if (sec.title) addLine(sec.title, true);
+      for (const line of String(sec.content || '').split('\n')) {
+        addLine(line);
+      }
+      y -= 6;
+    }
+
+    return Buffer.from(await pdf.save());
+  }
 
   /**
    * Resolves a patient scoped to the authenticated clinic tenant.
@@ -352,37 +435,37 @@ export class DentalReportsService {
             content: 'No consultation findings are currently recorded for this visit. Please record a consultation note before generating this report.',
           });
         } else {
-          executiveSummary = `Clinical consultation report for visit on ${consultDate} conducted by Dr. ${note.doctor?.fullName || note.finalizedByName || doctorName}. Chief complaint presented: "${note.chiefComplaint}". Primary clinical diagnosis: ${note.primaryDiagnosis}.`;
+          executiveSummary = `Clinical consultation report for visit on ${consultDate} conducted by Dr. ${note.doctor?.fullName || note.finalizedByName || doctorName}. Chief complaint: "${note.chiefComplaint || 'Not recorded'}". Primary clinical diagnosis: ${note.primaryDiagnosis || 'Not recorded'}.`;
 
           sections.push({
             id: 'chief_complaint',
             title: 'Chief Complaint & History of Present Illness',
-            content: `Chief Complaint: ${note.chiefComplaint || 'Routine examination'}\nPain Severity: ${note.painSeverity !== null && note.painSeverity !== undefined ? `${note.painSeverity} / 10` : 'Not assessed'}\nSymptom Duration: ${note.symptomDuration || 'Not reported'}\nSymptoms: ${note.symptoms || 'None specified'}\nHistory: ${note.historyNotes || 'No non-contributory dental history reported.'}`,
+            content: `Chief Complaint: ${note.chiefComplaint || 'Not recorded'}\nPain Severity: ${note.painSeverity !== null && note.painSeverity !== undefined ? `${note.painSeverity} / 10` : 'Not assessed'}\nSymptom Duration: ${note.symptomDuration || 'Not recorded'}\nSymptoms: ${note.symptoms || 'Not recorded'}\nHistory: ${note.historyNotes || 'Not recorded'}`,
           });
 
           sections.push({
             id: 'clinical_examination',
             title: 'Clinical Examination Findings',
-            content: `Extraoral Examination: ${note.extraoralFindings || 'Within normal limits (WNL). No facial asymmetry, lymphadenopathy, or TMJ tenderness.'}\n\nIntraoral Examination: ${note.intraoralFindings || 'Oral mucosa and soft tissues healthy and moist.'}\n\nTooth-Specific Findings: ${note.toothSpecificFindings || (note.treatmentToothNumber ? `Tooth #${note.treatmentToothNumber} assessed.` : 'No localized tooth finding recorded.')}\n\nPeriodontal Assessment: ${note.periodontalFindings || 'Gingiva appears firm with no acute bleeding on probing.'}\n\nGeneral Examination Notes: ${note.examinationNotes || 'Complete dental arch evaluated.'}`,
+            content: `Extraoral Examination: ${note.extraoralFindings || 'Not recorded'}\n\nIntraoral Examination: ${note.intraoralFindings || 'Not recorded'}\n\nTooth-Specific Findings: ${note.toothSpecificFindings || (note.treatmentToothNumber ? `Tooth #${note.treatmentToothNumber}` : 'Not recorded')}\n\nPeriodontal Assessment: ${note.periodontalFindings || 'Not recorded'}\n\nGeneral Examination Notes: ${note.examinationNotes || 'Not recorded'}`,
           });
 
           sections.push({
             id: 'diagnosis_section',
             title: 'Clinical Diagnosis',
-            content: `Primary Diagnosis: ${note.primaryDiagnosis}\nAdditional Diagnoses: ${
+            content: `Primary Diagnosis: ${note.primaryDiagnosis || 'Not recorded'}\nAdditional Diagnoses: ${
               note.additionalDiagnoses
                 ? (Array.isArray(note.additionalDiagnoses)
                     ? (note.additionalDiagnoses as string[]).join(', ')
                     : JSON.stringify(note.additionalDiagnoses))
                 : 'None recorded'
-            }\nDiagnostic Commentary: ${note.diagnosisNotes || 'Corroborated by chairside clinical inspection.'}`,
+            }\nDiagnostic Commentary: ${note.diagnosisNotes || 'Not recorded'}`,
             badge: 'Confirmed',
           });
 
           sections.push({
             id: 'treatment_performed',
             title: 'Treatment Rendered Today',
-            content: `Procedure: ${note.treatmentPerformed || 'Clinical Examination and Consultation'}\nTooth Number: ${note.treatmentToothNumber ? `#${note.treatmentToothNumber}` : 'General'}\nProcedure Details: ${note.treatmentDescription || 'Standard clinical protocol executed.'}\nMaterials Utilized: ${note.materialsUsed || 'Standard armamentarium'}\nClinical Outcome: ${note.treatmentOutcome || 'Procedure completed uneventfully. Patient tolerated treatment well.'}`,
+            content: `Procedure: ${note.treatmentPerformed || 'Not recorded'}\nTooth Number: ${note.treatmentToothNumber ? `#${note.treatmentToothNumber}` : 'Not specified'}\nProcedure Details: ${note.treatmentDescription || 'Not recorded'}\nMaterials Utilized: ${note.materialsUsed || 'Not recorded'}\nClinical Outcome: ${note.treatmentOutcome || 'Not recorded'}`,
           });
 
           // Check if prescription was linked to this date
@@ -397,10 +480,10 @@ export class DentalReportsService {
           const rxItems = matchingRx.flatMap((p: any) =>
             (p.items || []).map((i: any) => ({
               medicine: i.medicineName,
-              dosage: i.dosage || 'Standard',
+              dosage: i.dosage || 'Not specified',
               frequency: i.frequency,
               duration: i.duration,
-              instructions: i.instructions || 'After meals',
+              instructions: i.instructions || 'Not specified',
             })),
           );
 
@@ -416,7 +499,7 @@ export class DentalReportsService {
           sections.push({
             id: 'follow_up',
             title: 'Follow-Up Recommendations & Patient Post-Op Advice',
-            content: `Follow-Up Required: ${note.followUpRequired ? 'Yes' : 'SOS (As needed)'}\nScheduled Return Date: ${note.followUpDate ? formatDate(note.followUpDate) : 'Not scheduled'}\nFollow-Up Instructions: ${note.followUpInstructions || 'Standard hygiene and oral rinses advised.'}\nPatient Post-Op Advice: ${note.patientAdvice || 'Maintain oral hygiene; contact clinic immediately in case of acute swelling, persistent bleeding, or severe pain.'}`,
+            content: `Follow-Up Required: ${note.followUpRequired ? 'Yes' : 'Not indicated'}\nScheduled Return Date: ${note.followUpDate ? formatDate(note.followUpDate) : 'Not scheduled'}\nFollow-Up Instructions: ${note.followUpInstructions || 'Not recorded'}\nPatient Post-Op Advice: ${note.patientAdvice || 'Not recorded'}`,
           });
         }
         break;
@@ -431,9 +514,9 @@ export class DentalReportsService {
           .map((n: any) => ({
             date: formatDate(n.consultationDate),
             procedure: n.treatmentPerformed!,
-            tooth: n.treatmentToothNumber ? `#${n.treatmentToothNumber}` : 'Full Arch',
-            materials: n.materialsUsed || 'Standard',
-            outcome: n.treatmentOutcome || 'Completed',
+            tooth: n.treatmentToothNumber ? `#${n.treatmentToothNumber}` : 'Not specified',
+            materials: n.materialsUsed || 'Not specified',
+            outcome: n.treatmentOutcome || 'Not recorded',
             doctor: n.doctor?.fullName || n.finalizedByName || 'Dentist',
           }));
 
@@ -501,7 +584,7 @@ export class DentalReportsService {
         const toothConditionRows = data.toothConditions.map((t: any) => ({
           toothNumber: `#${t.toothNumber}`,
           condition: t.condition,
-          notes: t.notes || 'Normal anatomical architecture',
+          notes: t.notes || 'Not recorded',
           updatedAt: formatDate(t.updatedAt),
         }));
 
@@ -520,7 +603,7 @@ export class DentalReportsService {
           id: 'soft_tissue_perio',
           title: 'Soft Tissue & Periodontal Assessment',
           content: latestExamNote
-            ? `Periodontal Probing & Gingival Status: ${latestExamNote.periodontalFindings || 'Mild to moderate generalized gingivitis; no pathologic pocketing reported.'}\n\nExtraoral TMJ & Lymph Nodes: ${latestExamNote.extraoralFindings || 'No TMJ clicking, tenderness, or deviation. Lymph nodes non-tender.'}\n\nIntraoral Soft Tissues: ${latestExamNote.intraoralFindings || 'Buccal mucosa, tongue, floor of mouth, and hard/soft palate appear physiologically intact.'}`
+            ? `Periodontal Probing & Gingival Status: ${latestExamNote.periodontalFindings || 'Not recorded'}\n\nExtraoral TMJ & Lymph Nodes: ${latestExamNote.extraoralFindings || 'Not recorded'}\n\nIntraoral Soft Tissues: ${latestExamNote.intraoralFindings || 'Not recorded'}`
             : 'No chairside soft tissue examination recorded.',
         });
 
@@ -556,16 +639,16 @@ export class DentalReportsService {
         sections.push({
           id: 'timeline_progress',
           title: 'Consultation Timeline & Pain Trajectory',
-          content: `Total Documented Consultations: ${visitCount}\nFirst Documented Visit: ${initialVisit ? formatDate(initialVisit.consultationDate) : 'N/A'}\nLatest Clinical Visit: ${latestVisit ? formatDate(latestVisit.consultationDate) : 'N/A'}\n\nInitial Chief Complaint: ${initialVisit?.chiefComplaint || 'Unrecorded'}\nInitial Pain Score: ${initialVisit?.painSeverity !== null && initialVisit?.painSeverity !== undefined ? `${initialVisit.painSeverity}/10` : 'N/A'}\nLatest Pain Score: ${latestVisit?.painSeverity !== null && latestVisit?.painSeverity !== undefined ? `${latestVisit.painSeverity}/10` : 'Resolved / Mild'}`,
+          content: `Total Documented Consultations: ${visitCount}\nFirst Documented Visit: ${initialVisit ? formatDate(initialVisit.consultationDate) : 'N/A'}\nLatest Clinical Visit: ${latestVisit ? formatDate(latestVisit.consultationDate) : 'N/A'}\n\nInitial Chief Complaint: ${initialVisit?.chiefComplaint || 'Not recorded'}\nInitial Pain Score: ${initialVisit?.painSeverity !== null && initialVisit?.painSeverity !== undefined ? `${initialVisit.painSeverity}/10` : 'Not recorded'}\nLatest Pain Score: ${latestVisit?.painSeverity !== null && latestVisit?.painSeverity !== undefined ? `${latestVisit.painSeverity}/10` : 'Not recorded'}`,
         });
 
         // Progression table
         const progressTable = data.clinicalNotes.map((n: any) => ({
           date: formatDate(n.consultationDate),
-          diagnosis: n.primaryDiagnosis || 'Checkup',
-          procedure: n.treatmentPerformed || 'Review',
-          tooth: n.treatmentToothNumber ? `#${n.treatmentToothNumber}` : 'General',
-          outcome: n.treatmentOutcome || 'Stable',
+          diagnosis: n.primaryDiagnosis || 'Not recorded',
+          procedure: n.treatmentPerformed || 'Not recorded',
+          tooth: n.treatmentToothNumber ? `#${n.treatmentToothNumber}` : 'Not specified',
+          outcome: n.treatmentOutcome || 'Not recorded',
         }));
 
         sections.push({
@@ -613,21 +696,21 @@ export class DentalReportsService {
         sections.push({
           id: 'referral_reason',
           title: 'Reason for Referral & Primary Clinical Question',
-          content: dto.referralReason || primaryNote?.referralNotes || primaryNote?.treatmentRecommendations || 'Specialist diagnostic evaluation and treatment co-management as deemed clinically indicated.',
+          content: dto.referralReason || primaryNote?.referralNotes || primaryNote?.treatmentRecommendations || 'Not recorded',
           badge: 'Referral Priority: High',
         });
 
         sections.push({
           id: 'patient_profile',
           title: 'Patient Demographics & Medical Safety Profile',
-          content: `Name: ${data.patient.fullName}\nAge: ${data.patient.age} | Gender: ${data.patient.gender}\nContact: ${data.patient.countryCode} ${data.patient.mobile}\nAllergies: ${allergiesText}\nSystemic Medical Flags: ${systemicConditions.length > 0 ? systemicConditions.join('; ') : 'No known systemic contraindications.'}`,
+          content: `Name: ${data.patient.fullName}\nAge: ${data.patient.age} | Gender: ${data.patient.gender}\nContact: ${data.patient.countryCode} ${data.patient.mobile}\nAllergies: ${allergiesText}\nSystemic Medical Flags: ${systemicConditions.length > 0 ? systemicConditions.join('; ') : 'None flagged in medical alerts.'}`,
         });
 
         if (primaryNote) {
           sections.push({
             id: 'current_findings',
             title: 'Current Clinical Findings & Provisional Diagnosis',
-            content: `Chief Complaint: ${primaryNote.chiefComplaint}\nPrimary Diagnosis: ${primaryNote.primaryDiagnosis}\nRelevant Tooth Number: ${primaryNote.treatmentToothNumber ? `#${primaryNote.treatmentToothNumber}` : 'As noted'}\nIntraoral Findings: ${primaryNote.intraoralFindings || 'See attached records'}\nTooth Specific Findings: ${primaryNote.toothSpecificFindings || 'See attached'}\nTreatment Rendered in Our Clinic: ${primaryNote.treatmentPerformed || 'Emergency pain relief & diagnostic assessment'}`,
+            content: `Chief Complaint: ${primaryNote.chiefComplaint || 'Not recorded'}\nPrimary Diagnosis: ${primaryNote.primaryDiagnosis || 'Not recorded'}\nRelevant Tooth Number: ${primaryNote.treatmentToothNumber ? `#${primaryNote.treatmentToothNumber}` : 'Not specified'}\nIntraoral Findings: ${primaryNote.intraoralFindings || 'Not recorded'}\nTooth Specific Findings: ${primaryNote.toothSpecificFindings || 'Not recorded'}\nTreatment Rendered in Our Clinic: ${primaryNote.treatmentPerformed || 'Not recorded'}`,
           });
         }
 
@@ -680,19 +763,48 @@ export class DentalReportsService {
     user: AuthenticatedUser,
     dto: SaveDentalReportDto,
   ) {
+    if (!this.storageService) {
+      throw new BadRequestException('Secure document storage is unavailable.');
+    }
+
     const patient = await this.resolvePatient(clinicId, dto.patientId);
 
     const title = dto.title || `[Dental Report: ${dto.reportType}] ${patient.firstName} ${patient.lastName} - ${formatDate(new Date())}`;
-    const sanitizedTitle = title.replace(/[^a-zA-Z0-9_\-\.\s]/g, '').trim();
-    const fileName = `${dto.reportType.toLowerCase()}_${patient.patientCode}_${Date.now()}.json`;
-    const contentString = typeof dto.content === 'string' ? dto.content : JSON.stringify(dto.content);
-    const fileSize = `${Math.max(1, Math.round(contentString.length / 1024))} KB`;
+    const sanitizedTitle = title.replace(/[^a-zA-Z0-9_\-\.\s]/g, '').trim() || 'Dental Report';
+    const rawFileName = `${dto.reportType.toLowerCase()}_${patient.patientCode}_${Date.now()}.pdf`;
+    const finalizedAt = new Date().toISOString();
+    const doctorName = dto.doctorName || user.fullName || 'Attending Dental Surgeon';
+
+    const reportObj: any = typeof dto.content === 'object' && dto.content !== null ? dto.content : {};
+    const pdfBuffer = await this.buildReportPdfBuffer({
+      title: sanitizedTitle,
+      patientLabel: `${patient.firstName} ${patient.lastName}`.trim() + ` (${patient.patientCode})`,
+      doctorName,
+      generatedAt: finalizedAt,
+      executiveSummary:
+        typeof reportObj.executiveSummary === 'string'
+          ? reportObj.executiveSummary
+          : typeof dto.content === 'string'
+            ? dto.content
+            : undefined,
+      sections: Array.isArray(reportObj.sections) ? reportObj.sections : undefined,
+    });
+
+    const upload = await this.storageService.uploadPatientDocument({
+      clinicId,
+      patientId: patient.id,
+      category: 'Dental Report',
+      buffer: pdfBuffer,
+      originalFilename: rawFileName,
+      claimedMimeType: 'application/pdf',
+      doctorName,
+    });
 
     // Package audit metadata
     const auditNotes = JSON.stringify({
       reportType: dto.reportType,
       consultationId: dto.consultationId || null,
-      finalizedAt: new Date().toISOString(),
+      finalizedAt,
       finalizedById: user.id,
       finalizedByName: user.fullName || user.email,
       userRole: user.role,
@@ -701,20 +813,27 @@ export class DentalReportsService {
       reportData: dto.content,
     });
 
-    const doc = await this.prisma.patientDocument.create({
-      data: {
-        clinicId,
-        patientId: patient.id,
-        title: sanitizedTitle,
-        category: 'Dental Report',
-        fileName,
-        fileSize,
-        fileKey: `reports/${clinicId}/${patient.id}/${Date.now()}_${fileName}`,
-        mimeType: 'application/json',
-        doctorName: dto.doctorName || user.fullName || 'Attending Dental Surgeon',
-        notes: auditNotes,
-      },
-    });
+    let doc;
+    try {
+      doc = await this.prisma.patientDocument.create({
+        data: {
+          clinicId,
+          patientId: patient.id,
+          title: sanitizedTitle,
+          category: 'Dental Report',
+          fileName: upload.fileName,
+          fileSize: upload.fileSize,
+          fileKey: upload.fileKey,
+          mimeType: upload.mimeType,
+          sizeBytes: pdfBuffer.length,
+          doctorName,
+          notes: auditNotes,
+        },
+      });
+    } catch (err) {
+      await this.storageService.deleteDocument(upload.fileKey).catch(() => {});
+      throw err;
+    }
 
     return {
       success: true,
@@ -723,6 +842,8 @@ export class DentalReportsService {
       category: doc.category,
       fileName: doc.fileName,
       fileSize: doc.fileSize,
+      mimeType: upload.mimeType,
+      fileKey: upload.fileKey,
       savedAt: doc.createdAt,
       doctorName: doc.doctorName,
     };

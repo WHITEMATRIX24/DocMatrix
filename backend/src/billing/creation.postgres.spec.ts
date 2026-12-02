@@ -36,6 +36,79 @@ describe.skipIf(!url)('Invoice creation integrity on PostgreSQL', () => {
     expect(one.id).toBe(two.id);
     expect(await db.invoice.count({ where: { clinicId: clinic.id, appointmentId: appointment.id } })).toBe(1);
   });
+  it('A07: creates/appends when billing a second distinct procedure on the same appointment', async () => {
+    const appointment = await visit();
+    const firstIssued = await service.createAndIssueInvoice(clinic.id, user, {
+      patientId: patient.id,
+      appointmentId: appointment.id,
+      items: [{ name: 'Composite Filling Tooth #36', quantity: 1, unitPrice: 1500 }],
+    });
+    const secondIssued = await service.createAndIssueInvoice(clinic.id, user, {
+      patientId: patient.id,
+      appointmentId: appointment.id,
+      items: [{ name: 'Crown Preparation Tooth #46', quantity: 1, unitPrice: 6000 }],
+    });
+    expect(secondIssued.id).not.toBe(firstIssued.id);
+    expect(Number(secondIssued.totalAmount)).toBe(6000);
+    expect(await db.invoice.count({ where: { clinicId: clinic.id, appointmentId: appointment.id } })).toBe(2);
+
+    const draftAppt = await visit();
+    const firstDraft = await service.createDraftInvoice(clinic.id, user, {
+      patientId: patient.id,
+      appointmentId: draftAppt.id,
+      items: [{ name: 'Scaling', quantity: 1, unitPrice: 1000 }],
+    });
+    const updatedDraft = await service.createDraftInvoice(clinic.id, user, {
+      patientId: patient.id,
+      appointmentId: draftAppt.id,
+      items: [{ name: 'Fluoride Application', quantity: 1, unitPrice: 500 }],
+    });
+    expect(updatedDraft.id).toBe(firstDraft.id);
+    expect(updatedDraft.items).toHaveLength(2);
+    expect(Number(updatedDraft.totalAmount)).toBe(1500);
+  });
+  it('A16: binds payment idempotencyKey to (invoiceId, amount, mode) and rejects mismatched replays', async () => {
+    const actor = await db.user.create({
+      data: {
+        clinicId: clinic.id,
+        fullName: 'Billing Reception',
+        email: `${randomUUID()}@example.test`,
+        passwordHash: 'no-login',
+        role: 'RECEPTIONIST',
+        emailVerifiedAt: new Date(),
+        mfaEnabled: true,
+      },
+    });
+    const invoice1 = await service.createAndIssueInvoice(clinic.id, actor as any, {
+      patientId: patient.id,
+      items: [{ name: 'Procedure 1', quantity: 1, unitPrice: 1000 }],
+    });
+    const invoice2 = await service.createAndIssueInvoice(clinic.id, actor as any, {
+      patientId: patient.id,
+      items: [{ name: 'Procedure 2', quantity: 1, unitPrice: 1000 }],
+    });
+    const key = randomUUID();
+    const paid = await service.recordPayment(clinic.id, actor as any, invoice1.id, {
+      amount: 400,
+      mode: 'UPI',
+      idempotencyKey: key,
+    });
+    const exactReplay = await service.recordPayment(clinic.id, actor as any, invoice1.id, {
+      amount: 400,
+      mode: 'UPI',
+      idempotencyKey: key,
+    });
+    expect(exactReplay.id).toBe(paid.id);
+    await expect(
+      service.recordPayment(clinic.id, actor as any, invoice1.id, { amount: 450, mode: 'UPI', idempotencyKey: key }),
+    ).rejects.toThrow(/different invoice, amount, or mode/i);
+    await expect(
+      service.recordPayment(clinic.id, actor as any, invoice1.id, { amount: 400, mode: 'CASH', idempotencyKey: key }),
+    ).rejects.toThrow(/different invoice, amount, or mode/i);
+    await expect(
+      service.recordPayment(clinic.id, actor as any, invoice2.id, { amount: 400, mode: 'UPI', idempotencyKey: key }),
+    ).rejects.toThrow(/different invoice, amount, or mode/i);
+  });
   it('replays concurrent unlinked requests sharing an explicit creation key', async () => {
     const creationKey = randomUUID(); const dto = { ...request(), creationKey };
     const [one, two] = await Promise.all([service.createDraftInvoice(clinic.id, user, dto), service.createDraftInvoice(clinic.id, user, dto)]);

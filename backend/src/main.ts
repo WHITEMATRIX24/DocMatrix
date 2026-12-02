@@ -1,5 +1,6 @@
 import { validateProductionSecurity } from './common/config/production-security.config.js';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
@@ -22,7 +23,12 @@ async function bootstrap() {
 
   // Import modules only after local environment loading and signing-key validation.
   const { AppModule } = await import('./app.module.js');
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    bodyParser: false,
+  });
+  app.useBodyParser('json', { limit: '2mb' });
+  app.useBodyParser('urlencoded', { extended: true, limit: '2mb' });
+  app.enableShutdownHooks();
 
   // Configure Trusted Proxy explicitly (Prevent header spoofing and respect reverse proxies)
   const trustedProxies = process.env.TRUSTED_PROXIES;

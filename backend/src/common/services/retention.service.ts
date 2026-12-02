@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditLogService } from './audit-log.service.js';
+import { AlertingService } from './alerting.service.js';
+import { sanitizeSecretString } from '../security/log-sanitizer.js';
 
 export function retentionDue(patient: { dateOfBirth: Date | null; createdAt: Date; lastVisit?: Date; legalHold?: boolean }, settings: { retentionAdult?: string; retentionMinor?: string }, now = new Date()): boolean {
   if (patient.legalHold || !patient.dateOfBirth || Number.isNaN(patient.dateOfBirth.getTime())) return false;
@@ -25,7 +27,11 @@ export class RetentionService {
   private timer?: ReturnType<typeof setInterval>;
   private cursor: string | undefined;
   private running = false;
-  constructor(private readonly db: PrismaService, private readonly audit: AuditLogService) {}
+  constructor(
+    private readonly db: PrismaService,
+    private readonly audit: AuditLogService,
+    @Optional() @Inject(AlertingService) private readonly alerting?: AlertingService,
+  ) {}
   onModuleInit() { this.timer = setInterval(() => { void this.runBatch(); }, 60000); this.timer.unref(); }
   onModuleDestroy() { clearInterval(this.timer); }
   async runBatch() {
@@ -34,16 +40,50 @@ export class RetentionService {
     try {
       const rows = await this.db.patient.findMany({ where: { isActive: true, legalHold: false }, take: 100,
         ...(this.cursor ? { cursor: { id: this.cursor }, skip: 1 } : {}), orderBy: { id: 'asc' },
-        include: { clinic: { select: { extendedSettings: true } }, appointments: { orderBy: { startTime: 'desc' }, take: 1, select: { startTime: true } }, clinicalNotes: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true } }, prescriptions: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true } }, treatmentPlans: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true } } } });
+        include: {
+          clinic: { select: { extendedSettings: true } },
+          appointments: { orderBy: { startTime: 'desc' }, take: 1, select: { startTime: true } },
+          clinicalNotes: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true } },
+          prescriptions: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true } },
+          treatmentPlans: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true } },
+          patientOdontograms: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true, lastExaminedAt: true } },
+          odontogramHistories: { orderBy: { changedAt: 'desc' }, take: 1, select: { changedAt: true } },
+          periodontalEntries: { orderBy: { recordedAt: 'desc' }, take: 1, select: { recordedAt: true } },
+          documents: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true, createdAt: true } },
+        } });
       this.cursor = rows.length === 100 ? rows[rows.length - 1].id : undefined;
       for (const patient of rows) {
-        if (!retentionDue({ ...patient, lastVisit: new Date(Math.max(patient.updatedAt.getTime(), patient.appointments[0]?.startTime.getTime() || 0, patient.clinicalNotes[0]?.updatedAt.getTime() || 0, patient.prescriptions[0]?.updatedAt.getTime() || 0, patient.treatmentPlans[0]?.updatedAt.getTime() || 0)) }, (patient.clinic.extendedSettings || {}) as any)) continue;
+        const pAny = patient as any;
+        const lastClinicalActivityAt = new Date(
+          Math.max(
+            patient.updatedAt.getTime(),
+            pAny.appointments?.[0]?.startTime?.getTime() || 0,
+            pAny.clinicalNotes?.[0]?.updatedAt?.getTime() || 0,
+            pAny.prescriptions?.[0]?.updatedAt?.getTime() || 0,
+            pAny.treatmentPlans?.[0]?.updatedAt?.getTime() || 0,
+            pAny.patientOdontograms?.[0]?.lastExaminedAt?.getTime() || 0,
+            pAny.patientOdontograms?.[0]?.updatedAt?.getTime() || 0,
+            pAny.odontogramHistories?.[0]?.changedAt?.getTime() || 0,
+            pAny.periodontalEntries?.[0]?.recordedAt?.getTime() || 0,
+            pAny.documents?.[0]?.updatedAt?.getTime() || pAny.documents?.[0]?.createdAt?.getTime() || 0,
+          ),
+        );
+        if (!retentionDue({ ...patient, lastVisit: lastClinicalActivityAt }, (patient.clinic.extendedSettings || {}) as any)) continue;
         await this.db.$transaction(async tx => {
           const changed = await tx.patient.updateMany({ where: { id: patient.id, clinicId: patient.clinicId, legalHold: false, isActive: true, updatedAt: patient.updatedAt }, data: { isActive: false, retentionArchivedAt: new Date() } });
           if (changed.count) await tx.auditEvent.create({ data: { id: randomUUID(), clinicId: patient.clinicId, module: 'Security', action: 'RETENTION_ARCHIVED', actorName: 'Retention worker', actorRole: 'SYSTEM', description: 'Record archived under clinic retention policy; evidence preserved.', severity: 'info', outcome: 'SUCCESS', metadata: { patientId: patient.id } } });
         });
       }
-    } catch { this.logger.error('Retention worker failed; records were retained.'); }
+    } catch (err: any) {
+      this.logger.error('Retention worker failed; records were retained.');
+      this.alerting?.emit({
+        rule: 'RETENTION_WORKER_FAILED',
+        severity: 'warning',
+        title: 'Retention background worker failed',
+        summary: `Retention batch failed safely without deleting records: ${sanitizeSecretString(err?.message || 'database error')}`,
+        fingerprint: 'retention_worker_failed',
+      });
+    }
     finally { this.running = false; }
   }
 }

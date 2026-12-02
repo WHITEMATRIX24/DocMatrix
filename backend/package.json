@@ -21,6 +21,12 @@
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "prisma:generate": "prisma generate",
     "db:check": "node --env-file-if-exists=.env scripts/database-health.mjs",
+    "preflight": "node --env-file-if-exists=.env scripts/security-preflight.mjs",
+    "recovery:verify": "node --env-file-if-exists=.env scripts/release-recovery.mjs",
+    "recovery:objects": "node --env-file-if-exists=.env scripts/backup-object-storage.mjs backup",
+    "recovery:restore": "node scripts/restore-recovery.mjs",
+    "test:staging": "node scripts/staging-release-gate.mjs",
+    "test:capacity": "node scripts/capacity-benchmark.mjs --isolated --tiers=10,50 --requests-per-user=6",
     "test:db": "node scripts/isolated-db.mjs",
     "test:db:browser": "node scripts/isolated-db.mjs --browser",
     "test:unit": "vitest run --exclude test/app.e2e-spec.ts --exclude test/auth-real-postgres.spec.ts --exclude src/security/batch-1.postgres.spec.ts --exclude src/security/hardening.postgres.spec.ts"

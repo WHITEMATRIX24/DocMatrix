@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import { Injectable, NotFoundException, ConflictException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { CreatePatientDto } from './dto/create-patient.dto.js';
 import { UpdatePatientDto } from './dto/update-patient.dto.js';
@@ -22,8 +22,18 @@ export class PatientsService {
   }
 
   private serializePatient(patient: any) {
-    const dob = patient.dateOfBirth instanceof Date ? patient.dateOfBirth : new Date(patient.dateOfBirth);
-    const age = this.calculateAge(dob);
+    const hasDob = patient.dateOfBirth !== null && patient.dateOfBirth !== undefined;
+    const dob = hasDob
+      ? patient.dateOfBirth instanceof Date
+        ? patient.dateOfBirth
+        : new Date(patient.dateOfBirth)
+      : null;
+    const validDob = Boolean(dob && !Number.isNaN(dob.getTime()));
+    const ageValue = validDob
+      ? this.calculateAge(dob!)
+      : patient.age !== null && patient.age !== undefined
+        ? Number(patient.age)
+        : null;
 
     return {
       id: patient.id,
@@ -32,8 +42,8 @@ export class PatientsService {
       firstName: patient.firstName,
       lastName: patient.lastName,
       fullName: `${patient.firstName} ${patient.lastName}`.trim(),
-      dateOfBirth: dob.toISOString().slice(0, 10),
-      age: String(age),
+      dateOfBirth: validDob ? dob!.toISOString().slice(0, 10) : null,
+      age: ageValue !== null && !Number.isNaN(ageValue) ? String(ageValue) : '',
       gender: patient.gender.toLowerCase(),
       mobile: patient.mobile,
       countryCode: patient.countryCode || '+91',
@@ -73,9 +83,37 @@ export class PatientsService {
       where.medicalSafetyAlerts = { not: null };
     }
 
+    const DEFAULT_LIMIT = 200;
+    const MAX_LIMIT = 500;
+    const take = Math.min(Math.max(Number(query.limit) || DEFAULT_LIMIT, 1), MAX_LIMIT);
+    const page = Math.max(Number(query.page) || 1, 1);
+    const skip = (page - 1) * take;
+
+    if (query.paginated) {
+      const [patients, total] = await Promise.all([
+        this.prisma.patient.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+          skip,
+          take,
+        }),
+        this.prisma.patient.count({ where }),
+      ]);
+
+      return {
+        data: patients.map((p) => this.serializePatient(p)),
+        total,
+        page,
+        limit: take,
+        totalPages: Math.max(1, Math.ceil(total / take)),
+      };
+    }
+
     const patients = await this.prisma.patient.findMany({
       where,
       orderBy: { createdAt: 'desc' },
+      skip,
+      take,
     });
 
     return patients.map((p) => this.serializePatient(p));
@@ -119,6 +157,25 @@ export class PatientsService {
   }
 
   async createPatient(clinicId: string, dto: CreatePatientDto) {
+    const rawDob = dto.dateOfBirth?.trim();
+    const hasDob = Boolean(rawDob);
+    const hasAge = dto.age !== undefined && dto.age !== null;
+    if (!hasDob && !hasAge) {
+      throw new BadRequestException('Date of birth or age in years is required.');
+    }
+
+    let dob: Date | null = null;
+    if (hasDob) {
+      dob = new Date(rawDob!);
+      if (Number.isNaN(dob.getTime())) {
+        throw new BadRequestException('Date of birth must be a valid date.');
+      }
+    }
+
+    if (hasAge && (!Number.isInteger(dto.age!) || dto.age! < 0 || dto.age! > 130)) {
+      throw new BadRequestException('Age must be an integer between 0 and 130.');
+    }
+
     return this.prisma.$transaction(async tx => {
     const clinics = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT id FROM "Clinic" WHERE id = ${clinicId} FOR UPDATE`);
     if (!clinics.length) throw new NotFoundException('Clinic not found.');
@@ -140,8 +197,6 @@ export class PatientsService {
       }
     }
 
-    const dob = new Date(dto.dateOfBirth);
-
     const created = await tx.patient.create({
       data: {
         clinicId,
@@ -149,6 +204,7 @@ export class PatientsService {
         firstName: dto.firstName.trim(),
         lastName: dto.lastName.trim(),
         dateOfBirth: dob,
+        age: hasAge ? dto.age! : null,
         gender: dto.gender || 'UNDISCLOSED',
         mobile: dto.mobile.trim(),
         countryCode: dto.countryCode?.trim() || '+91',
@@ -238,7 +294,8 @@ export class PatientsService {
       data: {
         ...(dto.firstName && { firstName: dto.firstName.trim() }),
         ...(dto.lastName && { lastName: dto.lastName.trim() }),
-        ...(dto.dateOfBirth && { dateOfBirth: new Date(dto.dateOfBirth) }),
+        ...(dto.dateOfBirth && { dateOfBirth: new Date(dto.dateOfBirth), ...(dto.age === undefined ? { age: null } : {}) }),
+        ...(dto.age !== undefined && { age: dto.age }),
         ...(dto.gender && { gender: dto.gender }),
         ...(dto.mobile && { mobile: dto.mobile.trim() }),
         ...(dto.countryCode && { countryCode: dto.countryCode.trim() }),

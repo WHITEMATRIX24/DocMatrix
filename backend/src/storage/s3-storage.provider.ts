@@ -5,6 +5,7 @@ import {
   GetObjectCommand,
   DeleteObjectCommand,
   HeadObjectCommand,
+  HeadBucketCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Readable } from 'stream';
@@ -14,6 +15,7 @@ import {
   UploadResult,
   DownloadResult,
 } from './storage.interface.js';
+import { sanitizeEndpointForDisplay, sanitizeSecretString } from '../common/security/log-sanitizer.js';
 
 @Injectable()
 export class S3StorageProvider implements StorageProvider {
@@ -29,7 +31,18 @@ export class S3StorageProvider implements StorageProvider {
     const region = process.env.AWS_REGION || 'ap-southeast-1';
     this.bucket = process.env.S3_BUCKET || 'uploads';
 
-    if (process.env.NODE_ENV === 'production' && (!process.env.S3_BUCKET || (endpoint && new URL(endpoint).protocol !== 'https:'))) throw new Error('Production S3 requires an explicit bucket and HTTPS endpoint.');
+    if (endpoint) {
+      const parsed = new URL(endpoint);
+      if (parsed.username || parsed.password) {
+        throw new Error('AWS_ENDPOINT_URL_S3 must not contain embedded URL credentials.');
+      }
+      if (process.env.NODE_ENV === 'production' && parsed.protocol !== 'https:') {
+        throw new Error('Production S3 requires an explicit bucket and HTTPS endpoint.');
+      }
+    }
+    if (process.env.NODE_ENV === 'production' && !process.env.S3_BUCKET) {
+      throw new Error('Production S3 requires an explicit bucket and HTTPS endpoint.');
+    }
     if (accessKeyId && secretAccessKey) {
       this.client = new S3Client({
         endpoint: endpoint || undefined,
@@ -39,8 +52,11 @@ export class S3StorageProvider implements StorageProvider {
           secretAccessKey,
         },
         forcePathStyle: true,
+        maxAttempts: 2,
       });
-      this.logger.log(`S3StorageProvider initialized (Bucket: ${this.bucket}, Endpoint: ${endpoint || 'AWS Standard'})`);
+      this.logger.log(
+        `S3StorageProvider initialized (Bucket: ${this.bucket}, Endpoint: ${endpoint ? sanitizeEndpointForDisplay(endpoint) : 'AWS Standard'})`,
+      );
     } else {
       this.logger.warn('S3StorageProvider: Missing AWS credentials. Cloud storage disabled.');
     }
@@ -48,6 +64,42 @@ export class S3StorageProvider implements StorageProvider {
 
   isAvailable(): boolean {
     return this.client !== null && Boolean(this.bucket);
+  }
+
+  async checkHealth(timeoutMs = 2500): Promise<{
+    status: 'up' | 'down' | 'skipped';
+    latencyMs: number;
+    encryption: string;
+    error?: string;
+  }> {
+    const started = performance.now();
+    const encryption = process.env.S3_ENCRYPTION === 'aws:kms' ? 'aws:kms' : 'AES256';
+    if (!this.client) {
+      return {
+        status: 'skipped',
+        latencyMs: Math.round(performance.now() - started),
+        encryption,
+      };
+    }
+
+    try {
+      await this.client.send(
+        new HeadBucketCommand({ Bucket: this.bucket }),
+        { abortSignal: AbortSignal.timeout(timeoutMs) },
+      );
+      return {
+        status: 'up',
+        latencyMs: Math.round(performance.now() - started),
+        encryption,
+      };
+    } catch (err: any) {
+      return {
+        status: 'down',
+        latencyMs: Math.round(performance.now() - started),
+        encryption,
+        error: sanitizeSecretString(err?.message || err?.name || 'S3 HeadBucket failed'),
+      };
+    }
   }
 
   async upload(options: UploadOptions): Promise<UploadResult> {
@@ -117,18 +169,22 @@ export class S3StorageProvider implements StorageProvider {
       });
       await this.client.send(command);
     } catch (err: any) {
-      this.logger.error(`Failed to delete S3 object: ${key}`, err?.message);
+      this.logger.error(`Failed to delete S3 object: ${key}`, sanitizeSecretString(err?.message || ''));
     }
   }
 
   async getSignedDownloadUrl(
     key: string,
     filename?: string,
-    expiresInSeconds: number = 900,
+    expiresInSeconds?: number,
   ): Promise<string | null> {
     if (!this.client) {
       return null;
     }
+
+    const configuredDefault = Number(process.env.S3_SIGNED_URL_TTL_SECONDS || '900');
+    const requestedTtl = expiresInSeconds ?? (Number.isFinite(configuredDefault) ? configuredDefault : 900);
+    const boundedTtl = Math.max(60, Math.min(3600, Math.round(requestedTtl)));
 
     try {
       const disposition = filename
@@ -141,9 +197,9 @@ export class S3StorageProvider implements StorageProvider {
         ResponseContentDisposition: disposition,
       });
 
-      return await getSignedUrl(this.client, command, { expiresIn: expiresInSeconds });
+      return await getSignedUrl(this.client, command, { expiresIn: boundedTtl });
     } catch (err: any) {
-      this.logger.error(`Failed generating signed URL for ${key}:`, err?.message);
+      this.logger.error(`Failed generating signed URL for ${key}:`, sanitizeSecretString(err?.message || ''));
       return null;
     }
   }

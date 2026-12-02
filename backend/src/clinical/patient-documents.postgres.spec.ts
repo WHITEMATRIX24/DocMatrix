@@ -407,5 +407,36 @@ describe.skipIf(!url)(
         ).status,
       ).toBe(403);
     });
+
+    it('blocks archival/deletion under legal hold and never falls back to local disk for modern key outages', async () => {
+      const doc = await upload();
+      const admin = { ...actor, role: 'BRANCH_ADMIN' };
+      await db.patient.update({
+        where: { id: patient.id },
+        data: { legalHold: true },
+      });
+      await expect(
+        service.deleteDocument(clinic.id, patient.id, doc.id, admin),
+      ).rejects.toThrow(/legal hold/i);
+
+      await db.patient.update({
+        where: { id: patient.id },
+        data: { legalHold: false },
+      });
+
+      const originalGetClinicBuffer = storage.getClinicDocumentBuffer.bind(storage);
+      storage.getClinicDocumentBuffer = async () => {
+        throw new Error('Simulated S3 connection timeout');
+      };
+      try {
+        await expect(
+          service.downloadDocument(clinic.id, patient.id, doc.id, actor),
+        ).rejects.toThrow('Simulated S3 connection timeout');
+      } finally {
+        storage.getClinicDocumentBuffer = originalGetClinicBuffer;
+      }
+
+      await service.deleteDocument(clinic.id, patient.id, doc.id, admin);
+    });
   },
 );

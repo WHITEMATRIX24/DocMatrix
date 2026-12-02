@@ -150,5 +150,97 @@ describe('PatientsService - Simple and Straightforward Patient ID Generation', (
         }),
       );
     });
+
+    it('creates and serializes an age-only patient without inventing a dateOfBirth', async () => {
+      mockPrisma.patient.findMany.mockResolvedValue([]);
+      mockPrisma.patient.create.mockImplementation(({ data }: any) =>
+        Promise.resolve({
+          id: 'uuid-4',
+          ...data,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          appointments: [],
+        }),
+      );
+
+      const result = await service.createPatient('clinic-1', {
+        firstName: 'Synthetic',
+        lastName: 'Age-only',
+        mobile: '002',
+        age: 42,
+      });
+
+      expect(result).toMatchObject({ dateOfBirth: null, age: '42' });
+      expect(mockPrisma.patient.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            dateOfBirth: null,
+            age: 42,
+          }),
+        }),
+      );
+    });
+
+    it('rejects creation when both dateOfBirth and age are missing or age is out of range', async () => {
+      await expect(
+        service.createPatient('clinic-1', {
+          firstName: 'Invalid',
+          lastName: 'EmptyDemographics',
+          mobile: '003',
+        }),
+      ).rejects.toThrow(/Date of birth or age/);
+
+      await expect(
+        service.createPatient('clinic-1', {
+          firstName: 'Invalid',
+          lastName: 'BadAge',
+          mobile: '004',
+          age: 131,
+        }),
+      ).rejects.toThrow(/between 0 and 130/);
+    });
+  });
+
+  describe('listPatients bounded pagination', () => {
+    it('applies bounded skip/take defaults and returns paginated metadata when requested', async () => {
+      mockPrisma.patient.findMany.mockResolvedValue([
+        {
+          id: 'pat-1',
+          patientCode: 'PAT-001',
+          firstName: 'Asha',
+          lastName: 'Rao',
+          gender: 'FEMALE',
+          mobile: '9999999999',
+          dateOfBirth: null,
+          age: 30,
+          createdAt: new Date('2026-10-01T00:00:00Z'),
+          updatedAt: new Date('2026-10-01T00:00:00Z'),
+        },
+      ]);
+      mockPrisma.patient.count.mockResolvedValue(45);
+
+      const arrayRes = await service.listPatients('clinic-1', {});
+      expect(Array.isArray(arrayRes)).toBe(true);
+      expect(mockPrisma.patient.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ skip: 0, take: 200 }),
+      );
+
+      const pagedRes = await service.listPatients('clinic-1', {
+        page: 2,
+        limit: 20,
+        paginated: true,
+      });
+      expect(pagedRes).toEqual(
+        expect.objectContaining({
+          total: 45,
+          page: 2,
+          limit: 20,
+          totalPages: 3,
+        }),
+      );
+      expect(mockPrisma.patient.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ skip: 20, take: 20 }),
+      );
+    });
   });
 });

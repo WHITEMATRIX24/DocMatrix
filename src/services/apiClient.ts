@@ -239,6 +239,10 @@ class ApiClient {
     }
 
     if (options?.responseType === 'blob') return await response.blob() as T;
+    const contentType = response.headers?.get?.('content-type')?.toLowerCase() || '';
+    if (contentType.includes('text/html')) {
+      throw new Error('API request returned HTML instead of JSON. Configure VITE_API_BASE_URL or an explicit /api/* reverse-proxy rewrite.');
+    }
     return response.json();
   }
 

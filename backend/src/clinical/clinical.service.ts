@@ -369,6 +369,14 @@ export class ClinicalService {
     return this.prisma.$transaction(async tx => {
       const existing = await tx.patientDocument.findFirst({ where: { id: docId, clinicId, patientId: patient.id } });
       if (!existing) throw new NotFoundException('Document not found.');
+      if (archived) {
+        const patientRecord = typeof (tx as any).patient?.findUnique === 'function'
+          ? await (tx as any).patient.findUnique({ where: { id: patient.id }, select: { legalHold: true } })
+          : null;
+        if (patientRecord?.legalHold || Boolean((patient as any).legalHold)) {
+          throw new ForbiddenException('Documents cannot be archived or deleted while the patient record is under legal hold.');
+        }
+      }
       await tx.patientDocument.update({ where: { id: docId }, data: { archivedAt: archived ? new Date() : null } });
       await this.documentAudit(tx, clinicId, docId, patient.id, archived ? 'DOCUMENT_ARCHIVED' : 'DOCUMENT_RESTORED', actor);
       return { success: true, message: archived ? 'Document archived; file and audit history retained.' : 'Document restored.' };
@@ -396,15 +404,16 @@ export class ClinicalService {
     let mimeType = doc.mimeType || 'application/octet-stream';
     let signedUrl: string | null = null;
 
-    if (this.storageService) {
+    const isLegacyFlatKey = !/[\\/]/.test(doc.fileKey) && doc.fileKey === path.basename(doc.fileKey);
 
+    if (this.storageService) {
       try {
         const result = await this.storageService.getClinicDocumentBuffer(clinicId, patient.id, doc.fileKey);
         buffer = result.buffer;
         mimeType = result.mimeType || mimeType;
       } catch (error) {
-        // Patient-scoped objects must never resolve to a clinic-local namesake.
-        if (doc.fileKey.includes('/')) throw error;
+        // Patient-scoped and non-legacy keys must never resolve to a clinic-local namesake.
+        if (!isLegacyFlatKey) throw error;
         const filePath = path.join(this.storageRoot, clinicId, path.basename(doc.fileKey));
         if (fs.existsSync(filePath)) {
           buffer = fs.readFileSync(filePath);
@@ -413,7 +422,7 @@ export class ClinicalService {
         }
       }
     } else {
-      if (doc.fileKey.includes('/')) throw new NotFoundException('Secure document storage is unavailable.');
+      if (!isLegacyFlatKey) throw new NotFoundException('Secure document storage is unavailable.');
       const filePath = path.join(this.storageRoot, clinicId, path.basename(doc.fileKey));
       if (fs.existsSync(filePath)) {
         buffer = fs.readFileSync(filePath);

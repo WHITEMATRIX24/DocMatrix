@@ -5,12 +5,16 @@ import { Global, Module } from '@nestjs/common';
 import { APP_GUARD, APP_FILTER } from '@nestjs/core';
 import { RateLimiterService } from './services/rate-limiter.service.js';
 import { AuditLogService } from './services/audit-log.service.js';
+import { AlertingService } from './services/alerting.service.js';
+import { MetricsService } from './services/metrics.service.js';
 import { RateLimitGuard } from './guards/rate-limit.guard.js';
 import { AllExceptionsFilter } from './filters/all-exceptions.filter.js';
 
 @Global()
 @Module({
   providers: [
+    AlertingService,
+    MetricsService,
     RateLimiterService,
     RetentionService,
     AuditLogService,
@@ -24,7 +28,7 @@ import { AllExceptionsFilter } from './filters/all-exceptions.filter.js';
       useClass: AllExceptionsFilter,
     },
   ],
-  exports: [RateLimiterService, AuditLogService],
+  exports: [AlertingService, MetricsService, RateLimiterService, AuditLogService],
 })
 export class CommonModule {}
 
