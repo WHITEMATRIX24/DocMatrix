@@ -57,7 +57,7 @@ interface OdontogramWorkspaceProps {
   onOpenTreatmentPlans?: () => void
 }
 
-type SubViewKey = 'odontogram' | 'periodontal' | 'treatment-plan' | 'history'
+type SubViewKey = 'odontogram' | 'treatment-plan' | 'history'
 type ConditionFilterKey = 'ALL' | 'EXISTING' | 'PLANNED' | 'COMPLETED'
 
 export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
@@ -577,9 +577,6 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
         <button type="button" role="tab" aria-selected={subView === 'odontogram'} onClick={() => setSubView('odontogram')} className={`odo-subnav-btn${subView === 'odontogram' ? ' odo-subnav-btn--active' : ''}`}>
           <Stethoscope size={14} /> Odontogram
         </button>
-        <button type="button" role="tab" aria-selected={subView === 'periodontal'} onClick={() => setSubView('periodontal')} className={`odo-subnav-btn${subView === 'periodontal' ? ' odo-subnav-btn--active' : ''}`}>
-          <Activity size={14} /> Periodontal Chart ({odontogram?.periodontal.length || 0})
-        </button>
         <button type="button" role="tab" aria-selected={subView === 'treatment-plan'} onClick={() => setSubView('treatment-plan')} className={`odo-subnav-btn${subView === 'treatment-plan' ? ' odo-subnav-btn--active' : ''}`}>
           <ClipboardList size={14} /> Treatment Plan ({odontogram?.treatments.length || 0})
         </button>
@@ -588,8 +585,8 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
         </button>
       </div>
 
-      {/* C. Toolbar (visible on Odontogram & Periodontal views) */}
-      {(subView === 'odontogram' || subView === 'periodontal') && (
+      {/* C. Toolbar (visible on Odontogram view) */}
+      {subView === 'odontogram' && (
         <div className="odo-toolbar">
           <div className="odo-toolbar-group" role="group" aria-label="Dentition Mode">
             {(['PERMANENT', 'PRIMARY', 'MIXED'] as DentitionType[]).map((mode) => (
@@ -1124,66 +1121,6 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
                   </div>
                 )}
 
-                {/* Planned & Completed Treatments on Selected Tooth */}
-                {primaryTooth && (
-                  <div className="odo-panel-section">
-                    <h4>Treatments ({primaryToothTreatments.length})</h4>
-                    {primaryToothTreatments.length === 0 ? (
-                      <div style={{ fontSize: '12px', color: 'var(--odo-text-muted)' }}>No treatments linked to Tooth #{primaryTooth}.</div>
-                    ) : (
-                      primaryToothTreatments.map((t) => (
-                        <div key={t.id} className="odo-item-card">
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                            <strong>{t.procedureName}</strong>
-                            <span
-                              className="odo-badge"
-                              style={{
-                                background: t.treatmentStatus === 'COMPLETED' ? '#dcfce7' : '#fef3c7',
-                                color: t.treatmentStatus === 'COMPLETED' ? '#166534' : '#92400e',
-                              }}
-                            >
-                              {t.treatmentStatus}
-                            </span>
-                          </div>
-                          <div style={{ color: '#64748b', fontSize: '11.5px' }}>
-                            Surfaces: {t.surfaces.join(', ')} · Est: ₹{t.estimatedCost}
-                            {t.completedDate && ` · Done ${new Date(t.completedDate).toLocaleDateString()}`}
-                          </div>
-                          <div style={{ display: 'flex', gap: '6px', marginTop: '4px', flexWrap: 'wrap' }}>
-                            {canWrite && t.treatmentStatus !== 'COMPLETED' && t.treatmentStatus !== 'CANCELLED' && (
-                              <button
-                                type="button"
-                                onClick={() => handleCompleteTreatment(t)}
-                                className="pat-btn pat-btn-primary"
-                                style={{ padding: '3px 8px', fontSize: '11.5px' }}
-                                data-testid={`odo-complete-trt-${t.id}`}
-                              >
-                                Mark Completed
-                              </button>
-                            )}
-                            {canBill && t.treatmentStatus === 'COMPLETED' && !t.invoiceId && (
-                              <button
-                                type="button"
-                                onClick={() => handleSendToBilling(t)}
-                                className="pat-btn pat-btn-secondary"
-                                style={{ padding: '3px 8px', fontSize: '11.5px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
-                                data-testid={`odo-bill-trt-${t.id}`}
-                              >
-                                <Receipt size={12} /> Create Invoice
-                              </button>
-                            )}
-                            {t.invoiceId && (
-                              <span style={{ fontSize: '11px', color: '#059669', fontWeight: 600 }}>
-                                Billed ({t.invoiceId})
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                )}
-
                 {/* Tooth-wise History Timeline */}
                 {primaryTooth && (
                   <div className="odo-panel-section">
@@ -1207,72 +1144,6 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
               </>
             )}
           </aside>
-        </div>
-      )}
-
-      {/* VIEW 2: PERIODONTAL CHART */}
-      {subView === 'periodontal' && (
-        <div className="odo-main-grid">
-          <div className="odo-panel-section">
-            <h4>Periodontal Charting (Separate from Surface Conditions)</h4>
-            <p style={{ margin: 0, fontSize: '12.5px', color: '#64748b' }}>
-              Select a tooth from the odontogram or enter an FDI tooth number to record 6-point pocket depths, CAL, bleeding on probing, recession, mobility, furcation, plaque, and calculus.
-            </p>
-            {canWrite && (
-              <form onSubmit={handleSavePerio} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div className="odo-perio-grid">
-                  <div>
-                    <label style={{ fontSize: '11.5px', fontWeight: 600 }}>FDI Tooth #</label>
-                    <input
-                      type="number"
-                      className="pat-form-input"
-                      value={primaryTooth ?? ''}
-                      onChange={(e) => setSelectedTeeth(e.target.value ? [Number(e.target.value)] : [])}
-                      placeholder="e.g. 36"
-                      required
-                    />
-                  </div>
-                  <div><label style={{ fontSize: '11.5px' }}>PD MB (mm)</label><input type="number" className="pat-form-input" value={perioMb} onChange={(e) => setPerioMb(e.target.value)} /></div>
-                  <div><label style={{ fontSize: '11.5px' }}>PD B (mm)</label><input type="number" className="pat-form-input" value={perioB} onChange={(e) => setPerioB(e.target.value)} /></div>
-                  <div><label style={{ fontSize: '11.5px' }}>PD DB (mm)</label><input type="number" className="pat-form-input" value={perioDb} onChange={(e) => setPerioDb(e.target.value)} /></div>
-                  <div><label style={{ fontSize: '11.5px' }}>PD ML (mm)</label><input type="number" className="pat-form-input" value={perioMl} onChange={(e) => setPerioMl(e.target.value)} /></div>
-                  <div><label style={{ fontSize: '11.5px' }}>PD L (mm)</label><input type="number" className="pat-form-input" value={perioL} onChange={(e) => setPerioL(e.target.value)} /></div>
-                  <div><label style={{ fontSize: '11.5px' }}>PD DL (mm)</label><input type="number" className="pat-form-input" value={perioDl} onChange={(e) => setPerioDl(e.target.value)} /></div>
-                  <div><label style={{ fontSize: '11.5px' }}>Recession (mm)</label><input type="number" className="pat-form-input" value={perioRecession} onChange={(e) => setPerioRecession(e.target.value)} /></div>
-                  <div><label style={{ fontSize: '11.5px' }}>Mobility (0–3)</label><input type="number" min="0" max="3" className="pat-form-input" value={perioMobility} onChange={(e) => setPerioMobility(e.target.value)} /></div>
-                  <div><label style={{ fontSize: '11.5px' }}>Furcation (0–3)</label><input type="number" min="0" max="3" className="pat-form-input" value={perioFurcation} onChange={(e) => setPerioFurcation(e.target.value)} /></div>
-                </div>
-                <div style={{ display: 'flex', gap: '16px', fontSize: '12.5px', flexWrap: 'wrap' }}>
-                  <label><input type="checkbox" checked={perioBop} onChange={(e) => setPerioBop(e.target.checked)} /> Bleeding on Probing (BOP)</label>
-                  <label><input type="checkbox" checked={perioPlaque} onChange={(e) => setPerioPlaque(e.target.checked)} /> Plaque</label>
-                  <label><input type="checkbox" checked={perioCalculus} onChange={(e) => setPerioCalculus(e.target.checked)} /> Calculus</label>
-                </div>
-                <textarea className="pat-form-textarea" rows={2} placeholder="Periodontal notes..." value={perioNotes} onChange={(e) => setPerioNotes(e.target.value)} />
-                <button type="submit" disabled={saving || !primaryTooth} className="pat-btn pat-btn-primary">
-                  Save Periodontal Measurement
-                </button>
-              </form>
-            )}
-          </div>
-
-          <div className="odo-panel-section">
-            <h4>Recorded Periodontal Entries ({odontogram?.periodontal.length || 0})</h4>
-            {(odontogram?.periodontal || []).length === 0 ? (
-              <div className="odo-empty-state">No periodontal measurements recorded yet.</div>
-            ) : (
-              odontogram!.periodontal.map((p) => (
-                <div key={p.id} className="odo-item-card">
-                  <strong>Tooth #{p.toothNumber} · {new Date(p.recordedAt).toLocaleDateString()}</strong>
-                  <div style={{ color: '#475569' }}>
-                    BOP: {p.bleedingOnProbing ? 'Yes' : 'No'} · Mobility: Grade {p.mobility ?? 0} · Furcation: {p.furcation ?? 0} · Recession: {p.recession ?? 0}mm
-                  </div>
-                  <div style={{ color: '#64748b', fontSize: '11.5px' }}>
-                    Plaque: {p.plaque ? 'Present' : 'Absent'} · Calculus: {p.calculus ? 'Present' : 'Absent'}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
         </div>
       )}
 
