@@ -435,9 +435,10 @@ describe('DentalReportsService', () => {
       expect(savedReports[0].reportType).toBe('CONSULTATION');
     });
 
-    it('A09: never fabricates normal examination findings when clinical note fields are null', async () => {
-      prisma.patient.findFirst.mockResolvedValueOnce({
+    it('A09: never fabricates normal examination findings or NKDA when clinical note or alert fields are null', async () => {
+      prisma.patient.findFirst.mockResolvedValue({
         ...mockPatientRecord,
+        medicalSafetyAlerts: null,
         clinicalNotes: [
           {
             id: 'note-sparse-1',
@@ -460,17 +461,26 @@ describe('DentalReportsService', () => {
         ],
       });
 
-      const report = await service.generateDentalReport(mockClinicId, mockDoctorUser, {
+      const consultReport = await service.generateDentalReport(mockClinicId, mockDoctorUser, {
         patientId: 'pt-1001',
         reportType: DentalReportType.CONSULTATION,
       });
 
-      const examSec = report.sections.find((s) => s.id === 'clinical_examination');
+      const examSec = consultReport.sections.find((s) => s.id === 'clinical_examination');
       expect(examSec?.content).toContain('Not recorded');
       expect(examSec?.content).not.toMatch(/Within normal limits|healthy and moist|no acute bleeding|Complete dental arch evaluated/i);
 
-      const txSec = report.sections.find((s) => s.id === 'treatment_performed');
+      const txSec = consultReport.sections.find((s) => s.id === 'treatment_performed');
       expect(txSec?.content).not.toMatch(/completed uneventfully|tolerated treatment well/i);
+
+      const summaryReport = await service.generateDentalReport(mockClinicId, mockDoctorUser, {
+        patientId: 'pt-1001',
+        reportType: DentalReportType.CLINICAL_SUMMARY,
+      });
+      const alertSec = summaryReport.sections.find((s) => s.id === 'medical_alerts');
+      expect(alertSec?.content).toContain('Allergies: Not recorded');
+      expect(alertSec?.content).toContain('Systemic Medical History: Not recorded');
+      expect(alertSec?.content).not.toMatch(/No known drug allergies|No contraindicative systemic conditions/i);
     });
 
     it('A10: persists a valid PDF artifact in StorageService under patient-scoped key so export succeeds', async () => {

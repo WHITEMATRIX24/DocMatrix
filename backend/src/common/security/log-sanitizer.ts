@@ -97,8 +97,12 @@ export function sanitizeMetadataValue(
     };
   }
 
+  if (typeof value === 'bigint' || typeof value === 'symbol') {
+    return value.toString();
+  }
+
   if (typeof value !== 'object') {
-    return String(value);
+    return '[Function]';
   }
 
   if (seen.has(value)) {

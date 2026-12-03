@@ -1747,11 +1747,17 @@ export class ClinicalService {
       if (existing.status === 'Revoked') throw new BadRequestException('Revoked consent is immutable. Create a new consent.');
       if (existing.status === 'Signed' && (dto.status !== 'Revoked' || dto.signatureData !== undefined || dto.notes !== undefined || dto.witnessName !== undefined)) throw new BadRequestException('Signed consent is immutable. Revoke it and record a new consent.');
       if (dto.status === 'Signed' && (!(dto.signatureData || existing.signatureData) || !existing.consentText)) throw new BadRequestException('Signed consent requires exact wording and signature evidence.');
-      const evidence = { ...existing, ...dto };
+      const consentPatch = {
+        ...(dto.status !== undefined ? { status: dto.status } : {}),
+        ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+        ...(dto.witnessName !== undefined ? { witnessName: dto.witnessName } : {}),
+        ...(dto.signatureData !== undefined ? { signatureData: dto.signatureData } : {}),
+      };
+      const evidence = { ...existing, ...consentPatch };
       const evidenceHash = crypto.createHash('sha256').update(JSON.stringify(evidence)).digest('hex');
       // Preserve an existing legacy record before its first managed update.
       await tx.consentRevision.create({ data: { consentId, clinicId, actorId: actor?.id || 'unknown', action: 'BEFORE_CHANGE', snapshot: JSON.parse(JSON.stringify(existing)), evidenceHash: existing.evidenceHash || crypto.createHash('sha256').update(JSON.stringify(existing)).digest('hex') } });
-      const updated = await tx.patientConsent.update({ where: { id: consentId }, data: { ...dto, evidenceHash, ...(dto.status === 'Revoked' ? { revokedAt: new Date() } : {}) } });
+      const updated = await tx.patientConsent.update({ where: { id: consentId }, data: { ...consentPatch, evidenceHash, ...(dto.status === 'Revoked' ? { revokedAt: new Date() } : {}) } });
       await tx.consentRevision.create({ data: { consentId, clinicId, actorId: actor?.id || 'unknown', action: dto.status === 'Revoked' ? 'REVOKED' : 'UPDATED', snapshot: JSON.parse(JSON.stringify(updated)), evidenceHash } });
       return this.serializeConsent(updated, patient.patientCode);
     });

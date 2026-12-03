@@ -1,5 +1,5 @@
 import { browserSessionStorage } from '@/services/browserStorage';
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Menu, X, ArrowRight, ArrowLeft, Check, UserRound, Stethoscope, Building2, FlaskConical, Pill,
   MessagesSquare, CalendarCheck, LogIn, ClipboardCheck, FileText, CreditCard,
@@ -14,8 +14,8 @@ import AppRoutes from './routes/appRoutes'
 import DemoBanner from './components/DemoBanner'
 import WhatsAppShortcut from './components/WhatsAppShortcut'
 import AIAgentShortcut from './components/AIAgentShortcut'
-import Hero38 from './components/originkit/hero-38'
-import MeadowBlush from './components/originkit/ui/still-sunset-meadow'
+const Hero38 = lazy(() => import('./components/originkit/hero-38'))
+const MeadowBlush = lazy(() => import('./components/originkit/ui/still-sunset-meadow'))
 import { findDemoUserById, DEMO_USERS } from './mocks/auth'
 import { getCurrentUser, restoreSession, logout as authLogout, clearAllClinicStores, initAllClinicStores } from './services/authService'
 import { syncWithBackend, clearClinicStore, initClinicSession, isAuthenticatedClinic } from './services/clinicStore'
@@ -1256,7 +1256,9 @@ export default function App() {
           =================================================================== */}
 
               {/* Section 3: Built for Modern Clinics — Originkit Hero 38 Section */}
-              <Hero38 />
+              <Suspense fallback={null}>
+                <Hero38 />
+              </Suspense>
 
               {/* Section 4: Solutions Overview Cards (Each linking to its separate page) */}
               <section id="solutions" className="section-padded bg-soft">
@@ -1403,7 +1405,9 @@ export default function App() {
               {/* Section 10: Contact / Consultation Request */}
               <section id="contact" className="section-padded contact-section-meadow">
                 <div className="contact-meadow-bg">
-                  <MeadowBlush />
+                  <Suspense fallback={null}>
+                    <MeadowBlush />
+                  </Suspense>
                 </div>
                 <div className="contact-meadow-overlay" />
                 <div className="wrap contact-layout">

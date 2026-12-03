@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -292,13 +291,15 @@ export class DentalReportsService {
       user.fullName ||
       'Attending Dental Surgeon';
 
-    // Parse medical alerts
+    // Parse medical alerts without fabricating negative/normal declarations when unrecorded
     const alerts: any = data.patient.medicalSafetyAlerts || {};
     const allergiesText = alerts.allergies
       ? typeof alerts.allergies === 'string'
         ? alerts.allergies
         : alerts.allergiesDetails || 'Allergies recorded'
-      : 'No known drug allergies (NKDA) reported.';
+      : alerts.nkda === true || alerts.noKnownAllergies === true
+        ? 'No known drug allergies (NKDA) reported.'
+        : 'Not recorded';
 
     const systemicConditions: string[] = [];
     if (alerts.medicalConditions) {
@@ -313,6 +314,19 @@ export class DentalReportsService {
     if (alerts.cardiac) systemicConditions.push('Cardiac condition / Pacemaker');
     if (alerts.bleedingDisorder) systemicConditions.push('Bleeding tendencies / Anticoagulants');
     if (alerts.pregnant) systemicConditions.push('Pregnancy / Lactation');
+    const hasRecordedSystemicFlags =
+      alerts.medicalConditions !== undefined ||
+      alerts.diabetes !== undefined ||
+      alerts.hypertension !== undefined ||
+      alerts.cardiac !== undefined ||
+      alerts.bleedingDisorder !== undefined ||
+      alerts.pregnant !== undefined;
+    const systemicText =
+      systemicConditions.length > 0
+        ? systemicConditions.join(', ')
+        : hasRecordedSystemicFlags
+          ? 'None flagged in recorded medical alerts.'
+          : 'Not recorded';
 
     // Odontogram summary
     const odontogramSummary = {
@@ -349,8 +363,12 @@ export class DentalReportsService {
         sections.push({
           id: 'medical_alerts',
           title: 'Medical Safety & Allergy Alerts',
-          content: `Allergies: ${allergiesText}\nSystemic Medical History: ${systemicConditions.length > 0 ? systemicConditions.join(', ') : 'No contraindicative systemic conditions flagged.'}`,
-          badge: alerts.allergies ? 'Alerts Active' : 'Cleared',
+          content: `Allergies: ${allergiesText}\nSystemic Medical History: ${systemicText}`,
+          badge: alerts.allergies
+            ? 'Alerts Active'
+            : alerts.nkda === true || alerts.noKnownAllergies === true
+              ? 'Cleared'
+              : 'Not Recorded',
         });
 
         // Odontogram findings
@@ -703,7 +721,7 @@ export class DentalReportsService {
         sections.push({
           id: 'patient_profile',
           title: 'Patient Demographics & Medical Safety Profile',
-          content: `Name: ${data.patient.fullName}\nAge: ${data.patient.age} | Gender: ${data.patient.gender}\nContact: ${data.patient.countryCode} ${data.patient.mobile}\nAllergies: ${allergiesText}\nSystemic Medical Flags: ${systemicConditions.length > 0 ? systemicConditions.join('; ') : 'None flagged in medical alerts.'}`,
+          content: `Name: ${data.patient.fullName}\nAge: ${data.patient.age} | Gender: ${data.patient.gender}\nContact: ${data.patient.countryCode} ${data.patient.mobile}\nAllergies: ${allergiesText}\nSystemic Medical Flags: ${systemicText}`,
         });
 
         if (primaryNote) {
@@ -770,7 +788,7 @@ export class DentalReportsService {
     const patient = await this.resolvePatient(clinicId, dto.patientId);
 
     const title = dto.title || `[Dental Report: ${dto.reportType}] ${patient.firstName} ${patient.lastName} - ${formatDate(new Date())}`;
-    const sanitizedTitle = title.replace(/[^a-zA-Z0-9_\-\.\s]/g, '').trim() || 'Dental Report';
+    const sanitizedTitle = title.replace(/[^a-zA-Z0-9_\-.\s]/g, '').trim() || 'Dental Report';
     const rawFileName = `${dto.reportType.toLowerCase()}_${patient.patientCode}_${Date.now()}.pdf`;
     const finalizedAt = new Date().toISOString();
     const doctorName = dto.doctorName || user.fullName || 'Attending Dental Surgeon';
@@ -874,7 +892,7 @@ export class DentalReportsService {
         if (doc.notes) {
           parsedNotes = JSON.parse(doc.notes);
         }
-      } catch (e) {
+      } catch {
         parsedNotes = { rawNotes: doc.notes };
       }
 

@@ -7,7 +7,7 @@ import { AuthenticatedUser } from '../common/decorators/current-user.decorator.j
 
 describe('InventoryController Multi-Tenant Isolation', () => {
   let controller: InventoryController;
-  let service: InventoryService;
+  let service: Record<string, ReturnType<typeof vi.fn>>;
 
   const clinicAId = 'clinic-alpha-1111';
   const clinicBId = 'clinic-beta-2222';
@@ -39,9 +39,9 @@ describe('InventoryController Multi-Tenant Isolation', () => {
       adjustStock: vi.fn(),
       getAudits: vi.fn(),
       confirmDeduction: vi.fn(),
-    } as unknown as InventoryService;
+    };
 
-    controller = new InventoryController(service);
+    controller = new InventoryController(service as unknown as InventoryService);
   });
 
   it('has JwtAuthGuard and TenantGuard metadata on the controller class', () => {

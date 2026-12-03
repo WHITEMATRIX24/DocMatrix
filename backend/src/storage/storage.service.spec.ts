@@ -3,8 +3,6 @@ import { PDFDocument, PDFName } from 'pdf-lib';
 import { deflateSync } from 'node:zlib';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { StorageService, MAX_FILE_SIZE_BYTES } from './storage.service.js';
-import { S3StorageProvider } from './s3-storage.provider.js';
-import { LocalStorageProvider } from './local-storage.provider.js';
 import { BadRequestException } from '@nestjs/common';
 
 describe('StorageService', () => {

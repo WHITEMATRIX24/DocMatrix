@@ -2,7 +2,7 @@ import { browserLocalStorage, browserSessionStorage } from '@/services/browserSt
 import { canClinic, getPermissionUser } from './permissions'
 import { useSyncExternalStore } from 'react'
 import { loadFromStorage, saveToStorage } from './storageService'
-import { DENTAL_TREATMENTS, type PaymentMode } from './clinicStore'
+import { DENTAL_TREATMENTS, type PaymentMode } from './clinicCatalog'
 import {
   billingApi,
   toBackendMode,

@@ -15,9 +15,7 @@ describe('RetentionService clinical activity tracking (A08)', () => {
     clinicalNotes: [],
     prescriptions: [],
     treatmentPlans: [],
-    patientOdontograms: [],
-    odontogramHistories: [],
-    periodontalEntries: [],
+    odontograms: [],
     documents: [],
   };
 
@@ -42,10 +40,25 @@ describe('RetentionService clinical activity tracking (A08)', () => {
     recent.setUTCFullYear(recent.getUTCFullYear() - 2);
 
     for (const patch of [
-      { patientOdontograms: [{ updatedAt: recent, lastExaminedAt: recent }] },
-      { odontogramHistories: [{ changedAt: recent }] },
-      { periodontalEntries: [{ recordedAt: recent }] },
+      { odontograms: [{ updatedAt: recent, lastExaminedAt: recent, conditions: [], treatments: [], histories: [], periodontal: [] }] },
+      { odontograms: [{ updatedAt: new Date('2012-01-01T00:00:00Z'), conditions: [], treatments: [], histories: [{ changedAt: recent }], periodontal: [] }] },
+      { odontograms: [{ updatedAt: new Date('2012-01-01T00:00:00Z'), conditions: [], treatments: [], histories: [], periodontal: [{ recordedAt: recent }] }] },
       { documents: [{ updatedAt: recent, createdAt: recent }] },
+    ]) {
+      const { svc, updateMany } = makeService([{ ...basePatient, ...patch }]);
+      await svc.runBatch();
+      expect(updateMany).not.toHaveBeenCalled();
+    }
+  });
+
+  it('retains patients with pending treatment plans, planned odontogram treatments, or future appointments', async () => {
+    const stale = new Date('2015-01-01T00:00:00Z');
+    const future = new Date(Date.now() + 7 * 86400000);
+
+    for (const patch of [
+      { treatmentPlans: [{ updatedAt: stale, status: 'IN_PROGRESS' }] },
+      { odontograms: [{ updatedAt: stale, conditions: [], treatments: [{ updatedAt: stale, treatmentStatus: 'PLANNED' }], histories: [], periodontal: [] }] },
+      { appointments: [{ startTime: future, status: 'SCHEDULED' }] },
     ]) {
       const { svc, updateMany } = makeService([{ ...basePatient, ...patch }]);
       await svc.runBatch();

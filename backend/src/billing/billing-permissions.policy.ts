@@ -97,7 +97,7 @@ initPolicy();
 /**
  * Returns all assigned billing permissions for a given staff role.
  */
-export function getRoleBillingPermissions(role: StaffRole | string): BillingPermission[] {
+export function getRoleBillingPermissions(role: string): BillingPermission[] {
   const staffRole = role as StaffRole;
   const roleSet = dynamicPolicy.get(staffRole);
   if (!roleSet) return [];
@@ -107,7 +107,7 @@ export function getRoleBillingPermissions(role: StaffRole | string): BillingPerm
 /**
  * Checks whether a given staff role possesses the specified billing permission.
  */
-export function hasBillingPermission(role: StaffRole | string, permission: BillingPermission): boolean {
+export function hasBillingPermission(role: string, permission: BillingPermission): boolean {
   const staffRole = role as StaffRole;
   const roleSet = dynamicPolicy.get(staffRole);
   if (!roleSet) return false;

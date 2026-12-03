@@ -46,7 +46,7 @@ export interface StoredAuditEvent {
 export class AuditLogService {
   private readonly logger = new Logger(AuditLogService.name);
   private pendingWrites = new Set<Promise<unknown>>();
-  async onModuleDestroy() { clearInterval(this.deliveryTimer); await Promise.allSettled([...this.pendingWrites]); }
+  async onModuleDestroy() { clearInterval(this.deliveryTimer); await Promise.allSettled(this.pendingWrites); }
   private storageDir = path.resolve(process.cwd(), 'storage');
   private consecutiveDeliveryFailures = 0;
   private totalDeliveryFailures = 0;

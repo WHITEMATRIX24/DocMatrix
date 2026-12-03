@@ -11,12 +11,11 @@ import { getCurrentUser, loginPlatformAdmin, logout } from '@/services/authServi
 import { AUTH_SESSION_CHANGED } from '@/services/authSession';
 import './platformAdmin.css';
 import AdminDashboard, { DashboardData } from './AdminDashboard';
+import { DentalSpatialRoom } from './DentalSpatialRoom';
 
 type Screen = 'login' | 'checking' | 'dashboard' | 'forbidden' | 'error';
 
-export function DentalSpatialRoom({ theme = 'light' }: { theme?: 'light' | 'dark' }) {
-  return <div id="room" className={`pa-room${theme === 'dark' ? ' pa-theme-dark' : ''}`} aria-hidden="true" />;
-}
+export { DentalSpatialRoom };
 
 export default function PlatformAdminPage() {
   const [screen, setScreen] = useState<Screen>(getAuthToken() ? 'checking' : 'login');

@@ -163,7 +163,7 @@ export class ReportsService {
     return { span, prevSpan, days };
   }
 
-  private mapPaymentModeLabel(mode: PaymentMode | string): string {
+  private mapPaymentModeLabel(mode: string): string {
     switch (mode) {
       case PaymentMode.CASH:
       case 'Cash':
@@ -184,7 +184,7 @@ export class ReportsService {
     }
   }
 
-  private mapPlanStatusLabel(status: TreatmentPlanStatus | string): string {
+  private mapPlanStatusLabel(status: string): string {
     switch (status) {
       case TreatmentPlanStatus.PROPOSED:
         return 'Proposed';
@@ -203,7 +203,7 @@ export class ReportsService {
     }
   }
 
-  private mapApptStatusLabel(status: AppointmentStatus | string): string {
+  private mapApptStatusLabel(status: string): string {
     switch (status) {
       case AppointmentStatus.SCHEDULED:
         return 'scheduled';

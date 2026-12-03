@@ -31,7 +31,6 @@ import { UpdateExpenseDto } from './dto/update-expense.dto.js';
 import { ExpenseQueryDto } from './dto/expense-query.dto.js';
 import { InvoiceFromTreatmentPlanDto } from './dto/invoice-from-treatment-plan.dto.js';
 import {
-  ExpenseCategory,
   InvoicePaymentType,
   InvoiceStatus,
   PaymentMode,
@@ -1574,7 +1573,7 @@ export class BillingService {
 
       if (refundAmount > Number(original.amount)) {
         throw new BadRequestException(
-          `Refund amount ₹${refundAmount} exceeds original payment amount ₹${original.amount}.`,
+          `Refund amount ₹${refundAmount} exceeds original payment amount ₹${Number(original.amount)}.`,
         );
       }
 

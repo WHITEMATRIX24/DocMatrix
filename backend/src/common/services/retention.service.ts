@@ -42,18 +42,45 @@ export class RetentionService {
         ...(this.cursor ? { cursor: { id: this.cursor }, skip: 1 } : {}), orderBy: { id: 'asc' },
         include: {
           clinic: { select: { extendedSettings: true } },
-          appointments: { orderBy: { startTime: 'desc' }, take: 1, select: { startTime: true } },
+          appointments: { orderBy: { startTime: 'desc' }, take: 5, select: { startTime: true, status: true } },
           clinicalNotes: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true } },
           prescriptions: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true } },
-          treatmentPlans: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true } },
-          patientOdontograms: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true, lastExaminedAt: true } },
-          odontogramHistories: { orderBy: { changedAt: 'desc' }, take: 1, select: { changedAt: true } },
-          periodontalEntries: { orderBy: { recordedAt: 'desc' }, take: 1, select: { recordedAt: true } },
+          treatmentPlans: { orderBy: { updatedAt: 'desc' }, take: 20, select: { updatedAt: true, status: true } },
+          odontograms: {
+            orderBy: { updatedAt: 'desc' },
+            take: 1,
+            select: {
+              updatedAt: true,
+              lastExaminedAt: true,
+              conditions: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true, diagnosedAt: true } },
+              treatments: { orderBy: { updatedAt: 'desc' }, take: 20, select: { updatedAt: true, treatmentStatus: true } },
+              histories: { orderBy: { changedAt: 'desc' }, take: 1, select: { changedAt: true } },
+              periodontal: { orderBy: { recordedAt: 'desc' }, take: 1, select: { recordedAt: true } },
+            },
+          },
           documents: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true, createdAt: true } },
         } });
       this.cursor = rows.length === 100 ? rows[rows.length - 1].id : undefined;
+      const now = new Date();
       for (const patient of rows) {
         const pAny = patient as any;
+        const latestOdontogram = pAny.odontograms?.[0];
+        const hasFutureAppointment = (pAny.appointments || []).some(
+          (a: any) =>
+            a.startTime &&
+            a.startTime.getTime() > now.getTime() &&
+            !['CANCELLED', 'NO_SHOW'].includes(String(a.status)),
+        );
+        const hasPendingPlan = (pAny.treatmentPlans || []).some((tp: any) =>
+          ['PROPOSED', 'ACCEPTED', 'IN_PROGRESS'].includes(String(tp.status)),
+        );
+        const hasPendingOdontogramTreatment = (latestOdontogram?.treatments || []).some((t: any) =>
+          ['PLANNED', 'IN_PROGRESS'].includes(String(t.treatmentStatus)),
+        );
+        if (hasFutureAppointment || hasPendingPlan || hasPendingOdontogramTreatment) {
+          continue;
+        }
+
         const lastClinicalActivityAt = new Date(
           Math.max(
             patient.updatedAt.getTime(),
@@ -61,14 +88,17 @@ export class RetentionService {
             pAny.clinicalNotes?.[0]?.updatedAt?.getTime() || 0,
             pAny.prescriptions?.[0]?.updatedAt?.getTime() || 0,
             pAny.treatmentPlans?.[0]?.updatedAt?.getTime() || 0,
-            pAny.patientOdontograms?.[0]?.lastExaminedAt?.getTime() || 0,
-            pAny.patientOdontograms?.[0]?.updatedAt?.getTime() || 0,
-            pAny.odontogramHistories?.[0]?.changedAt?.getTime() || 0,
-            pAny.periodontalEntries?.[0]?.recordedAt?.getTime() || 0,
+            latestOdontogram?.lastExaminedAt?.getTime() || 0,
+            latestOdontogram?.updatedAt?.getTime() || 0,
+            latestOdontogram?.conditions?.[0]?.updatedAt?.getTime() || 0,
+            latestOdontogram?.conditions?.[0]?.diagnosedAt?.getTime() || 0,
+            latestOdontogram?.treatments?.[0]?.updatedAt?.getTime() || 0,
+            latestOdontogram?.histories?.[0]?.changedAt?.getTime() || 0,
+            latestOdontogram?.periodontal?.[0]?.recordedAt?.getTime() || 0,
             pAny.documents?.[0]?.updatedAt?.getTime() || pAny.documents?.[0]?.createdAt?.getTime() || 0,
           ),
         );
-        if (!retentionDue({ ...patient, lastVisit: lastClinicalActivityAt }, (patient.clinic.extendedSettings || {}) as any)) continue;
+        if (!retentionDue({ ...patient, lastVisit: lastClinicalActivityAt }, (patient.clinic.extendedSettings || {}) as any, now)) continue;
         await this.db.$transaction(async tx => {
           const changed = await tx.patient.updateMany({ where: { id: patient.id, clinicId: patient.clinicId, legalHold: false, isActive: true, updatedAt: patient.updatedAt }, data: { isActive: false, retentionArchivedAt: new Date() } });
           if (changed.count) await tx.auditEvent.create({ data: { id: randomUUID(), clinicId: patient.clinicId, module: 'Security', action: 'RETENTION_ARCHIVED', actorName: 'Retention worker', actorRole: 'SYSTEM', description: 'Record archived under clinic retention policy; evidence preserved.', severity: 'info', outcome: 'SUCCESS', metadata: { patientId: patient.id } } });

@@ -97,7 +97,7 @@ export class AuthController {
     if (result.refreshToken) {
       setRefreshCookie(res, result.refreshToken);
     }
-    const { refreshToken, ...responseBody } = result;
+    const { refreshToken: _refreshToken, ...responseBody } = result;
     return responseBody;
   }
 
@@ -114,7 +114,7 @@ export class AuthController {
       ipAddress: req.ip || req.socket.remoteAddress,
     }, true);
     if (result.refreshToken) setRefreshCookie(res, result.refreshToken);
-    const { refreshToken, ...responseBody } = result;
+    const { refreshToken: _refreshToken, ...responseBody } = result;
     return responseBody;
   }
 
@@ -134,7 +134,7 @@ export class AuthController {
     if (result.refreshToken) {
       setRefreshCookie(res, result.refreshToken);
     }
-    const { refreshToken, ...responseBody } = result;
+    const { refreshToken: _refreshToken, ...responseBody } = result;
     return responseBody;
   }
 
@@ -164,7 +164,7 @@ export class AuthController {
     if (result.refreshToken) {
       setRefreshCookie(res, result.refreshToken);
     }
-    const { refreshToken, ...responseBody } = result;
+    const { refreshToken: _refreshToken, ...responseBody } = result;
     return responseBody;
   }
 

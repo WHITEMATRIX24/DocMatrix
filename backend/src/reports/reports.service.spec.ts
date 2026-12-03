@@ -390,9 +390,27 @@ describe('ReportsService', () => {
       expect(frontDesk.alertPatients).toEqual([]);
       expect(frontDesk.current.plansAcceptedValue).toBe(0);
       expect(frontDesk.previous.plansAcceptedValue).toBe(0);
-      const doctor = { ...mockOwnerUser, role: 'DOCTOR', isPrimaryContact: true };
+      const doctor: AuthenticatedUser = {
+        id: mockOwnerUser.id,
+        clinicId: mockOwnerUser.clinicId,
+        email: mockOwnerUser.email,
+        fullName: mockOwnerUser.fullName,
+        role: 'DOCTOR',
+        isPlatformAdmin: false,
+        isPrimaryContact: true,
+      };
       expect(reportsService.canUserSeeMoney(doctor)).toBe(false);
-      expect(reportsService.canUserSeeMoney({ ...mockOwnerUser, isPlatformAdmin: true })).toBe(false);
+      expect(
+        reportsService.canUserSeeMoney({
+          id: mockOwnerUser.id,
+          clinicId: mockOwnerUser.clinicId,
+          email: mockOwnerUser.email,
+          fullName: mockOwnerUser.fullName,
+          role: mockOwnerUser.role,
+          isPlatformAdmin: true,
+          isPrimaryContact: true,
+        }),
+      ).toBe(false);
       expect(reportsService.canUserSeeMoney()).toBe(false);
       const summary = await reportsService.getSummaryReport(mockClinicId, doctor, {
         fromDate: '2026-10-01', toDate: '2026-10-31',

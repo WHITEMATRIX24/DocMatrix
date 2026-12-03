@@ -163,7 +163,12 @@ export class TreatmentPlansService {
         planTotalDiscount = planTotalDiscount.add(itemDiscount);
 
         return {
-          ...item,
+          procedureCode: item.procedureCode,
+          procedureName: item.procedureName,
+          category: item.category,
+          toothNumber: item.toothNumber,
+          surface: item.surface,
+          notes: item.notes,
           quantity: qty,
           unitFee,
           discount: itemDiscount,
@@ -174,7 +179,9 @@ export class TreatmentPlansService {
       planSubtotal = planSubtotal.add(stageCost);
 
       return {
-        ...stage,
+        stageNumber: stage.stageNumber,
+        name: stage.name,
+        targetDate: stage.targetDate,
         estimatedCost: stageCost,
         items,
       };
@@ -830,7 +837,7 @@ export class TreatmentPlansService {
       if (!current || current.status !== plan.status || current.currentVersion !== plan.currentVersion) throw new BadRequestException('Treatment plan changed; reload before retrying.');
 
       if (['IN_PROGRESS', 'COMPLETED'].includes(dto.status)) await surgeryConsentPolicy(tx, clinicId, plan.patientId, item);
-      const updatedItem = await tx.treatmentPlanItem.update({
+      await tx.treatmentPlanItem.update({
         where: { id: item.id, status: item.status, stage: { treatmentPlan: { clinicId, status: plan.status } } },
         data: {
           status: dto.status,

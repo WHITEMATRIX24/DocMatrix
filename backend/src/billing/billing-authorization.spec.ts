@@ -7,7 +7,6 @@ import { BillingService } from './billing.service.js';
 import { BillingPermissionGuard } from './guards/billing-permission.guard.js';
 import {
   BillingPermission,
-  DEFAULT_BILLING_PERMISSIONS,
   getRoleBillingPermissions,
   hasBillingPermission,
   resetBillingPermissionsPolicy,
@@ -34,7 +33,8 @@ describe('DocMatrix Billing Role-Based Authorization & Tenant Isolation', () => 
     isPrimaryContact: false,
   });
 
-  const createMockContext = (handler: Function, user?: AuthenticatedUser | null): ExecutionContext => {
+  const createMockContext = (handlerName: keyof BillingController, user?: AuthenticatedUser | null): ExecutionContext => {
+    const handler = Object.getOwnPropertyDescriptor(BillingController.prototype, handlerName)?.value as Function;
     return {
       getHandler: () => handler,
       getClass: () => BillingController,
@@ -81,19 +81,19 @@ describe('DocMatrix Billing Role-Based Authorization & Tenant Isolation', () => 
   describe('Refund Operations (REFUND_ISSUE)', () => {
     it('allows ORGANIZATION_ADMIN to issue refunds', () => {
       const user = makeUser(StaffRole.ORGANIZATION_ADMIN);
-      const ctx = createMockContext(controller.refundPayment, user);
+      const ctx = createMockContext('refundPayment', user);
       expect(guard.canActivate(ctx)).toBe(true);
     });
 
     it('allows BRANCH_ADMIN to issue refunds', () => {
       const user = makeUser(StaffRole.BRANCH_ADMIN);
-      const ctx = createMockContext(controller.refundPayment, user);
+      const ctx = createMockContext('refundPayment', user);
       expect(guard.canActivate(ctx)).toBe(true);
     });
 
     it('allows ACCOUNTANT to issue refunds', () => {
       const user = makeUser(StaffRole.ACCOUNTANT);
-      const ctx = createMockContext(controller.refundPayment, user);
+      const ctx = createMockContext('refundPayment', user);
       expect(guard.canActivate(ctx)).toBe(true);
     });
   });
@@ -104,19 +104,19 @@ describe('DocMatrix Billing Role-Based Authorization & Tenant Isolation', () => 
   describe('Void Operations (INVOICE_VOID)', () => {
     it('allows ORGANIZATION_ADMIN to void invoices', () => {
       const user = makeUser(StaffRole.ORGANIZATION_ADMIN);
-      const ctx = createMockContext(controller.voidInvoice, user);
+      const ctx = createMockContext('voidInvoice', user);
       expect(guard.canActivate(ctx)).toBe(true);
     });
 
     it('allows BRANCH_ADMIN to void invoices', () => {
       const user = makeUser(StaffRole.BRANCH_ADMIN);
-      const ctx = createMockContext(controller.voidInvoice, user);
+      const ctx = createMockContext('voidInvoice', user);
       expect(guard.canActivate(ctx)).toBe(true);
     });
 
     it('allows ACCOUNTANT to void invoices', () => {
       const user = makeUser(StaffRole.ACCOUNTANT);
-      const ctx = createMockContext(controller.voidInvoice, user);
+      const ctx = createMockContext('voidInvoice', user);
       expect(guard.canActivate(ctx)).toBe(true);
     });
   });
@@ -135,7 +135,7 @@ describe('DocMatrix Billing Role-Based Authorization & Tenant Isolation', () => 
     it('allows ORGANIZATION_ADMIN to manage tariffs across all tariff endpoints', () => {
       const user = makeUser(StaffRole.ORGANIZATION_ADMIN);
       for (const endpoint of tariffEndpoints) {
-        const ctx = createMockContext(controller[endpoint], user);
+        const ctx = createMockContext(endpoint, user);
         expect(guard.canActivate(ctx)).toBe(true);
       }
     });
@@ -143,7 +143,7 @@ describe('DocMatrix Billing Role-Based Authorization & Tenant Isolation', () => 
     it('allows BRANCH_ADMIN to manage tariffs across all tariff endpoints', () => {
       const user = makeUser(StaffRole.BRANCH_ADMIN);
       for (const endpoint of tariffEndpoints) {
-        const ctx = createMockContext(controller[endpoint], user);
+        const ctx = createMockContext(endpoint, user);
         expect(guard.canActivate(ctx)).toBe(true);
       }
     });
@@ -151,7 +151,7 @@ describe('DocMatrix Billing Role-Based Authorization & Tenant Isolation', () => 
     it('allows ACCOUNTANT to manage tariffs across all tariff endpoints', () => {
       const user = makeUser(StaffRole.ACCOUNTANT);
       for (const endpoint of tariffEndpoints) {
-        const ctx = createMockContext(controller[endpoint], user);
+        const ctx = createMockContext(endpoint, user);
         expect(guard.canActivate(ctx)).toBe(true);
       }
     });
@@ -180,8 +180,7 @@ describe('DocMatrix Billing Role-Based Authorization & Tenant Isolation', () => 
       sensitiveEndpointNames.forEach(({ name, permission }) => {
         it(`rejects ${role} with HTTP 403 on ${name} (${permission})`, () => {
           const user = makeUser(role);
-          const fn = controller[name as keyof BillingController] as Function;
-          const ctx = createMockContext(fn, user);
+          const ctx = createMockContext(name, user);
           expect(() => guard.canActivate(ctx)).toThrowError(ForbiddenException);
         });
       });
@@ -191,10 +190,10 @@ describe('DocMatrix Billing Role-Based Authorization & Tenant Isolation', () => 
       const supportRoles = [StaffRole.NURSE, StaffRole.LAB_TECHNICIAN, StaffRole.PHARMACIST];
       for (const role of supportRoles) {
         const user = makeUser(role);
-        expect(() => guard.canActivate(createMockContext(controller.createDraftInvoice, user))).toThrowError(ForbiddenException);
-        expect(() => guard.canActivate(createMockContext(controller.createAndIssueInvoice, user))).toThrowError(ForbiddenException);
-        expect(() => guard.canActivate(createMockContext(controller.recordPayment, user))).toThrowError(ForbiddenException);
-        expect(() => guard.canActivate(createMockContext(controller.getInvoices, user))).toThrowError(ForbiddenException);
+        expect(() => guard.canActivate(createMockContext('createDraftInvoice', user))).toThrowError(ForbiddenException);
+        expect(() => guard.canActivate(createMockContext('createAndIssueInvoice', user))).toThrowError(ForbiddenException);
+        expect(() => guard.canActivate(createMockContext('recordPayment', user))).toThrowError(ForbiddenException);
+        expect(() => guard.canActivate(createMockContext('getInvoices', user))).toThrowError(ForbiddenException);
       }
     });
   });
@@ -204,12 +203,12 @@ describe('DocMatrix Billing Role-Based Authorization & Tenant Isolation', () => 
   // =========================================================================
   describe('Unauthenticated Requests (HTTP 401 Unauthorized)', () => {
     it('throws UnauthorizedException when request.user is missing', () => {
-      const ctx = createMockContext(controller.refundPayment, null);
+      const ctx = createMockContext('refundPayment', null);
       expect(() => guard.canActivate(ctx)).toThrowError(UnauthorizedException);
     });
 
     it('throws UnauthorizedException when request.user is undefined', () => {
-      const ctx = createMockContext(controller.voidInvoice, undefined);
+      const ctx = createMockContext('voidInvoice', undefined);
       expect(() => guard.canActivate(ctx)).toThrowError(UnauthorizedException);
     });
   });
@@ -251,28 +250,28 @@ describe('DocMatrix Billing Role-Based Authorization & Tenant Isolation', () => 
     it('allows RECEPTIONIST to create invoices and collect payments', () => {
       const receptionist = makeUser(StaffRole.RECEPTIONIST);
 
-      expect(guard.canActivate(createMockContext(controller.createDraftInvoice, receptionist))).toBe(true);
-      expect(guard.canActivate(createMockContext(controller.createAndIssueInvoice, receptionist))).toBe(true);
-      expect(guard.canActivate(createMockContext(controller.recordPayment, receptionist))).toBe(true);
-      expect(guard.canActivate(createMockContext(controller.getInvoices, receptionist))).toBe(true);
-      expect(guard.canActivate(createMockContext(controller.getTariffs, receptionist))).toBe(true);
+      expect(guard.canActivate(createMockContext('createDraftInvoice', receptionist))).toBe(true);
+      expect(guard.canActivate(createMockContext('createAndIssueInvoice', receptionist))).toBe(true);
+      expect(guard.canActivate(createMockContext('recordPayment', receptionist))).toBe(true);
+      expect(guard.canActivate(createMockContext('getInvoices', receptionist))).toBe(true);
+      expect(guard.canActivate(createMockContext('getTariffs', receptionist))).toBe(true);
     });
 
     it('allows DOCTOR to create invoices from treatment plans and view tariffs', () => {
       const doctor = makeUser(StaffRole.DOCTOR);
 
-      expect(guard.canActivate(createMockContext(controller.createFromTreatmentPlan, doctor))).toBe(true);
-      expect(guard.canActivate(createMockContext(controller.createAndIssueInvoice, doctor))).toBe(true);
-      expect(guard.canActivate(createMockContext(controller.getTariffs, doctor))).toBe(true);
-      expect(guard.canActivate(createMockContext(controller.getInvoices, doctor))).toBe(true);
+      expect(guard.canActivate(createMockContext('createFromTreatmentPlan', doctor))).toBe(true);
+      expect(guard.canActivate(createMockContext('createAndIssueInvoice', doctor))).toBe(true);
+      expect(guard.canActivate(createMockContext('getTariffs', doctor))).toBe(true);
+      expect(guard.canActivate(createMockContext('getInvoices', doctor))).toBe(true);
     });
 
     it('rejects PLATFORM_ADMIN on clinic billing operations', () => {
       const platformAdmin = makeUser(StaffRole.DOCTOR, clinicAId, true);
 
-      expect(() => guard.canActivate(createMockContext(controller.voidInvoice, platformAdmin))).toThrow(ForbiddenException);
-      expect(() => guard.canActivate(createMockContext(controller.refundPayment, platformAdmin))).toThrow(ForbiddenException);
-      expect(() => guard.canActivate(createMockContext(controller.createTariff, platformAdmin))).toThrow(ForbiddenException);
+      expect(() => guard.canActivate(createMockContext('voidInvoice', platformAdmin))).toThrow(ForbiddenException);
+      expect(() => guard.canActivate(createMockContext('refundPayment', platformAdmin))).toThrow(ForbiddenException);
+      expect(() => guard.canActivate(createMockContext('createTariff', platformAdmin))).toThrow(ForbiddenException);
     });
   });
 
@@ -282,7 +281,7 @@ describe('DocMatrix Billing Role-Based Authorization & Tenant Isolation', () => 
   describe('Dynamic Policy Configuration', () => {
     it('allows dynamically granting a permission to a role and immediately authorizes requests', () => {
       const doctor = makeUser(StaffRole.DOCTOR);
-      const ctx = createMockContext(controller.refundPayment, doctor);
+      const ctx = createMockContext('refundPayment', doctor);
 
       // Initially forbidden
       expect(() => guard.canActivate(ctx)).toThrowError(ForbiddenException);
@@ -297,7 +296,7 @@ describe('DocMatrix Billing Role-Based Authorization & Tenant Isolation', () => 
 
     it('allows dynamically revoking a permission from a role and immediately forbids requests', () => {
       const accountant = makeUser(StaffRole.ACCOUNTANT);
-      const ctx = createMockContext(controller.voidInvoice, accountant);
+      const ctx = createMockContext('voidInvoice', accountant);
 
       // Initially permitted
       expect(guard.canActivate(ctx)).toBe(true);

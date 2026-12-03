@@ -1,10 +1,10 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { TreatmentPlansService } from './treatment-plans.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
-import { ForbiddenException, NotFoundException, BadRequestException } from '@nestjs/common';
+import { ForbiddenException, BadRequestException } from '@nestjs/common';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
-import { AcceptanceMethod, TreatmentPlanItemStatus, TreatmentPlanStatus } from '@prisma/client';
+import { AcceptanceMethod, TreatmentPlanStatus } from '@prisma/client';
 
 describe('TreatmentPlansService', () => {
   let service: TreatmentPlansService;
@@ -175,7 +175,7 @@ describe('TreatmentPlansService', () => {
         histories: [],
       });
 
-      const result = await service.createTreatmentPlan(mockClinicId, mockDoctorUser, {
+      await service.createTreatmentPlan(mockClinicId, mockDoctorUser, {
         patientId: 'pat-101',
         title: 'Full Rehabilitation',
         taxRate: 5,

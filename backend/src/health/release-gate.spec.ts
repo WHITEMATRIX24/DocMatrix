@@ -59,8 +59,14 @@ describe('Production Release Gate Controls', () => {
   describe('1. Readiness and Liveness Isolation & Dependency Checks', () => {
     it('marks HealthController @Public with explicit abuse-safe @RateLimit policies', () => {
       expect(Reflect.getMetadata(IS_PUBLIC_KEY, HealthController)).toBe(true);
-      const liveLimit = Reflect.getMetadata(RATE_LIMIT_CONFIG_KEY, HealthController.prototype.getLiveness);
-      const readyLimit = Reflect.getMetadata(RATE_LIMIT_CONFIG_KEY, HealthController.prototype.getReadiness);
+      const liveLimit = Reflect.getMetadata(
+        RATE_LIMIT_CONFIG_KEY,
+        Object.getOwnPropertyDescriptor(HealthController.prototype, 'getLiveness')?.value,
+      );
+      const readyLimit = Reflect.getMetadata(
+        RATE_LIMIT_CONFIG_KEY,
+        Object.getOwnPropertyDescriptor(HealthController.prototype, 'getReadiness')?.value,
+      );
       expect(liveLimit?.limit).toBeGreaterThan(0);
       expect(liveLimit?.ttlSeconds).toBeGreaterThan(0);
       expect(readyLimit?.limit).toBeGreaterThan(0);

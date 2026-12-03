@@ -14,11 +14,15 @@ import { SessionService } from '../auth/session.service.js';
 import { getJwtSecret, JWT_ALGORITHM } from '../common/config/jwt.config.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaClient } from '@prisma/client';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { ClinicalService } from './clinical.service.js';
 import { StorageService } from '../storage/storage.service.js';
 import { LocalStorageProvider } from '../storage/local-storage.provider.js';
 import { MalwareScannerService } from '../storage/malware-scanner.service.js';
+import { DentalReportsService } from '../reports/dental-reports.service.js';
+import { DentalReportType } from '../reports/dto/dental-report.dto.js';
+import { ClinicExportService } from '../clinics/clinic-export.service.js';
+import { RetentionService } from '../common/services/retention.service.js';
 const pdf = await createTestPdf();
 const url = process.env.BATCH1_DATABASE_URL;
 if (url) {
@@ -437,6 +441,105 @@ describe.skipIf(!url)(
       }
 
       await service.deleteDocument(clinic.id, patient.id, doc.id, admin);
+    });
+
+    it('A10: persists a valid dental report PDF through storage and includes it cleanly in patient export', async () => {
+      const reportsService = new DentalReportsService(db as any, storage);
+      const exportService = new ClinicExportService(db as any, storage);
+
+      const saved = await reportsService.saveDentalReport(clinic.id, actor, {
+        patientId: patient.id,
+        reportType: DentalReportType.CLINICAL_SUMMARY,
+        title: 'Export Round-Trip Clinical Report',
+        content: {
+          executiveSummary: 'Patient evaluated for #36 restorative follow-up.',
+          sections: [{ title: 'Findings', content: 'Enamel lesion noted on #36.' }],
+        },
+      });
+      keys.add(saved.fileKey);
+
+      const exported = await exportService.export(clinic.id, patient.id, actor);
+      expect(exported.records.documents.some((d: any) => d.id === saved.documentId)).toBe(true);
+      const exportedFile = exported.files.find((f: any) => f.documentId === saved.documentId);
+      expect(exportedFile).toBeDefined();
+      const rawPdf = Buffer.from(exportedFile!.contentBase64, 'base64');
+      expect(rawPdf.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      expect(exportedFile!.sha256).toBe(createHash('sha256').update(rawPdf).digest('hex'));
+
+      await expect(
+        exportService.export(foreignClinic.id, patient.id, actor),
+      ).rejects.toThrow('Patient not found');
+    });
+
+    it('A08: executes RetentionService.runBatch against real PostgreSQL odontogram and treatment relations', async () => {
+      const retClinic = await db.clinic.create({
+        data: {
+          name: 'Retention Test Clinic',
+          slug: randomUUID(),
+          email: 'retention@example.test',
+          phone: '000',
+          status: 'ACTIVE',
+          extendedSettings: { retentionAdult: '7', retentionMinor: '25' },
+        },
+      });
+      const makeOldPatient = async (code: string) => {
+        const p = await db.patient.create({
+          data: {
+            clinicId: retClinic.id,
+            patientCode: code,
+            firstName: 'Retention',
+            lastName: code,
+            mobile: '000',
+            dateOfBirth: new Date('1980-01-01T00:00:00Z'),
+          },
+        });
+        await db.$executeRaw`UPDATE "Patient" SET "createdAt" = ${new Date('2012-01-01T00:00:00Z')}, "updatedAt" = ${new Date('2014-01-01T00:00:00Z')} WHERE "id" = ${p.id}`;
+        return p;
+      };
+
+      const activeOdontogramPatient = await makeOldPatient('RET-ACTIVE-ODO');
+      const odonto = await db.patientOdontogram.create({
+        data: { clinicId: retClinic.id, patientId: activeOdontogramPatient.id, dentitionType: 'PERMANENT' },
+      });
+      await db.periodontalEntry.create({
+        data: { clinicId: retClinic.id, odontogramId: odonto.id, patientId: activeOdontogramPatient.id, toothNumber: 16, recordedAt: new Date() },
+      });
+
+      const pendingTxPatient = await makeOldPatient('RET-PENDING-TX');
+      const pendingOdonto = await db.patientOdontogram.create({
+        data: { clinicId: retClinic.id, patientId: pendingTxPatient.id, dentitionType: 'PERMANENT' },
+      });
+      await db.$executeRaw`UPDATE "PatientOdontogram" SET "createdAt" = ${new Date('2013-01-01T00:00:00Z')}, "updatedAt" = ${new Date('2014-01-01T00:00:00Z')} WHERE "id" = ${pendingOdonto.id}`;
+      const plannedTx = await db.odontogramTreatment.create({
+        data: {
+          clinicId: retClinic.id,
+          odontogramId: pendingOdonto.id,
+          patientId: pendingTxPatient.id,
+          toothNumber: 46,
+          procedureName: 'Planned Crown',
+          treatmentStatus: 'PLANNED',
+        },
+      });
+      await db.$executeRaw`UPDATE "OdontogramTreatment" SET "createdAt" = ${new Date('2013-01-01T00:00:00Z')}, "updatedAt" = ${new Date('2014-01-01T00:00:00Z')} WHERE "id" = ${plannedTx.id}`;
+
+      const staleEligiblePatient = await makeOldPatient('RET-ELIGIBLE');
+
+      const retentionService = new RetentionService(db as any, {} as any);
+      for (let i = 0; i < 5; i++) {
+        await retentionService.runBatch();
+        const refreshed = await db.patient.findUniqueOrThrow({ where: { id: staleEligiblePatient.id } });
+        if (!refreshed.isActive) break;
+      }
+
+      const [rActive, rPending, rStale] = await Promise.all([
+        db.patient.findUniqueOrThrow({ where: { id: activeOdontogramPatient.id } }),
+        db.patient.findUniqueOrThrow({ where: { id: pendingTxPatient.id } }),
+        db.patient.findUniqueOrThrow({ where: { id: staleEligiblePatient.id } }),
+      ]);
+      expect(rActive.isActive).toBe(true);
+      expect(rPending.isActive).toBe(true);
+      expect(rStale.isActive).toBe(false);
+      expect(rStale.retentionArchivedAt).not.toBeNull();
     });
   },
 );

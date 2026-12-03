@@ -24,7 +24,6 @@ describe('BillingService & BillingCalculationService', () => {
   let prisma: any;
 
   const mockClinicId = 'clinic-alpha-101';
-  const mockOtherClinicId = 'clinic-beta-202';
 
   const mockStaffUser: AuthenticatedUser = {
     id: 'staff-user-1',

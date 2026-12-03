@@ -20,7 +20,6 @@ import { LocalStorageProvider } from './local-storage.provider.js';
 import { StorageProvider, DownloadResult } from './storage.interface.js';
 import { MalwareScannerService } from './malware-scanner.service.js';
 import { AlertingService } from '../common/services/alerting.service.js';
-import { sanitizeSecretString } from '../common/security/log-sanitizer.js';
 
 export const MAX_FILE_SIZE_BYTES = MAX_DOCUMENT_SIZE_BYTES;
 

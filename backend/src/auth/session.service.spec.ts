@@ -1,7 +1,7 @@
 import { matchesSession, updateSession } from '../../test/helpers/session-persistence.js';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { UnauthorizedException } from '@nestjs/common';
-import { SessionService, UserSession } from './session.service.js';
+import { SessionService } from './session.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 function createMockPrisma() {

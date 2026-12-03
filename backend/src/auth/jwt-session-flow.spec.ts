@@ -1,7 +1,6 @@
 import { matchesSession, updateSession } from '../../test/helpers/session-persistence.js';
 import { randomBytes } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { JwtStrategy, JwtPayload } from './jwt.strategy.js';
 import { SessionService } from './session.service.js';

@@ -36,6 +36,24 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src')
     }
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|react-router)/, priority: 30 },
+            { name: 'vendor-three', test: /node_modules[\\/]three/, priority: 25, maxSize: 350000 },
+            { name: 'vendor-pdf', test: /node_modules[\\/](jspdf|pdfjs-dist|html2canvas)/, priority: 20, maxSize: 400000 },
+            { name: 'vendor-icons', test: /node_modules[\\/]lucide-react/, priority: 15 },
+            { name: 'vendor-i18n', test: /node_modules[\\/](i18next|react-i18next)/, priority: 15 },
+            { name: 'vendor-fonts', test: /node_modules[\\/]@fontsource/, priority: 15, maxSize: 350000 },
+            { name: 'clinic-store', test: /src[\\/]services[\\/]clinicStore/, priority: 10 },
+            { name: 'vendor-misc', test: /node_modules/, priority: 5, maxSize: 350000 },
+          ],
+        },
+      },
+    },
+  },
   test: {
     globals: true,
     environment: 'jsdom',

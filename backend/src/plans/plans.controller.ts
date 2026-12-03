@@ -14,7 +14,7 @@ export class PlansController {
 
   @Public()
   @Get()
-  async listPlans(@Query('all') all?: string) {
+  async listPlans(@Query('all') _all?: string) {
     const includeInactive = false;
     return this.plansService.listPlans(includeInactive);
   }
