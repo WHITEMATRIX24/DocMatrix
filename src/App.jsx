@@ -18,8 +18,9 @@ const Hero38 = lazy(() => import('./components/originkit/hero-38'))
 const MeadowBlush = lazy(() => import('./components/originkit/ui/still-sunset-meadow'))
 import { findDemoUserById, DEMO_USERS } from './mocks/auth'
 import { getCurrentUser, restoreSession, logout as authLogout, clearAllClinicStores, initAllClinicStores } from './services/authService'
+import { getTestModeDemoUser } from './services/permissions'
 import { syncWithBackend, clearClinicStore, initClinicSession, isAuthenticatedClinic } from './services/clinicStore'
-import { AUTH_SESSION_CHANGED } from './services/authSession'
+import { AUTH_SESSION_CHANGED, getAuthSessionContext } from './services/authSession'
 
 export function getSafeNextPath(rawNext) {
   if (!rawNext) return '/dashboard'
@@ -805,13 +806,14 @@ export default function App() {
       const authUser = getCurrentUser()
       if (authUser) return authUser
 
-      const saved = browserSessionStorage.getItem('docmatrix-demo-session')
-      if (saved) {
-        if (saved.startsWith('{')) {
-          const parsed = JSON.parse(saved)
-          return findDemoUserById(parsed.id) || parsed
-        }
-        return findDemoUserById(saved) || DEMO_USERS.ORGANIZATION_ADMIN
+      const demoUser = getTestModeDemoUser()
+      if (demoUser) return demoUser
+      if (
+        typeof import.meta !== 'undefined' &&
+        import.meta.env?.MODE === 'test' &&
+        browserSessionStorage.getItem('docmatrix-demo-session')
+      ) {
+        return DEMO_USERS.ORGANIZATION_ADMIN
       }
     } catch { }
     return null
@@ -819,9 +821,12 @@ export default function App() {
 
   // Refresh cached role/navigation after server-side role changes or revocation.
   useEffect(() => {
+    let sessionContext = getAuthSessionContext()
     const updateFromSession = () => {
+      const nextContext = getAuthSessionContext()
       const user = getCurrentUser()
-      if (!user) clearAllClinicStores()
+      if (!user || nextContext !== sessionContext) clearAllClinicStores()
+      sessionContext = nextContext
       setCurrentUser(previous => JSON.stringify(previous) === JSON.stringify(user) ? previous : user)
     }
     let checking = false
@@ -857,7 +862,7 @@ export default function App() {
     } else {
       initClinicSession()
     }
-  }, [currentUser, isPlatformAdminRoute])
+  }, [currentUser?.id, currentUser?.clinicId, currentUser?.role, currentUser?.isPlatformAdmin, currentUser?.canPractice, isPlatformAdminRoute])
 
   // Hash compatibility: support deep-linking via #/route if accessed
   useEffect(() => {

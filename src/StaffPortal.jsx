@@ -13,12 +13,13 @@ import {
 } from 'lucide-react'
 import { useClinicData, retrySync, dismissSyncError, isDemoSession } from '@/services/clinicStore'
 import { useAdaptiveInventory } from '@/services/adaptiveInventoryStore'
+import { isTestModeDemoEnabled } from '@/services/permissions'
 import { localDate } from '@/pages/billing/BillingShared'
 
 function SyncStatusIndicator() {
   const { syncStatus, syncError } = useClinicData()
   const [retrying, setRetrying] = useState(false)
-  const isDemo = isDemoSession()
+  const isDemo = isTestModeDemoEnabled() && isDemoSession()
 
   const handleRetry = async () => {
     setRetrying(true)
@@ -175,7 +176,7 @@ export default function StaffPortal({
   const [searchTerm, setSearchTerm] = useState('')
   const [currentTime, setCurrentTime] = useState('11:20 AM')
 
-  const isDemo = isDemoSession()
+  const isDemo = isTestModeDemoEnabled() && isDemoSession()
   const { patients = [], appointments = [], syncStatus, syncError } = useClinicData() || {}
   const { items: inventoryItems = [] } = useAdaptiveInventory()
 
@@ -353,8 +354,9 @@ export default function StaffPortal({
 
   const isDashboard = location.pathname === '/dashboard' || (location.pathname === '/' && activeRoute === '/dashboard')
 
-  // Switch role handler (stores ONLY user id in browserSessionStorage)
+  // Switch role handler (strictly confined to automated test mode)
   const handleRoleSelect = (roleObj) => {
+    if (!isTestModeDemoEnabled()) return;
     const updated = {
       ...currentUser,
       id: roleObj.id,
@@ -691,7 +693,7 @@ export default function StaffPortal({
 
               {roleDropdownOpen && (
                 <div className="dmx-popover dmx-role-menu role-box">
-                  {isDemo ? (
+                  {import.meta.env.MODE === 'test' && isDemo ? (
                     <>
                       <div className="dmx-popover-label">Switch demo staff role</div>
                       {DEMO_STAFF_ROLES.map((r) => (
@@ -792,7 +794,9 @@ export default function StaffPortal({
               <div className="dmx-forbidden-roles">Allowed roles: {activeFeature?.roles?.join(', ')}</div>
               <div className="dmx-forbidden-actions">
                 <button onClick={() => navigateTo('/dashboard')} className="dmx-btn dmx-btn-primary">Return to dashboard</button>
-                <button onClick={() => handleRoleSelect(DEMO_STAFF_ROLES[1])} className="dmx-btn dmx-btn-ghost">Switch to Org Admin</button>
+                {import.meta.env.MODE === 'test' && isDemo && (
+                  <button onClick={() => handleRoleSelect(DEMO_STAFF_ROLES[1])} className="dmx-btn dmx-btn-ghost">Switch to Org Admin</button>
+                )}
               </div>
             </div>
           ) : isDashboard ? (

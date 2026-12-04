@@ -8,8 +8,10 @@ import { plainToInstance } from 'class-transformer';
 import { validateOrReject } from 'class-validator';
 import { ClinicalConfigDto } from '../dist/clinics/dto/clinical-config.dto.js';
 import { UpdateClinicDto } from '../dist/clinics/dto/update-clinic.dto.js';
-const db = new PrismaClient();
+import { prepareScriptEnvironment } from './env-runtime.mjs';
 const apply = process.argv.includes('--apply');
+await prepareScriptEnvironment({ requireDbUrl: true, requireConfirmFlag: apply, confirmFlag: '--confirm-production', logTarget: apply });
+const db = new PrismaClient();
 try {
   for (const [directory, field, dto] of [['clinic-settings', 'extendedSettings', UpdateClinicDto], ['clinical-config', 'clinicalConfig', ClinicalConfigDto]]) {
     const root = resolve('storage', directory);

@@ -1,4 +1,4 @@
-import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
+import { CanActivate, ExecutionContext, ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { StaffRole } from '@prisma/client';
 import { ROLES_KEY } from '../decorators/roles.decorator.js';
@@ -8,7 +8,7 @@ import { AuthenticatedUser } from '../decorators/current-user.decorator.js';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
-  constructor(private reflector: Reflector) {}
+  constructor(@Inject(Reflector) private reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
@@ -17,6 +17,11 @@ export class RolesGuard implements CanActivate {
     ]);
 
     if (isPublic) {
+      return true;
+    }
+
+    const request = context.switchToHttp().getRequest();
+    if (request?.metricsScraperAuthorized === true) {
       return true;
     }
 
@@ -30,7 +35,6 @@ export class RolesGuard implements CanActivate {
       context.getClass(),
     ]);
 
-    const request = context.switchToHttp().getRequest();
     const user = request.user as AuthenticatedUser;
 
     if (!user) {

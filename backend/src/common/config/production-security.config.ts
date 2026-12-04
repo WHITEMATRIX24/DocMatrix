@@ -1,4 +1,14 @@
 import { validateJwtSecret } from './jwt.config.js';
+import {
+  assertDatabaseEnvironmentIsolation,
+  inspectDatabaseIsolation,
+} from './database-env.config.js';
+import { inspectCloudLeastPrivilege } from './cloud-privilege.config.js';
+import { inspectAdminDebugSecurity } from './admin-debug-security.config.js';
+import {
+  TransportSecurityReport,
+  validateTransportSecurityConfig,
+} from './https-enforcement.config.js';
 import { sanitizeEndpointForDisplay } from '../security/log-sanitizer.js';
 
 export interface DatabasePoolConfig {
@@ -70,6 +80,7 @@ export interface InfrastructureConfigReport {
     offsiteEndpoint: string;
     issues: string[];
   };
+  transport: TransportSecurityReport;
 }
 
 function parsePositiveIntParam(raw: string | null | undefined, label: string, issues: string[]): number | null {
@@ -167,6 +178,16 @@ export function parseDatabaseConfig(
       }
       if (!poolTimeoutSeconds) {
         issues.push('Production requires explicit DB_POOL_TIMEOUT_SECONDS or DATABASE_URL pool_timeout.');
+      }
+    }
+
+    const isolation = inspectDatabaseIsolation(
+      { ...env, DATABASE_URL: databaseUrl.trim() },
+      { requireUrl: env.NODE_ENV === 'production' },
+    );
+    for (const issue of isolation.issues) {
+      if (!issues.includes(issue)) {
+        issues.push(issue);
       }
     }
 
@@ -375,6 +396,31 @@ export function inspectInfrastructureConfig(
   }
   validateHttpsEndpoint('BACKUP_ENDPOINT_URL', env.BACKUP_ENDPOINT_URL, false, isProduction || Boolean(env.BACKUP_ENDPOINT_URL?.trim()), backupIssues);
 
+  // Cloud, Storage & Service Credential Least-Privilege Checks
+  const cloudPrivilege = inspectCloudLeastPrivilege(env);
+  for (const issue of cloudPrivilege.issues) {
+    if (issue.includes('BACKUP_') || issue.includes('bucket')) {
+      if (!backupIssues.includes(issue) && !storageIssues.includes(issue)) {
+        storageIssues.push(issue);
+      }
+    } else if (issue.includes('AUDIT_LOG_') || issue.includes('ALERT_WEBHOOK_')) {
+      auditIssues.push(issue);
+    } else if (issue.includes('S3_')) {
+      if (!storageIssues.includes(issue)) {
+        storageIssues.push(issue);
+      }
+    } else if (!backupIssues.includes(issue)) {
+      backupIssues.push(issue);
+    }
+  }
+
+  const transport = validateTransportSecurityConfig(env);
+
+  const adminDebug = inspectAdminDebugSecurity(env);
+  if (!adminDebug.valid) {
+    transport.issues.push(...adminDebug.issues);
+  }
+
   return {
     environment: env.NODE_ENV || 'development',
     database,
@@ -436,6 +482,7 @@ export function inspectInfrastructureConfig(
       offsiteEndpoint: sanitizeEndpointForDisplay(env.BACKUP_ENDPOINT_URL),
       issues: backupIssues,
     },
+    transport,
   };
 }
 
@@ -480,6 +527,8 @@ export function validateProductionSecurity(env = process.env) {
     throw new Error('Production database TLS is required.');
   }
 
+  assertDatabaseEnvironmentIsolation(env, { requireUrl: true });
+
   if (env.RATE_LIMIT_STORE !== 'redis') {
     throw new Error('Production requires a shared Redis rate-limit store.');
   }
@@ -505,6 +554,7 @@ export function validateProductionSecurity(env = process.env) {
     ...report.audit.issues,
     ...report.alerting.issues,
     ...report.backup.issues,
+    ...report.transport.issues,
   ];
   if (fatalIssues.length > 0) {
     throw new Error(`Production infrastructure security validation failed: ${fatalIssues.join(' | ')}`);

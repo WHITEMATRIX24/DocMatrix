@@ -360,6 +360,8 @@ try {
   const apiEnv = {
     ...process.env,
     NODE_ENV: 'staging',
+    APP_ENV: 'staging',
+    DATABASE_ENV: 'staging',
     PORT: String(apiPort),
     DATABASE_URL: dbUrl,
     JWT_SECRET: jwtSecret,

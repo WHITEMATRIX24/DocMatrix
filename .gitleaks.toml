@@ -1,0 +1,30 @@
+title = "DocMatrix Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allowlist verified test/placeholder fixtures and known-unsafe blocklists."
+paths = [
+  '''^backend/\.env(\.(development|staging|production))?\.example$''',
+  '''^\.env(\.(development|staging|production))?\.example$''',
+  '''^backend/src/common/config/jwt\.config\.ts$''',
+  '''^backend/src/auth/jwt-startup\.spec\.ts$''',
+]
+
+regexTarget = "match"
+regexes = [
+  '''postgresql://build:build@127\.0\.0\.1:5432/build''',
+  '''postgresql://batch_security:.*@127\.0\.0\.1:55440/postgres''',
+  '''postgresql://username:password@host/database''',
+  '''postgresql://docmatrix_dev:.*@localhost:5432/docmatrix_dev''',
+  '''postgresql://docmatrix_staging:.*@db-staging\.example\.internal:5432/docmatrix_staging''',
+  '''postgresql://docmatrix_prod:.*@db-prod\.example\.internal:5432/docmatrix_prod''',
+  '''postgresql://appuser:s3cr3t@db\.example\.internal:5432/docmatrix''',
+  '''postgres://<db-user>:\*\*\*@''',
+  '''postgresql://postgres:password@ep-cool-123-pooler\.ap-south-1\.aws\.neon\.tech''',
+  '''postgres://user:pass@ep-host\.neon\.tech/db''',
+  '''rediss://:redispass@redis\.example\.internal:6379''',
+  '''AKIABACKUPIDENTITY01''',
+  '''AKIAPRIMRARYIDENTITY''',
+]

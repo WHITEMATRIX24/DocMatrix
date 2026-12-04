@@ -1,0 +1,130 @@
+name: Runtime, Dependency & Infrastructure Security Updates
+
+on:
+  schedule:
+    # Weekly automated vulnerability, container, and outdated-package audit (Mondays 03:15 UTC)
+    - cron: '15 3 * * 1'
+  push:
+    branches:
+      - main
+      - master
+    paths:
+      - '.nvmrc'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'backend/package.json'
+      - 'backend/package-lock.json'
+      - 'backend/Dockerfile'
+      - '.github/dependabot.yml'
+      - '.github/workflows/security.yml'
+      - '.github/workflows/security-updates.yml'
+  pull_request:
+    paths:
+      - '.nvmrc'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'backend/package.json'
+      - 'backend/package-lock.json'
+      - 'backend/Dockerfile'
+      - '.github/dependabot.yml'
+      - '.github/workflows/security.yml'
+      - '.github/workflows/security-updates.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  runtime-and-dependencies:
+    name: Runtime, Audit & Test Verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+
+      - name: Verify runtime meets minimum security patch baseline
+        working-directory: backend
+        run: |
+          REQUIRE_PATCHED_RUNTIME=true node --input-type=module -e "
+            import { inspectRuntimeSecurity } from './src/common/config/runtime-security.config.ts';
+            const report = inspectRuntimeSecurity(process.env, process.version, { strict: true });
+            console.log(JSON.stringify(report, null, 2));
+            if (!report.valid || !report.patched) process.exit(1);
+          "
+
+      - name: Install root and backend dependencies cleanly
+        run: |
+          npm ci --ignore-scripts --include=optional
+          npm --prefix backend ci --ignore-scripts --include=optional
+
+      - name: Audit npm dependency trees for known vulnerabilities
+        run: |
+          npm run security:audit
+          npm --prefix backend run security:audit
+
+      - name: Summarize outdated packages without leaking credentials
+        if: always()
+        run: |
+          echo "### Outdated Package Check (Root)" >> "$GITHUB_STEP_SUMMARY"
+          npm outdated || true
+          echo "### Outdated Package Check (Backend)" >> "$GITHUB_STEP_SUMMARY"
+          npm --prefix backend outdated || true
+
+      - name: Run frontend and backend regression & security suites
+        run: |
+          npm run security:check-secrets
+          npm run typecheck
+          npm test
+          npm run build
+          npx --prefix backend prisma generate
+          npx --prefix backend tsc --noEmit -p backend/tsconfig.json
+          npm --prefix backend run lint
+          npm --prefix backend run test:unit
+          npm --prefix backend run build
+
+  trivy-filesystem-and-iac:
+    name: Trivy Filesystem & IaC Misconfiguration Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Scan source, lockfiles, and secrets with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          scanners: 'vuln,secret'
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'
+
+      - name: Scan Dockerfile, compose, and workflow configs with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: 'config'
+          scan-ref: '.'
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'
+
+  container-os-and-runtime-scan:
+    name: Container OS & Node Runtime Vulnerability Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build hardened backend image from patched base
+        run: docker build --pull -t docmatrix-backend:security-scan ./backend
+
+      - name: Scan built container OS and packages with Trivy
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: 'docmatrix-backend:security-scan'
+          scan-type: 'image'
+          format: 'table'
+          severity: 'CRITICAL,HIGH'
+          exit-code: '1'

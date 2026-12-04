@@ -3,6 +3,9 @@ import { spawn } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { sanitizeSecretText, sendRecoveryAlert, validateBackupKey } from './backup-lib.mjs';
+import { prepareScriptEnvironment } from './env-runtime.mjs';
+
+await prepareScriptEnvironment({ requireDbUrl: true, logTarget: true });
 
 const required = [
   'DATABASE_URL',

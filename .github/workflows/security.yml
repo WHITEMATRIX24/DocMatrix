@@ -9,12 +9,12 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version-file: '.nvmrc'
       - run: npm ci --ignore-scripts --include=optional
       - run: npm ci --ignore-scripts --include=optional
         working-directory: backend
@@ -36,13 +36,22 @@ jobs:
       - run: npm run test:staging
         working-directory: backend
       - name: Scan committed credentials
-        run: python scripts/check-secrets.py
+        run: |
+          node scripts/check-secrets.mjs
+          python3 scripts/check-secrets.py
+      - name: Scan git history and commits with Gitleaks
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
       - name: Build backend container
         run: docker build -t docmatrix-audit backend
       - name: Verify backend container startup and liveness probe
         run: |
           docker run -d --name docmatrix-smoke -p 127.0.0.1:13000:3000 \
+            --cap-drop=ALL --security-opt=no-new-privileges:true \
             -e NODE_ENV=test \
+            -e DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build \
             -e JWT_SECRET=$(node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))") \
             docmatrix-audit
           trap "docker rm -f docmatrix-smoke >/dev/null 2>&1 || true" EXIT

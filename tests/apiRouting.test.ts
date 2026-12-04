@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { validateFrontendApiRouting } from '../src/config/apiRouting.mjs';
-import { apiClient } from '../src/services/apiClient';
+import { apiClient, resolveRuntimeApiBaseUrl } from '../src/services/apiClient';
 
 describe('Production API routing & HTML fallback protection', () => {
   afterEach(() => {
@@ -124,5 +124,23 @@ describe('Production API routing & HTML fallback protection', () => {
     );
 
     await expect(apiClient.get('/patients')).rejects.toThrow(/HTML instead of JSON/i);
+  });
+
+  it('blocks insecure HTTP VITE_API_BASE_URL at runtime in production or under an HTTPS page', () => {
+    expect(() =>
+      resolveRuntimeApiBaseUrl({ PROD: true, VITE_API_BASE_URL: 'http://api.docmatrix.example' }, 'https:'),
+    ).toThrow(/https:\/\//);
+
+    expect(() =>
+      resolveRuntimeApiBaseUrl({ PROD: false, VITE_API_BASE_URL: 'http://api.docmatrix.example' }, 'https:'),
+    ).toThrow(/https:\/\//);
+
+    expect(
+      resolveRuntimeApiBaseUrl({ PROD: true, VITE_API_BASE_URL: 'https://api.docmatrix.example/' }, 'https:'),
+    ).toBe('https://api.docmatrix.example');
+
+    expect(
+      resolveRuntimeApiBaseUrl({ PROD: false }, 'http:'),
+    ).toBe('http://localhost:3000');
   });
 });

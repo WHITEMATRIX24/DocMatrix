@@ -22,6 +22,7 @@ import {
   spawnDisposablePostgres,
   validateBackupKey,
 } from './backup-lib.mjs';
+import { prepareScriptEnvironment } from './env-runtime.mjs';
 
 const args = new Set(process.argv.slice(2));
 const argValue = (prefix) => {
@@ -70,9 +71,7 @@ if (process.platform === 'win32') {
   ]);
 }
 
-if (!process.env.DATABASE_URL?.trim()) {
-  throw new Error('DATABASE_URL is required for recovery rehearsal.');
-}
+const dbEnvReport = await prepareScriptEnvironment({ requireDbUrl: true, logTarget: true });
 
 const tools = await discoverPostgresTools();
 if (!tools.initdb || !tools.postgres) {
@@ -96,6 +95,9 @@ const sourceSchema = sourceConfig.schema || 'public';
 
 const proof = {
   createdAt: new Date().toISOString(),
+  sourceEnvironment: dbEnvReport.environment,
+  sourceDeclaredDatabaseEnv: dbEnvReport.declaredDatabaseEnv,
+  sourceTarget: dbEnvReport.targetSafe,
   scope: `${sourceSchema} schema including application migration history`,
   engine,
   directory,
@@ -201,7 +203,13 @@ try {
   });
 
   const targetDbUrl = `postgresql://release_restore:${restorePassword}@127.0.0.1:${restorePort}/postgres?schema=${encodeURIComponent(sourceSchema)}`;
-  const cloneEnv = { ...process.env, DATABASE_URL: targetDbUrl };
+  const cloneEnv = {
+    ...process.env,
+    DATABASE_URL: targetDbUrl,
+    NODE_ENV: 'test',
+    APP_ENV: 'test',
+    DATABASE_ENV: 'test',
+  };
 
   if (engine === 'pg_dump') {
     await writeFile(recoveredFile, recoveredPlaintext);

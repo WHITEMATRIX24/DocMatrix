@@ -18,6 +18,8 @@ export async function provisionPlatformAdmin(prisma, { email, password, fullName
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { prepareScriptEnvironment } = await import('./env-runtime.mjs');
+  await prepareScriptEnvironment({ requireDbUrl: true, requireConfirmFlag: true, confirmFlag: '--confirm-production', logTarget: true });
   const { PrismaClient } = await import('@prisma/client');
   const prisma = new PrismaClient();
   try {

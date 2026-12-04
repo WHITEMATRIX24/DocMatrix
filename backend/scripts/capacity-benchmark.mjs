@@ -64,11 +64,11 @@ function buildWeightedOperations(patientId) {
     { group: 'billing_stock', path: '/inventory/items' },
     // 10% Reports / Health & Metrics (2/20)
     { group: 'reports', path: '/reports/summary' },
-    { group: 'reports', path: '/health/metrics' },
+    { group: 'reports', path: '/reports/follow-ups' },
   ];
 }
 
-async function runTier({ apiBase, tokenA, tokenB, patientAId, concurrency }) {
+async function runTier({ apiBase, tokenA, tokenB, patientAId, concurrency, metricsToken }) {
   const ops = buildWeightedOperations(patientAId);
   const latencies = [];
   let errorCount = 0;
@@ -120,7 +120,10 @@ async function runTier({ apiBase, tokenA, tokenB, patientAId, concurrency }) {
 
   let serverMetrics = null;
   try {
-    const metricsRes = await fetch(`${apiBase}/health/metrics`, { signal: AbortSignal.timeout(5000) });
+    const metricsRes = await fetch(`${apiBase}/health/metrics`, {
+      headers: metricsToken ? { Authorization: `Bearer ${metricsToken}` } : undefined,
+      signal: AbortSignal.timeout(5000),
+    });
     if (metricsRes.ok) serverMetrics = await metricsRes.json();
   } catch {}
 
@@ -273,16 +276,20 @@ try {
 
     const apiPort = 3101;
     apiBase = `http://127.0.0.1:${apiPort}`;
+    const benchMetricsToken = randomBytes(32).toString('hex');
     let logs = '';
     backendProc = spawn(process.execPath, ['dist/main.js'], {
       cwd: process.cwd(),
       env: {
         ...process.env,
         NODE_ENV: 'staging',
+        APP_ENV: 'staging',
+        DATABASE_ENV: 'staging',
         PORT: String(apiPort),
         DATABASE_URL: dbUrl,
         JWT_SECRET: jwtSecret,
         AUTH_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
+        METRICS_BEARER_TOKEN: benchMetricsToken,
         RATE_LIMIT_STORE: 'memory',
         THROTTLE_LIMIT: '100000',
         THROTTLE_AUTH_LIMIT: '1000',
@@ -326,7 +333,7 @@ try {
 
   const tierResults = [];
   for (const concurrency of tiers) {
-    const res = await runTier({ apiBase, tokenA, tokenB, patientAId, concurrency });
+    const res = await runTier({ apiBase, tokenA, tokenB, patientAId, concurrency, metricsToken: typeof benchMetricsToken === 'string' ? benchMetricsToken : '' });
     tierResults.push(res);
   }
 

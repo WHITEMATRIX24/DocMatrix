@@ -160,9 +160,6 @@ export class PatientsService {
     const rawDob = dto.dateOfBirth?.trim();
     const hasDob = Boolean(rawDob);
     const hasAge = dto.age !== undefined && dto.age !== null;
-    if (!hasDob && !hasAge) {
-      throw new BadRequestException('Date of birth or age in years is required.');
-    }
 
     let dob: Date | null = null;
     if (hasDob) {
@@ -204,7 +201,7 @@ export class PatientsService {
         firstName: dto.firstName.trim(),
         lastName: dto.lastName.trim(),
         dateOfBirth: dob,
-        age: hasAge ? dto.age! : null,
+        age: dob ? null : (hasAge ? dto.age! : null),
         gender: dto.gender || 'UNDISCLOSED',
         mobile: dto.mobile.trim(),
         countryCode: dto.countryCode?.trim() || '+91',
@@ -294,7 +291,10 @@ export class PatientsService {
       data: {
         ...(dto.firstName && { firstName: dto.firstName.trim() }),
         ...(dto.lastName && { lastName: dto.lastName.trim() }),
-        ...(dto.dateOfBirth && { dateOfBirth: new Date(dto.dateOfBirth), ...(dto.age === undefined ? { age: null } : {}) }),
+        ...(dto.dateOfBirth !== undefined && {
+          dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : null,
+          ...(dto.dateOfBirth && dto.age === undefined ? { age: null } : {}),
+        }),
         ...(dto.age !== undefined && { age: dto.age }),
         ...(dto.gender && { gender: dto.gender }),
         ...(dto.mobile && { mobile: dto.mobile.trim() }),

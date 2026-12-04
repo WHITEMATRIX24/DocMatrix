@@ -20,6 +20,7 @@ import {
   spawnDisposablePostgres,
   validateBackupKey,
 } from './backup-lib.mjs';
+import { prepareScriptEnvironment, dbEnvModule } from './env-runtime.mjs';
 
 const args = process.argv.slice(2);
 const hasFlag = (flag) => args.includes(flag);
@@ -36,6 +37,8 @@ const objectArchiveDir = argValue('--object-archive=');
 const objectTargetDir = argValue('--object-target-dir=');
 const confirmOverwrite = hasFlag('--confirm-target-overwrite');
 const port = Number(argValue('--restore-port=') || '55443');
+
+await prepareScriptEnvironment({ requireDbUrl: false });
 
 if (!archivePathArg && !s3KeyArg) {
   throw new Error('Specify --archive=<path_to_aesgcm> or --db-s3-key=<offsite_s3_key>.');
@@ -101,11 +104,27 @@ try {
   );
   const decryptedSha256 = sha256Hex(plaintext);
 
+  let expectedProof = null;
+  if (expectedProofArg) {
+    expectedProof = JSON.parse(await readFile(resolve(expectedProofArg), 'utf8'));
+  }
+
   let targetUrl = targetDbUrlArg;
+  const usingDisposableCluster = !targetUrl;
   if (targetUrl) {
-    const parsedTarget = new URL(targetUrl);
-    const isLocal = ['127.0.0.1', 'localhost', '::1'].includes(parsedTarget.hostname);
-    if (!isLocal && !confirmOverwrite) {
+    const targetReport = dbEnvModule.assertDatabaseEnvironmentIsolation(
+      { ...process.env, DATABASE_URL: targetUrl },
+      { requireUrl: true },
+    );
+    if (
+      expectedProof?.sourceEnvironment &&
+      expectedProof.sourceEnvironment !== targetReport.environment
+    ) {
+      throw new Error(
+        `Refusing cross-environment restore (${expectedProof.sourceEnvironment} backup into ${targetReport.environment} target database).`,
+      );
+    }
+    if (!targetReport.isLoopback && !confirmOverwrite) {
       throw new Error('Refusing to overwrite a non-local target database without --confirm-target-overwrite.');
     }
   } else {
@@ -128,7 +147,13 @@ try {
 
   const pgCfg = await buildPgClientConfig(targetUrl, workDir);
   const schema = pgCfg.schema || 'public';
-  const prismaEnv = { ...process.env, DATABASE_URL: targetUrl };
+  const prismaEnv = {
+    ...process.env,
+    DATABASE_URL: targetUrl,
+    ...(usingDisposableCluster
+      ? { NODE_ENV: 'test', APP_ENV: 'test', DATABASE_ENV: 'test' }
+      : {}),
+  };
 
   if (magic === MAGIC_DB_PGDUMP) {
     const tools = await discoverPostgresTools();
@@ -189,8 +214,7 @@ try {
   await targetClient.query("SET TIME ZONE 'UTC'");
   const restoredFingerprints = await collectTableFingerprints(targetClient, schema);
 
-  if (expectedProofArg) {
-    const expectedProof = JSON.parse(await readFile(resolve(expectedProofArg), 'utf8'));
+  if (expectedProof) {
     if (expectedProof.dumpSha256 && expectedProof.dumpSha256 !== decryptedSha256) {
       throw new Error('Decrypted archive SHA-256 differs from expected proof.json dumpSha256.');
     }

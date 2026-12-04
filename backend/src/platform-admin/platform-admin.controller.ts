@@ -3,6 +3,7 @@ import { ClinicStatusDto, PractitionerVerificationDto } from './platform-mutatio
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { PlatformAdminOnly } from '../common/decorators/platform-admin.decorator.js';
+import { RateLimit } from '../common/decorators/rate-limit.decorator.js';
 import { AuthenticatedUser, CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { PlatformAdminService } from './platform-admin.service.js';
 import { AlertingService } from '../common/services/alerting.service.js';
@@ -59,6 +60,7 @@ export class PlatformAdminController {
   }
 
   @Post('alerts/test')
+  @RateLimit({ limit: 10, ttlSeconds: 60 })
   @Header('Cache-Control', 'no-store')
   async sendTestAlert(@CurrentUser() user: AuthenticatedUser) {
     if (!this.alerting) {

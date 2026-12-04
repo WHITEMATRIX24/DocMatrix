@@ -169,7 +169,8 @@ export class HealthService {
         configReport.email.issues.length > 0 ||
         configReport.audit.issues.length > 0 ||
         configReport.backup.issues.length > 0 ||
-        configReport.alerting.issues.length > 0);
+        configReport.alerting.issues.length > 0 ||
+        (configReport.transport?.issues.length ?? 0) > 0);
 
     const failedCritical =
       dbOutcome.state !== 'ok' ||

@@ -882,7 +882,6 @@ export class BillingService {
     const creationKey = dto.creationKey?.trim() || undefined;
     const apptNoteMatch = dto.notes?.match(/Appointment:\s*([A-Za-z0-9_-]+)/i);
     const notesApptId = apptNoteMatch ? apptNoteMatch[1] : null;
-
     const computedItems = dto.items.map((i) => this.calc.computeLineItem(i));
     const totals = this.calc.computeInvoiceTotals(computedItems);
     const creationFingerprint = this.buildInvoiceCreationFingerprint(

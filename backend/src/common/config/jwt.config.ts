@@ -145,6 +145,29 @@ export function extractCookie(
   return match ? decodeURIComponent(match[1]) : null;
 }
 
+export function getRefreshCookieOptions(
+  nodeEnv = process.env.NODE_ENV,
+  env: NodeJS.ProcessEnv = process.env,
+): CookieOptions {
+  const isProd = nodeEnv === 'production';
+  const rawSameSite = env.COOKIE_SAME_SITE?.trim().toLowerCase();
+  let sameSite: 'lax' | 'strict' | 'none' = isProd ? 'none' : 'lax';
+  if (rawSameSite) {
+    if (rawSameSite === 'lax' || rawSameSite === 'strict' || rawSameSite === 'none') {
+      sameSite = rawSameSite;
+    } else {
+      throw new Error('Invalid COOKIE_SAME_SITE value: expected lax, strict, or none.');
+    }
+  }
+  const cookiePath = env.COOKIE_PATH?.trim() || '/auth';
+  return {
+    httpOnly: true,
+    secure: isProd || sameSite === 'none' || env.COOKIE_SECURE === 'true',
+    sameSite,
+    path: cookiePath,
+  };
+}
+
 /**
  * Sets an HttpOnly, scoped refresh token cookie on the outgoing response.
  */
@@ -154,13 +177,8 @@ export function setRefreshCookie(
   nodeEnv = process.env.NODE_ENV,
 ): void {
   if (!res || typeof res.cookie !== 'function') return;
-  const isProd = nodeEnv === 'production';
-  const cookiePath = process.env.COOKIE_PATH || '/auth';
   const cookieOptions: CookieOptions = {
-    httpOnly: true,
-    secure: isProd,
-    sameSite: isProd ? 'none' : 'lax',
-    path: cookiePath,
+    ...getRefreshCookieOptions(nodeEnv),
     maxAge: DEFAULT_REFRESH_TOKEN_TTL_SECONDS * 1000,
   };
   res.cookie(REFRESH_COOKIE_NAME, refreshToken, cookieOptions);
@@ -174,12 +192,5 @@ export function clearRefreshCookie(
   nodeEnv = process.env.NODE_ENV,
 ): void {
   if (!res || typeof res.clearCookie !== 'function') return;
-  const isProd = nodeEnv === 'production';
-  const cookiePath = process.env.COOKIE_PATH || '/auth';
-  res.clearCookie(REFRESH_COOKIE_NAME, {
-    httpOnly: true,
-    secure: isProd,
-    sameSite: isProd ? 'none' : 'lax',
-    path: cookiePath,
-  });
+  res.clearCookie(REFRESH_COOKIE_NAME, getRefreshCookieOptions(nodeEnv));
 }

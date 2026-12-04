@@ -2,6 +2,7 @@ import {
   IsArray,
   IsDateString,
   IsEnum,
+  IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
@@ -35,6 +36,12 @@ export class UpfrontPaymentDto {
 }
 
 export class CreateAndIssueInvoiceDto {
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  creationKey?: string;
+
   @IsString()
   patientId: string;
 
@@ -45,11 +52,6 @@ export class CreateAndIssueInvoiceDto {
   @IsOptional()
   @IsString()
   treatmentPlanId?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(128)
-  creationKey?: string;
 
   @IsOptional()
   @IsString()

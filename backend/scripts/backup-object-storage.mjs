@@ -22,6 +22,7 @@ import {
   sha256Hex,
   validateBackupKey,
 } from './backup-lib.mjs';
+import { prepareScriptEnvironment } from './env-runtime.mjs';
 
 const args = process.argv.slice(2);
 const mode = ['backup', 'restore'].includes(args[0]) ? args[0] : 'backup';
@@ -477,6 +478,11 @@ async function runRestore() {
     targetS3Client?.destroy();
   }
 }
+
+await prepareScriptEnvironment({
+  requireDbUrl: mode === 'backup' && verifyDbLinks,
+  logTarget: mode === 'backup' && verifyDbLinks,
+});
 
 if (mode === 'restore') {
   await runRestore();

@@ -1,14 +1,19 @@
-import { Controller, Get, Header, Inject, Query, Res } from '@nestjs/common';
+import { Controller, Get, Header, Inject, Query, Res, UseGuards } from '@nestjs/common';
 import type { Response } from 'express';
 import { Public } from '../common/decorators/public.decorator.js';
+import { PlatformAdminOnly } from '../common/decorators/platform-admin.decorator.js';
+import { AllowMetricsToken } from '../common/decorators/metrics-token.decorator.js';
 import { RateLimit } from '../common/decorators/rate-limit.decorator.js';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
+import { RolesGuard } from '../common/guards/roles.guard.js';
+import { MetricsAccessGuard } from '../common/guards/metrics-access.guard.js';
 import { HealthService } from './health.service.js';
 
-@Public()
 @Controller()
 export class HealthController {
   constructor(@Inject(HealthService) private readonly healthService: HealthService) {}
 
+  @Public()
   @Get('health/live')
   @RateLimit({ limit: 300, ttlSeconds: 60 })
   @Header('Cache-Control', 'no-store')
@@ -16,6 +21,7 @@ export class HealthController {
     return this.healthService.getLiveness();
   }
 
+  @Public()
   @Get('livez')
   @RateLimit({ limit: 300, ttlSeconds: 60 })
   @Header('Cache-Control', 'no-store')
@@ -23,6 +29,7 @@ export class HealthController {
     return this.healthService.getLiveness();
   }
 
+  @Public()
   @Get('health/ready')
   @RateLimit({ limit: 120, ttlSeconds: 60 })
   @Header('Cache-Control', 'no-store')
@@ -36,6 +43,7 @@ export class HealthController {
     };
   }
 
+  @Public()
   @Get('readyz')
   @RateLimit({ limit: 120, ttlSeconds: 60 })
   @Header('Cache-Control', 'no-store')
@@ -49,6 +57,7 @@ export class HealthController {
     };
   }
 
+  @Public()
   @Get('health')
   @RateLimit({ limit: 120, ttlSeconds: 60 })
   @Header('Cache-Control', 'no-store')
@@ -62,8 +71,11 @@ export class HealthController {
     };
   }
 
+  @UseGuards(JwtAuthGuard, RolesGuard, MetricsAccessGuard)
+  @PlatformAdminOnly()
+  @AllowMetricsToken()
   @Get('health/metrics')
-  @RateLimit({ limit: 120, ttlSeconds: 60 })
+  @RateLimit({ limit: 60, ttlSeconds: 60 })
   @Header('Cache-Control', 'no-store')
   getMetrics(
     @Query('format') format: string | undefined,

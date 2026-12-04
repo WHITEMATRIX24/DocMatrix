@@ -57,16 +57,17 @@ function validProdEnv(overrides: Record<string, string | undefined> = {}): NodeJ
 
 describe('Production Release Gate Controls', () => {
   describe('1. Readiness and Liveness Isolation & Dependency Checks', () => {
-    it('marks HealthController @Public with explicit abuse-safe @RateLimit policies', () => {
-      expect(Reflect.getMetadata(IS_PUBLIC_KEY, HealthController)).toBe(true);
-      const liveLimit = Reflect.getMetadata(
-        RATE_LIMIT_CONFIG_KEY,
-        Object.getOwnPropertyDescriptor(HealthController.prototype, 'getLiveness')?.value,
-      );
-      const readyLimit = Reflect.getMetadata(
-        RATE_LIMIT_CONFIG_KEY,
-        Object.getOwnPropertyDescriptor(HealthController.prototype, 'getReadiness')?.value,
-      );
+    it('marks HealthController probes @Public with @RateLimit while keeping /health/metrics protected', () => {
+      expect(Reflect.getMetadata(IS_PUBLIC_KEY, HealthController)).toBeUndefined();
+      const liveHandler = Object.getOwnPropertyDescriptor(HealthController.prototype, 'getLiveness')?.value;
+      const readyHandler = Object.getOwnPropertyDescriptor(HealthController.prototype, 'getReadiness')?.value;
+      const metricsHandler = Object.getOwnPropertyDescriptor(HealthController.prototype, 'getMetrics')?.value;
+      expect(Reflect.getMetadata(IS_PUBLIC_KEY, liveHandler)).toBe(true);
+      expect(Reflect.getMetadata(IS_PUBLIC_KEY, readyHandler)).toBe(true);
+      expect(Reflect.getMetadata(IS_PUBLIC_KEY, metricsHandler)).toBeUndefined();
+
+      const liveLimit = Reflect.getMetadata(RATE_LIMIT_CONFIG_KEY, liveHandler);
+      const readyLimit = Reflect.getMetadata(RATE_LIMIT_CONFIG_KEY, readyHandler);
       expect(liveLimit?.limit).toBeGreaterThan(0);
       expect(liveLimit?.ttlSeconds).toBeGreaterThan(0);
       expect(readyLimit?.limit).toBeGreaterThan(0);

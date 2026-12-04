@@ -1,5 +1,4 @@
-import { Type } from 'class-transformer';
-import { IsDateString, IsEnum, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsDateString, IsEnum, IsInt, IsOptional, IsString, Max, Min, ValidateIf } from 'class-validator';
 import { Gender } from '@prisma/client';
 
 export class UpdatePatientDto {
@@ -11,16 +10,16 @@ export class UpdatePatientDto {
   @IsOptional()
   lastName?: string;
 
-  @IsDateString()
+  @ValidateIf((o: UpdatePatientDto) => o.dateOfBirth !== undefined && o.dateOfBirth !== null && o.dateOfBirth !== '')
+  @IsDateString({}, { message: 'Date of birth must be a valid date string (YYYY-MM-DD).' })
   @IsOptional()
-  dateOfBirth?: string;
+  dateOfBirth?: string | null;
 
-  @Type(() => Number)
+  @IsOptional()
   @IsInt({ message: 'Age must be a whole number.' })
   @Min(0, { message: 'Age must be at least 0.' })
   @Max(130, { message: 'Age must not exceed 130.' })
-  @IsOptional()
-  age?: number;
+  age?: number | null;
 
   @IsEnum(Gender)
   @IsOptional()

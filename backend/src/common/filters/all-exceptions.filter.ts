@@ -61,7 +61,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
       }
     }
 
-    const safePath = request.path || request.url || '/';
+    const rawPath = request.path || request.url || '/';
+    const safePath = rawPath.split('?')[0] || '/';
     const routePath = (request as any).route?.path || safePath;
     const clientIp = request.ip || request.socket?.remoteAddress;
 
@@ -77,6 +78,19 @@ export class AllExceptionsFilter implements ExceptionFilter {
         `[${request.method}] ${safePath} Status: ${status} - ${serializedMessage} (Client IP: ${clientIp})`,
         sanitizedStack,
       );
+
+      // Never expose internal exception payloads, stack traces, or raw DB messages over HTTP in 500 responses.
+      if (process.env.NODE_ENV === 'production' || status === HttpStatus.INTERNAL_SERVER_ERROR) {
+        if (status === HttpStatus.INTERNAL_SERVER_ERROR) {
+          message = 'An internal server error occurred. Please contact clinic support.';
+          errorName = 'Internal Server Error';
+        } else {
+          message =
+            typeof message === 'string'
+              ? sanitizeSecretString(message)
+              : 'Service temporarily unavailable.';
+        }
+      }
     } else if (status === 401 || status === 403 || status === 429) {
       this.logger.warn(
         `[${request.method}] ${safePath} Status: ${status} - ${status === 401 ? 'Authentication required or session invalid' : status === 403 ? 'Access forbidden' : 'Rate limit exceeded'} (Client IP: ${clientIp})`,

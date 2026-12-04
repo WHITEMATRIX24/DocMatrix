@@ -83,7 +83,9 @@ export function getAllowedOrigins(
 ): string[] {
   const configured = parseCorsOrigins(rawEnvOrigins);
   if (configured.length > 0) {
-    return configured;
+    return nodeEnv === 'production'
+      ? configured.filter((origin) => origin.startsWith('https://'))
+      : configured;
   }
 
   if (nodeEnv !== 'production') {

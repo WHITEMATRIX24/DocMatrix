@@ -1,10 +1,9 @@
-import { browserSessionStorage } from '@/services/browserStorage';
 import { getCurrentUser } from '@/services/authService'
 import React, { useState, useMemo } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { FEATURE_REGISTRY, getRoadmapFeatures } from '@/features/registry'
 import { DemoBanner } from '@/components/DemoBanner'
-import { findDemoUserById } from '@/mocks/auth'
+import { getTestModeDemoUser } from '@/services/permissions'
 import {
   Calendar, Users, Stethoscope, Receipt, BookOpen, Package, MessageSquare,
   Globe, BarChart3, Settings, Milestone, ArrowRight, ArrowLeft, Home,
@@ -91,8 +90,7 @@ export function AreaPage({ areaKey }) {
 
   const isRoadmap = areaKey === 'roadmap'
 
-  const sessionUserId = typeof window !== 'undefined' ? browserSessionStorage.getItem('docmatrix-demo-session') : null
-  const currentUser = getCurrentUser() || (sessionUserId ? findDemoUserById(sessionUserId) : null)
+  const currentUser = getCurrentUser() || (typeof window !== 'undefined' ? getTestModeDemoUser() : null)
   const userRole = currentUser?.role
 
   // Features belonging to this area

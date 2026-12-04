@@ -5,6 +5,9 @@ dist-ssr
 .env
 .env.*
 !.env.example
+!.env.*.example
+!.env.template
+!.env.*.template
 .DS_Store
 .originkit/
 audit-*/
@@ -12,3 +15,18 @@ audit-*/
 .verification/
 backend/.verification/
 scripts/capacity/.seed-manifest.json
+backend/storage/backup*
+
+# Private keys, certificates, keystores, and raw credential/backup artifacts
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.kdbx
+*.credentials.json
+*.sql.enc
+*.dump
+*.bak
+secrets/

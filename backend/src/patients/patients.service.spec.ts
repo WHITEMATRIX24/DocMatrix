@@ -181,14 +181,32 @@ describe('PatientsService - Simple and Straightforward Patient ID Generation', (
       );
     });
 
-    it('rejects creation when both dateOfBirth and age are missing or age is out of range', async () => {
-      await expect(
-        service.createPatient('clinic-1', {
-          firstName: 'Invalid',
-          lastName: 'EmptyDemographics',
-          mobile: '003',
+    it('persists null demographics when both dateOfBirth and age are omitted and rejects out-of-range age', async () => {
+      mockPrisma.patient.findMany.mockResolvedValue([]);
+      mockPrisma.patient.create.mockImplementation(({ data }: any) =>
+        Promise.resolve({
+          id: 'uuid-empty',
+          ...data,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          appointments: [],
         }),
-      ).rejects.toThrow(/Date of birth or age/);
+      );
+
+      const unknownResult = await service.createPatient('clinic-1', {
+        firstName: 'Synthetic',
+        lastName: 'UnknownDemographics',
+        mobile: '003',
+      });
+      expect(unknownResult).toMatchObject({ dateOfBirth: null, age: '' });
+      expect(mockPrisma.patient.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            dateOfBirth: null,
+            age: null,
+          }),
+        }),
+      );
 
       await expect(
         service.createPatient('clinic-1', {

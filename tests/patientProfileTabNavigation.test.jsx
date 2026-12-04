@@ -17,7 +17,7 @@ describe('Patient Profile Tab Navigation & Grouped Layout', () => {
     seedClinicFixture()
   })
 
-  it('renders the 7 main navigation tabs in order', async () => {
+  it('renders the seven main navigation tabs including the dental chart', async () => {
     renderAt('/patients/pt-1001')
 
     const tabsNav = await screen.findByRole('navigation', { name: /Patient Profile Sections/i }, { timeout: 10000 })
@@ -31,7 +31,7 @@ describe('Patient Profile Tab Navigation & Grouped Layout', () => {
     expect(tabButtons[2]).toHaveTextContent(/Clinical/i)
     expect(tabButtons[3]).toHaveTextContent(/Dental Chart \/ Odontogram/i)
     expect(tabButtons[4]).toHaveTextContent(/Billing/i)
-    expect(tabButtons[5]).toHaveTextContent(/Documents/i)
+    expect(tabButtons[5]).toHaveTextContent(/Documents & Imaging/i)
     expect(tabButtons[6]).toHaveTextContent(/Activity/i)
 
     // Verify Overview is active by default

@@ -33,7 +33,17 @@ export const OPERATION_ROLES = {
   'report.follow_up': intake,
 } satisfies Record<string, readonly string[]>
 export type ClinicOperation = keyof typeof OPERATION_ROLES
-export interface PermissionUser { role?: string; clinicId?: string; isPlatformAdmin?: boolean; isPrimaryContact?: boolean; canPractice?: boolean }
+export interface PermissionUser { id?: string; name?: string; clinicName?: string; role?: string; clinicId?: string; isPlatformAdmin?: boolean; isPrimaryContact?: boolean; canPractice?: boolean }
+
+export function isTestModeDemoEnabled(): boolean {
+  return typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test'
+}
+
+export function getTestModeDemoUser(): PermissionUser | null {
+  if (!isTestModeDemoEnabled()) return null
+  const demoId = browserSessionStorage.getItem('docmatrix-demo-session')
+  return demoId ? findDemoUserById(demoId) || null : null
+}
 
 // Read session storage directly to avoid circular dependencies between auth and stores.
 export function getPermissionUser(): PermissionUser | null {
@@ -42,8 +52,7 @@ export function getPermissionUser(): PermissionUser | null {
     if (raw) return JSON.parse(raw)
     const token = browserSessionStorage.getItem('docmatrix_auth_token') || browserLocalStorage.getItem('docmatrix_auth_token')
     if (token && !token.startsWith('demo-') && !token.startsWith('google-demo')) return null
-    const demoId = browserSessionStorage.getItem('docmatrix-demo-session')
-    return demoId ? findDemoUserById(demoId) || null : null
+    return getTestModeDemoUser()
   } catch { return null }
 }
 export function canClinic(user: PermissionUser | null | undefined, operation: ClinicOperation): boolean {

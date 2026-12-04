@@ -2,6 +2,9 @@ import { PrismaClient } from '@prisma/client';
 import { readdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { prepareScriptEnvironment } from './env-runtime.mjs';
+
+await prepareScriptEnvironment({ requireDbUrl: true });
 const db = new PrismaClient();
 try {
   const result = await db.$transaction(async tx => {

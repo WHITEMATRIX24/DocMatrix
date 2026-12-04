@@ -1,8 +1,12 @@
 // Read-only production release-gate preflight check.
 // Never prints credentials, clinical records, tokens, or credential-bearing URLs.
 import {
+  GetBucketAclCommand,
   GetBucketEncryptionCommand,
+  GetBucketPolicyStatusCommand,
   GetBucketVersioningCommand,
+  GetObjectCommand,
+  GetObjectLockConfigurationCommand,
   GetPublicAccessBlockCommand,
   HeadBucketCommand,
   S3Client,
@@ -10,15 +14,34 @@ import {
 import { PrismaClient } from '@prisma/client';
 import { Redis } from 'ioredis';
 import * as net from 'node:net';
+import * as tls from 'node:tls';
 import {
   safeEndpoint,
   sanitizeSecretText,
   sendRecoveryAlert,
   validateBackupKey,
 } from './backup-lib.mjs';
+import {
+  adminDebugModule,
+  cloudPrivilegeModule,
+  dbEnvModule,
+  runtimeSecurityModule,
+} from './env-runtime.mjs';
+
+const envLoadResult = dbEnvModule.loadEnvironmentFiles(process.env);
+const dbIsolation = dbEnvModule.inspectDatabaseIsolation(process.env, {
+  requireUrl: envLoadResult.environment === 'production',
+});
+const cloudPrivilege = cloudPrivilegeModule.inspectCloudLeastPrivilege(
+  process.env,
+  envLoadResult.environment,
+);
+const adminDebug = adminDebugModule.inspectAdminDebugSecurity(process.env);
+const runtimeSecurity = runtimeSecurityModule.inspectRuntimeSecurity(process.env, process.version);
 
 const args = process.argv.slice(2);
 const verifyAlert = args.includes('--verify-alert');
+const verifyLeastPrivilege = args.includes('--verify-least-privilege');
 const apiUrlArg = args.find((a) => a.startsWith('--api-url='))?.slice('--api-url='.length) || process.env.API_BASE_URL;
 
 const required = [
@@ -37,6 +60,44 @@ const required = [
   'CLAMAV_HOST',
 ];
 const checks = required.map((key) => ({ check: `env:${key}`, passed: Boolean(process.env[key]?.trim()) }));
+checks.push({
+  check: 'database environment isolation valid',
+  passed: dbIsolation.valid,
+  detail: dbIsolation.valid
+    ? `${dbIsolation.environment} (${dbIsolation.targetSafe || 'unconfigured'})`
+    : dbIsolation.issues.join(' | '),
+});
+if (envLoadResult.environment === 'production') {
+  checks.push({
+    check: 'production explicit DATABASE_ENV=production configured',
+    passed: dbIsolation.declaredDatabaseEnv === 'production',
+    detail: dbIsolation.declaredDatabaseEnv || 'unset',
+  });
+  checks.push({
+    check: 'production loaded without local .env files',
+    passed: envLoadResult.envFilesLoaded.length === 0,
+    detail: envLoadResult.skippedEnvFiles.length
+      ? `ignored ${envLoadResult.skippedEnvFiles.length} local file(s)`
+      : 'clean runtime env',
+  });
+}
+checks.push({
+  check: 'cloud service & storage least-privilege config',
+  passed: cloudPrivilege.valid,
+  detail: cloudPrivilege.valid ? `${cloudPrivilege.environment}` : cloudPrivilege.issues.join(' | '),
+});
+checks.push({
+  check: 'admin, debug, and swagger hardening valid',
+  passed: adminDebug.valid,
+  detail: adminDebug.valid ? `swaggerEnabled=${adminDebug.swaggerEnabled}` : adminDebug.issues.join(' | '),
+});
+checks.push({
+  check: 'runtime Node.js LTS & TLS cryptographic baseline',
+  passed: runtimeSecurity.valid,
+  detail: runtimeSecurity.valid
+    ? `node=${runtimeSecurity.nodeVersion} openssl=${runtimeSecurity.opensslVersion || 'unknown'}${runtimeSecurity.warnings.length ? ` (warn: ${runtimeSecurity.warnings.join('; ')})` : ''}`
+    : runtimeSecurity.issues.join(' | '),
+});
 
 // 1. Validate URLs & production invariants without exposing URL secrets
 for (const key of ['PUBLIC_APP_URL', 'PASSWORD_RESET_DELIVERY_URL', 'AUDIT_LOG_WEBHOOK_URL', 'ACCOUNT_EMAIL_DELIVERY_URL', 'ALERT_WEBHOOK_URL']) {
@@ -85,17 +146,35 @@ if (process.env.DATABASE_URL?.trim()) {
         });
       }
       const roleRows = await db.$queryRaw`
-        SELECT current_user AS "role", r.rolsuper AS "isSuper", r.rolbypassrls AS "bypassRls"
+        SELECT
+          current_user AS "role",
+          r.rolsuper AS "isSuper",
+          r.rolbypassrls AS "bypassRls",
+          r.rolcreaterole AS "createRole",
+          r.rolcreatedb AS "createDb",
+          r.rolreplication AS "replication",
+          pg_has_role(current_user, 'pg_read_all_data', 'USAGE') AS "readAllData",
+          pg_has_role(current_user, 'pg_write_all_data', 'USAGE') AS "writeAllData",
+          pg_has_role(current_user, 'pg_execute_server_program', 'USAGE') AS "execProgram"
         FROM pg_roles r WHERE r.rolname = current_user
       `;
       const roleInfo = Array.isArray(roleRows) ? roleRows[0] : null;
       if (roleInfo) {
         const isRemoteDb = !['127.0.0.1', 'localhost', '::1'].includes(dbUrl.hostname);
-        const leastPrivOk = !isRemoteDb || (!roleInfo.isSuper && !roleInfo.bypassRls);
+        const hasElevatedPriv =
+          Boolean(roleInfo.isSuper) ||
+          Boolean(roleInfo.bypassRls) ||
+          Boolean(roleInfo.createRole) ||
+          Boolean(roleInfo.createDb) ||
+          Boolean(roleInfo.replication) ||
+          Boolean(roleInfo.readAllData) ||
+          Boolean(roleInfo.writeAllData) ||
+          Boolean(roleInfo.execProgram);
+        const leastPrivOk = !isRemoteDb || !hasElevatedPriv;
         checks.push({
-          check: 'database least-privilege role (non-superuser, non-bypassrls)',
+          check: 'database least-privilege role (no superuser, bypassrls, createrole, createdb, replication, pg_*_all_data)',
           passed: leastPrivOk,
-          detail: `isSuper=${Boolean(roleInfo.isSuper)}, bypassRls=${Boolean(roleInfo.bypassRls)}`,
+          detail: `isSuper=${Boolean(roleInfo.isSuper)}, bypassRls=${Boolean(roleInfo.bypassRls)}, createRole=${Boolean(roleInfo.createRole)}, createDb=${Boolean(roleInfo.createDb)}, replication=${Boolean(roleInfo.replication)}, readAllData=${Boolean(roleInfo.readAllData)}, writeAllData=${Boolean(roleInfo.writeAllData)}`,
         });
       }
     } catch {
@@ -168,6 +247,53 @@ if (process.env.CLAMAV_HOST?.trim()) {
   checks.push({ check: 'clamav PING connectivity', passed: clamOk });
 }
 
+  const env = process.env;
+checks.push({
+  check: 'tls certificate validation enabled',
+  passed: env.NODE_TLS_REJECT_UNAUTHORIZED !== '0',
+});
+
+async function checkHttpsAndCertificate(targetUrl, label) {
+  let parsed;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    checks.push({ check: `${label} valid HTTPS URL`, passed: false });
+    return;
+  }
+  checks.push({ check: `${label} HTTPS scheme`, passed: parsed.protocol === 'https:' });
+  if (parsed.protocol !== 'https:') return;
+
+  const port = parsed.port ? Number(parsed.port) : 443;
+  const certResult = await new Promise((done) => {
+    const socket = tls.connect(
+      { host: parsed.hostname, port, servername: parsed.hostname, rejectUnauthorized: true },
+      () => {
+        const cert = socket.getPeerCertificate();
+        const validToMs = cert?.valid_to ? Date.parse(cert.valid_to) : NaN;
+        const daysRemaining = Number.isFinite(validToMs)
+          ? Math.floor((validToMs - Date.now()) / (24 * 60 * 60 * 1000))
+          : -1;
+        socket.end();
+        done({ ok: daysRemaining >= 14, detail: daysRemaining >= 0 ? `${daysRemaining}d remaining` : 'missing cert' });
+      },
+    );
+    socket.setTimeout(5000, () => { socket.destroy(); done({ ok: false, detail: 'TLS timeout' }); });
+    socket.on('error', (err) => done({ ok: false, detail: sanitizeSecretText(err?.message || 'TLS error') }));
+  });
+  checks.push({ check: `${label} TLS certificate valid (>=14d)`, passed: certResult.ok, detail: certResult.detail });
+
+  try {
+    const httpUrl = `http://${parsed.hostname}${parsed.pathname || '/'}`;
+    const redir = await fetch(httpUrl, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
+    const loc = redir.headers.get('location') || '';
+    const upgradesToHttps = [301, 302, 307, 308].includes(redir.status) && loc.startsWith(`https://${parsed.hostname}`);
+    checks.push({ check: `${label} HTTP redirects to HTTPS`, passed: upgradesToHttps, detail: `HTTP ${redir.status}` });
+  } catch (err) {
+    checks.push({ check: `${label} HTTP redirects to HTTPS`, passed: false, detail: sanitizeSecretText(err?.message || 'HTTP check failed') });
+  }
+}
+
 // 5. Frontend HTTPS & Security Headers check
 if (process.env.PUBLIC_APP_URL?.trim()) {
   try {
@@ -176,6 +302,7 @@ if (process.env.PUBLIC_APP_URL?.trim()) {
       checks.push({ check: `frontend header ${header}`, passed: Boolean(response.headers.get(header)) });
     }
     checks.push({ check: 'frontend HTTPS', passed: new URL(process.env.PUBLIC_APP_URL).protocol === 'https:' });
+    await checkHttpsAndCertificate(process.env.PUBLIC_APP_URL.trim(), 'frontend');
   } catch {
     checks.push({ check: 'frontend reachable without redirect', passed: false });
   }
@@ -200,6 +327,22 @@ if (process.env.S3_BUCKET && process.env.AWS_ACCESS_KEY_ID) {
     const access = await client.send(new GetPublicAccessBlockCommand({ Bucket: process.env.S3_BUCKET }));
     const pubVals = Object.values(access.PublicAccessBlockConfiguration || {});
     checks.push({ check: 's3 bucket public access blocked', passed: pubVals.length === 4 && pubVals.every(Boolean) });
+    const policyStatus = await client.send(new GetBucketPolicyStatusCommand({ Bucket: process.env.S3_BUCKET }));
+    checks.push({
+      check: 's3 bucket policy non-public (IsPublic=false)',
+      passed: policyStatus.PolicyStatus?.IsPublic === false,
+      detail: `IsPublic=${String(policyStatus.PolicyStatus?.IsPublic)}`,
+    });
+    const acl = await client.send(new GetBucketAclCommand({ Bucket: process.env.S3_BUCKET }));
+    const publicGrantees = (acl.Grants || []).filter((g) => {
+      const uri = g.Grantee?.URI || '';
+      return uri.endsWith('/AllUsers') || uri.endsWith('/AuthenticatedUsers');
+    });
+    checks.push({
+      check: 's3 bucket ACL excludes public groups (AllUsers/AuthenticatedUsers)',
+      passed: publicGrantees.length === 0,
+      detail: `publicGrants=${publicGrantees.length}`,
+    });
     const versioning = await client.send(new GetBucketVersioningCommand({ Bucket: process.env.S3_BUCKET }));
     checks.push({ check: 's3 bucket versioning', passed: versioning.Status === 'Enabled' });
   } catch (err) {
@@ -209,7 +352,7 @@ if (process.env.S3_BUCKET && process.env.AWS_ACCESS_KEY_ID) {
   }
 }
 
-// 7. Backup & Key Escrow independence checks
+// 7. Backup & Key Escrow independence + least-privilege checks
 if (process.env.BACKUP_ENCRYPTION_KEY || process.env.BACKUP_S3_BUCKET || process.env.BACKUP_AWS_ACCESS_KEY_ID) {
   try {
     const keyState = validateBackupKey(process.env, { allowEphemeralTestKey: false });
@@ -222,7 +365,9 @@ if (process.env.BACKUP_ENCRYPTION_KEY || process.env.BACKUP_S3_BUCKET || process
     check: 'backup IAM identity separate from primary S3',
     passed: Boolean(
       process.env.BACKUP_AWS_ACCESS_KEY_ID &&
-        process.env.BACKUP_AWS_ACCESS_KEY_ID !== process.env.AWS_ACCESS_KEY_ID,
+        process.env.BACKUP_AWS_ACCESS_KEY_ID !== process.env.AWS_ACCESS_KEY_ID &&
+        (!process.env.BACKUP_AWS_SECRET_ACCESS_KEY ||
+          process.env.BACKUP_AWS_SECRET_ACCESS_KEY !== process.env.AWS_SECRET_ACCESS_KEY),
     ),
   });
   checks.push({
@@ -232,6 +377,74 @@ if (process.env.BACKUP_ENCRYPTION_KEY || process.env.BACKUP_S3_BUCKET || process
         process.env.BACKUP_S3_BUCKET !== process.env.S3_BUCKET,
     ),
   });
+
+  if (process.env.BACKUP_S3_BUCKET && process.env.BACKUP_AWS_ACCESS_KEY_ID && process.env.BACKUP_AWS_SECRET_ACCESS_KEY) {
+    const backupClient = new S3Client({
+      endpoint: process.env.BACKUP_ENDPOINT_URL || undefined,
+      region: process.env.BACKUP_AWS_REGION || process.env.AWS_REGION || 'ap-southeast-1',
+      credentials: {
+        accessKeyId: process.env.BACKUP_AWS_ACCESS_KEY_ID,
+        secretAccessKey: process.env.BACKUP_AWS_SECRET_ACCESS_KEY,
+      },
+      forcePathStyle: true,
+    });
+    try {
+      const pub = await backupClient.send(new GetPublicAccessBlockCommand({ Bucket: process.env.BACKUP_S3_BUCKET }));
+      const pubVals = Object.values(pub.PublicAccessBlockConfiguration || {});
+      checks.push({ check: 'backup bucket public access blocked', passed: pubVals.length === 4 && pubVals.every(Boolean) });
+      const lock = await backupClient.send(new GetObjectLockConfigurationCommand({ Bucket: process.env.BACKUP_S3_BUCKET }));
+      checks.push({
+        check: 'backup bucket Object Lock enabled',
+        passed: lock.ObjectLockConfiguration?.ObjectLockEnabled === 'Enabled',
+      });
+    } catch (err) {
+      checks.push({ check: 'backup bucket controls accessible and verified', passed: false, detail: err?.name || 'Error' });
+    } finally {
+      backupClient.destroy();
+    }
+  }
+
+  if (
+    verifyLeastPrivilege &&
+    process.env.S3_BUCKET &&
+    process.env.BACKUP_S3_BUCKET &&
+    process.env.AWS_ACCESS_KEY_ID &&
+    process.env.AWS_SECRET_ACCESS_KEY
+  ) {
+    const appS3 = new S3Client({
+      endpoint: process.env.AWS_ENDPOINT_URL_S3 || undefined,
+      region: process.env.AWS_REGION || 'ap-southeast-1',
+      credentials: {
+        accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+        secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+      },
+      forcePathStyle: true,
+      maxAttempts: 1,
+    });
+    try {
+      await appS3.send(
+        new GetObjectCommand({
+          Bucket: process.env.BACKUP_S3_BUCKET,
+          Key: 'operations/backups/least-privilege-nonexistent-probe',
+        }),
+      );
+      checks.push({
+        check: 'least privilege negative probe: primary app identity denied read on backup bucket',
+        passed: false,
+        detail: 'Primary app identity unexpectedly permitted against BACKUP_S3_BUCKET',
+      });
+    } catch (err) {
+      const code = err?.$metadata?.httpStatusCode;
+      const denied = code === 403 || ['AccessDenied', 'Forbidden'].includes(err?.name || '');
+      checks.push({
+        check: 'least privilege negative probe: primary app identity denied read on backup bucket',
+        passed: denied,
+        detail: denied ? 'AccessDenied (expected)' : err?.name || 'Unexpected error',
+      });
+    } finally {
+      appS3.destroy();
+    }
+  }
 }
 
 // 8. Optional live Alert delivery test & live API /health/live + /health/ready verification
@@ -248,12 +461,53 @@ if (verifyAlert) {
 
 if (apiUrlArg) {
   const base = apiUrlArg.replace(/\/+$/, '');
+  await checkHttpsAndCertificate(base, 'api');
   for (const probe of ['/health/live', '/health/ready']) {
     try {
       const resp = await fetch(`${base}${probe}`, { signal: AbortSignal.timeout(5000), redirect: 'error' });
       checks.push({ check: `api probe ${probe}`, passed: resp.status === 200, detail: `HTTP ${resp.status}` });
+      if (probe === '/health/live') {
+        checks.push({
+          check: 'api Strict-Transport-Security header',
+          passed: Boolean(resp.headers.get('strict-transport-security')),
+        });
+      }
     } catch (err) {
       checks.push({ check: `api probe ${probe}`, passed: false, detail: sanitizeSecretText(err?.message || 'unreachable') });
+    }
+  }
+
+  for (const protectedPath of ['/admin/dashboard', '/health/metrics']) {
+    try {
+      const resp = await fetch(`${base}${protectedPath}`, { signal: AbortSignal.timeout(5000), redirect: 'error' });
+      checks.push({
+        check: `unauthenticated ${protectedPath} rejected (401)`,
+        passed: resp.status === 401,
+        detail: `HTTP ${resp.status}`,
+      });
+    } catch (err) {
+      checks.push({
+        check: `unauthenticated ${protectedPath} rejected (401)`,
+        passed: false,
+        detail: sanitizeSecretText(err?.message || 'unreachable'),
+      });
+    }
+  }
+
+  if (!adminDebug.swaggerEnabled) {
+    try {
+      const docsResp = await fetch(`${base}/api-docs-json`, { signal: AbortSignal.timeout(5000), redirect: 'error' });
+      checks.push({
+        check: 'api swagger documentation disabled (/api-docs-json != 200)',
+        passed: docsResp.status !== 200,
+        detail: `HTTP ${docsResp.status}`,
+      });
+    } catch (err) {
+      checks.push({
+        check: 'api swagger documentation disabled (/api-docs-json != 200)',
+        passed: false,
+        detail: sanitizeSecretText(err?.message || 'unreachable'),
+      });
     }
   }
 

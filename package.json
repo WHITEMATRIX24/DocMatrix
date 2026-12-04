@@ -8,13 +8,15 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
+    "security:check-secrets": "node scripts/check-secrets.mjs",
     "typecheck": "tsc --noEmit",
     "backend": "npm --prefix backend run start:dev",
     "backend:dev": "npm --prefix backend run start:dev",
     "backend:build": "npm --prefix backend run build",
     "backend:start": "npm --prefix backend run start:prod",
     "start:dev": "npm --prefix backend run start:dev",
-    "prisma:generate": "npm --prefix backend exec prisma -- generate --schema=backend/prisma/schema.prisma"
+    "prisma:generate": "npm --prefix backend exec prisma -- generate --schema=backend/prisma/schema.prisma",
+    "security:audit": "npm audit --audit-level=low"
   },
   "dependencies": {
     "@fontsource/instrument-sans": "^5.3.0",
@@ -50,5 +52,9 @@
   },
   "overrides": {
     "undici": "^8.12.2"
+  },
+  "engines": {
+    "node": "24.x",
+    "npm": ">=10.0.0"
   }
 }

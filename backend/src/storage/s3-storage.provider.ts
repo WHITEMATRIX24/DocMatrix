@@ -8,6 +8,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Readable } from 'stream';
+import { inspectCloudLeastPrivilege } from '../common/config/cloud-privilege.config.js';
 import {
   StorageProvider,
   UploadOptions,
@@ -41,6 +42,12 @@ export class S3StorageProvider implements StorageProvider {
     }
     if (process.env.NODE_ENV === 'production' && !process.env.S3_BUCKET) {
       throw new Error('Production S3 requires an explicit bucket and HTTPS endpoint.');
+    }
+    const cloudPrivilege = inspectCloudLeastPrivilege(process.env);
+    if (!cloudPrivilege.noPublicBucketOverride || !cloudPrivilege.environmentScopedBuckets) {
+      throw new Error(
+        `S3 storage least-privilege configuration error: ${cloudPrivilege.issues.join(' | ')}`,
+      );
     }
     if (accessKeyId && secretAccessKey) {
       this.client = new S3Client({

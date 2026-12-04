@@ -20,16 +20,24 @@
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "prisma:generate": "prisma generate",
-    "db:check": "node --env-file-if-exists=.env scripts/database-health.mjs",
-    "preflight": "node --env-file-if-exists=.env scripts/security-preflight.mjs",
-    "recovery:verify": "node --env-file-if-exists=.env scripts/release-recovery.mjs",
-    "recovery:objects": "node --env-file-if-exists=.env scripts/backup-object-storage.mjs backup",
+    "db:migrate:dev": "node scripts/db-env-exec.mjs migrate:dev",
+    "db:migrate:staging": "node scripts/db-env-exec.mjs migrate:staging",
+    "db:migrate:prod": "node scripts/db-env-exec.mjs migrate:prod",
+    "db:migrate:status": "node scripts/db-env-exec.mjs migrate:status",
+    "db:reset:dev": "node scripts/db-env-exec.mjs reset:dev",
+    "db:check": "node scripts/database-health.mjs",
+    "preflight": "node scripts/security-preflight.mjs",
+    "recovery:verify": "node scripts/release-recovery.mjs",
+    "recovery:objects": "node scripts/backup-object-storage.mjs backup",
     "recovery:restore": "node scripts/restore-recovery.mjs",
     "test:staging": "node scripts/staging-release-gate.mjs",
     "test:capacity": "node scripts/capacity-benchmark.mjs --isolated --tiers=10,50 --requests-per-user=6",
     "test:db": "node scripts/isolated-db.mjs",
+    "test:db:consent": "node scripts/verify-consent-migration.mjs",
+    "db:reconcile:consent": "node scripts/reconcile-existing-consent.mjs",
     "test:db:browser": "node scripts/isolated-db.mjs --browser",
-    "test:unit": "vitest run --exclude test/app.e2e-spec.ts --exclude test/auth-real-postgres.spec.ts --exclude src/security/batch-1.postgres.spec.ts --exclude src/security/hardening.postgres.spec.ts"
+    "test:unit": "vitest run --exclude test/app.e2e-spec.ts --exclude test/auth-real-postgres.spec.ts --exclude src/security/batch-1.postgres.spec.ts --exclude src/security/hardening.postgres.spec.ts",
+    "security:audit": "npm audit --audit-level=low"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1165.0",
@@ -54,7 +62,7 @@
     "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {
-    "@nestjs/cli": "^12.0.0",
+    "@nestjs/cli": "^12.0.15",
     "@nestjs/schematics": "^12.0.0",
     "@nestjs/testing": "^12.0.1",
     "@types/bcryptjs": "^2.4.6",
@@ -78,5 +86,9 @@
   "overrides": {
     "deepmerge-ts": "8.0.0",
     "effect": "3.22.1"
+  },
+  "engines": {
+    "node": "24.x",
+    "npm": ">=10.0.0"
   }
 }
