@@ -1,0 +1,805 @@
+{
+  "capturedAt": "2026-12-02T04:27:28.120Z",
+  "scope": "Consent schema metadata only; no patient records, credentials or migration row data",
+  "columns": [
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "id",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "clinicId",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "title",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "procedureType",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "procedureCategory",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "column_default": "'Oral Surgery'::text",
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "requiresConsent",
+      "data_type": "boolean",
+      "udt_name": "bool",
+      "is_nullable": "NO",
+      "column_default": "true",
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "guardianRequiredForMinors",
+      "data_type": "boolean",
+      "udt_name": "bool",
+      "is_nullable": "NO",
+      "column_default": "true",
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "description",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "purpose",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "benefits",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "risks",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "alternatives",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "refusalConsequences",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "postProcedureInstructions",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "patientDeclaration",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "dentistDeclaration",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "content",
+      "data_type": "jsonb",
+      "udt_name": "jsonb",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "version",
+      "data_type": "integer",
+      "udt_name": "int4",
+      "is_nullable": "NO",
+      "column_default": "1",
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "isActive",
+      "data_type": "boolean",
+      "udt_name": "bool",
+      "is_nullable": "NO",
+      "column_default": "true",
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "isReviewed",
+      "data_type": "boolean",
+      "udt_name": "bool",
+      "is_nullable": "NO",
+      "column_default": "false",
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "reviewedBy",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "reviewedAt",
+      "data_type": "timestamp without time zone",
+      "udt_name": "timestamp",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": 3
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "createdAt",
+      "data_type": "timestamp without time zone",
+      "udt_name": "timestamp",
+      "is_nullable": "NO",
+      "column_default": "CURRENT_TIMESTAMP",
+      "datetime_precision": 3
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "updatedAt",
+      "data_type": "timestamp without time zone",
+      "udt_name": "timestamp",
+      "is_nullable": "NO",
+      "column_default": null,
+      "datetime_precision": 3
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "anesthesiaInfo",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "approvedAt",
+      "data_type": "timestamp without time zone",
+      "udt_name": "timestamp",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": 3
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "approvedBy",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "isApproved",
+      "data_type": "boolean",
+      "udt_name": "bool",
+      "is_nullable": "NO",
+      "column_default": "false",
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "sourceReference",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "column_name": "sourceUrl",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "id",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "clinicId",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "patientId",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "consentType",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "status",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "column_default": "'PENDING_SIGNATURE'::text",
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "dateRecorded",
+      "data_type": "timestamp without time zone",
+      "udt_name": "timestamp",
+      "is_nullable": "NO",
+      "column_default": "CURRENT_TIMESTAMP",
+      "datetime_precision": 3
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "recordedBy",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "NO",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "documentRef",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "notes",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "witnessName",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "signatureData",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "createdAt",
+      "data_type": "timestamp without time zone",
+      "udt_name": "timestamp",
+      "is_nullable": "NO",
+      "column_default": "CURRENT_TIMESTAMP",
+      "datetime_precision": 3
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "updatedAt",
+      "data_type": "timestamp without time zone",
+      "udt_name": "timestamp",
+      "is_nullable": "NO",
+      "column_default": null,
+      "datetime_precision": 3
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "evidenceHash",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "revokedAt",
+      "data_type": "timestamp without time zone",
+      "udt_name": "timestamp",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": 3
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "consentText",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "appointmentId",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "cancelledAt",
+      "data_type": "timestamp without time zone",
+      "udt_name": "timestamp",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": 3
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "cancelledReason",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "consentContentSnapshot",
+      "data_type": "jsonb",
+      "udt_name": "jsonb",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "consultationId",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "declinedAt",
+      "data_type": "timestamp without time zone",
+      "udt_name": "timestamp",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": 3
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "declinedReason",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "dentistSignature",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "dentistVerifiedBy",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "doctorId",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "doctorName",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "documentVersion",
+      "data_type": "integer",
+      "udt_name": "int4",
+      "is_nullable": "NO",
+      "column_default": "1",
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "expiresAt",
+      "data_type": "timestamp without time zone",
+      "udt_name": "timestamp",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": 3
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "guardianAuthorized",
+      "data_type": "boolean",
+      "udt_name": "bool",
+      "is_nullable": "NO",
+      "column_default": "false",
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "guardianName",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "guardianRelationship",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "guardianSignature",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "guardianSignedAt",
+      "data_type": "timestamp without time zone",
+      "udt_name": "timestamp",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": 3
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "patientAccepted",
+      "data_type": "boolean",
+      "udt_name": "bool",
+      "is_nullable": "NO",
+      "column_default": "false",
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "patientSignature",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "patientSignatureMethod",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "patientSignedAt",
+      "data_type": "timestamp without time zone",
+      "udt_name": "timestamp",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": 3
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "procedureName",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "replacesConsentId",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "templateId",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "templateVersion",
+      "data_type": "integer",
+      "udt_name": "int4",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "toothNumber",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "treatmentArea",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "treatmentPlanId",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "verifiedAt",
+      "data_type": "timestamp without time zone",
+      "udt_name": "timestamp",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": 3
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "documentPath",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    },
+    {
+      "table_name": "PatientConsent",
+      "column_name": "sourceReference",
+      "data_type": "text",
+      "udt_name": "text",
+      "is_nullable": "YES",
+      "column_default": null,
+      "datetime_precision": null
+    }
+  ],
+  "indexes": [
+    {
+      "tablename": "ConsentTemplate",
+      "indexname": "ConsentTemplate_clinicId_procedureType_isActive_idx",
+      "indexdef": "CREATE INDEX \"ConsentTemplate_clinicId_procedureType_isActive_idx\" ON public.\"ConsentTemplate\" USING btree (\"clinicId\", \"procedureType\", \"isActive\")"
+    },
+    {
+      "tablename": "ConsentTemplate",
+      "indexname": "ConsentTemplate_id_clinicId_key",
+      "indexdef": "CREATE UNIQUE INDEX \"ConsentTemplate_id_clinicId_key\" ON public.\"ConsentTemplate\" USING btree (id, \"clinicId\")"
+    },
+    {
+      "tablename": "ConsentTemplate",
+      "indexname": "ConsentTemplate_pkey",
+      "indexdef": "CREATE UNIQUE INDEX \"ConsentTemplate_pkey\" ON public.\"ConsentTemplate\" USING btree (id)"
+    },
+    {
+      "tablename": "PatientConsent",
+      "indexname": "PatientConsent_clinicId_appointmentId_idx",
+      "indexdef": "CREATE INDEX \"PatientConsent_clinicId_appointmentId_idx\" ON public.\"PatientConsent\" USING btree (\"clinicId\", \"appointmentId\")"
+    },
+    {
+      "tablename": "PatientConsent",
+      "indexname": "PatientConsent_clinicId_patientId_idx",
+      "indexdef": "CREATE INDEX \"PatientConsent_clinicId_patientId_idx\" ON public.\"PatientConsent\" USING btree (\"clinicId\", \"patientId\")"
+    },
+    {
+      "tablename": "PatientConsent",
+      "indexname": "PatientConsent_clinicId_procedureName_idx",
+      "indexdef": "CREATE INDEX \"PatientConsent_clinicId_procedureName_idx\" ON public.\"PatientConsent\" USING btree (\"clinicId\", \"procedureName\")"
+    },
+    {
+      "tablename": "PatientConsent",
+      "indexname": "PatientConsent_clinicId_status_idx",
+      "indexdef": "CREATE INDEX \"PatientConsent_clinicId_status_idx\" ON public.\"PatientConsent\" USING btree (\"clinicId\", status)"
+    },
+    {
+      "tablename": "PatientConsent",
+      "indexname": "PatientConsent_id_clinicId_key",
+      "indexdef": "CREATE UNIQUE INDEX \"PatientConsent_id_clinicId_key\" ON public.\"PatientConsent\" USING btree (id, \"clinicId\")"
+    },
+    {
+      "tablename": "PatientConsent",
+      "indexname": "PatientConsent_pkey",
+      "indexdef": "CREATE UNIQUE INDEX \"PatientConsent_pkey\" ON public.\"PatientConsent\" USING btree (id)"
+    }
+  ],
+  "constraints": [
+    {
+      "table_name": "ConsentTemplate",
+      "conname": "ConsentTemplate_clinicId_fkey",
+      "contype": "f",
+      "definition": "FOREIGN KEY (\"clinicId\") REFERENCES \"Clinic\"(id) ON UPDATE CASCADE ON DELETE RESTRICT"
+    },
+    {
+      "table_name": "ConsentTemplate",
+      "conname": "ConsentTemplate_pkey",
+      "contype": "p",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "PatientConsent",
+      "conname": "PatientConsent_appointmentId_fkey",
+      "contype": "f",
+      "definition": "FOREIGN KEY (\"appointmentId\") REFERENCES \"Appointment\"(id) ON UPDATE CASCADE ON DELETE SET NULL"
+    },
+    {
+      "table_name": "PatientConsent",
+      "conname": "PatientConsent_clinicId_fkey",
+      "contype": "f",
+      "definition": "FOREIGN KEY (\"clinicId\") REFERENCES \"Clinic\"(id) ON UPDATE CASCADE ON DELETE RESTRICT"
+    },
+    {
+      "table_name": "PatientConsent",
+      "conname": "PatientConsent_patientId_clinicId_fkey",
+      "contype": "f",
+      "definition": "FOREIGN KEY (\"patientId\", \"clinicId\") REFERENCES \"Patient\"(id, \"clinicId\") ON UPDATE CASCADE ON DELETE RESTRICT"
+    },
+    {
+      "table_name": "PatientConsent",
+      "conname": "PatientConsent_pkey",
+      "contype": "p",
+      "definition": "PRIMARY KEY (id)"
+    },
+    {
+      "table_name": "PatientConsent",
+      "conname": "PatientConsent_templateId_fkey",
+      "contype": "f",
+      "definition": "FOREIGN KEY (\"templateId\") REFERENCES \"ConsentTemplate\"(id) ON UPDATE CASCADE ON DELETE SET NULL"
+    },
+    {
+      "table_name": "PatientConsent",
+      "conname": "PatientConsent_treatmentPlanId_fkey",
+      "contype": "f",
+      "definition": "FOREIGN KEY (\"treatmentPlanId\") REFERENCES \"TreatmentPlan\"(id) ON UPDATE CASCADE ON DELETE SET NULL"
+    }
+  ]
+}

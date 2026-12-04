@@ -28,6 +28,17 @@ export class RateLimiterService implements OnModuleDestroy {
   private readonly healthFallbackStore = new MemoryRateLimitStore();
   private readonly isMultiInstanceProduction: boolean;
 
+  /**
+   * Production always fails closed (cannot be disabled via RATE_LIMIT_FAIL_CLOSED=false).
+   * Non-production environments fail closed whenever RATE_LIMIT_FAIL_CLOSED=true.
+   */
+  private shouldFailClosed(): boolean {
+    if (process.env.NODE_ENV === 'production') {
+      return true;
+    }
+    return process.env.RATE_LIMIT_FAIL_CLOSED === 'true';
+  }
+
   constructor(@Optional() @Inject(AlertingService) private readonly alerting?: AlertingService) {
     const redisUrl = process.env.REDIS_URL;
     const storeType = process.env.RATE_LIMIT_STORE?.toLowerCase();
@@ -237,14 +248,13 @@ export class RateLimiterService implements OnModuleDestroy {
         };
       }
 
-      if (this.isMultiInstanceProduction) {
-        this.logger.error(`CRITICAL: Shared rate-limit store failure in multi-instance production: ${safeErr}`);
-        if (process.env.NODE_ENV === 'production' || process.env.RATE_LIMIT_FAIL_CLOSED === 'true') {
-          throw new ServiceUnavailableException('Rate-limiting infrastructure unavailable. Request rejected.');
-        }
-      } else {
-        this.logger.warn(`Rate-limit store error (local fallback): ${safeErr}`);
+      if (this.shouldFailClosed()) {
+        this.logger.error(
+          `CRITICAL: Rate-limit store failure under fail-closed policy (env=${process.env.NODE_ENV || 'unknown'}, multiInstanceProd=${this.isMultiInstanceProduction}): ${safeErr}`,
+        );
+        throw new ServiceUnavailableException('Rate-limiting infrastructure unavailable. Request rejected.');
       }
+      this.logger.warn(`Rate-limit store error (local fallback): ${safeErr}`);
 
       // Safe fallback under non-production or default fail-open policy
       return {
@@ -292,8 +302,12 @@ export class RateLimiterService implements OnModuleDestroy {
 
       return { locked: false, retryAfterSeconds: 0 };
     } catch (err: any) {
-      this.logger.error(`Failed to check login lock status: ${err.message}`);
-      if (process.env.NODE_ENV === 'production') throw new ServiceUnavailableException('Authentication protection unavailable.');
+      const safeErr = sanitizeSecretString(err?.message || 'Authentication protection store failure');
+      this.alerting?.notifyDependencyState('redis', false, safeErr);
+      this.logger.error(`Failed to check login lock status: ${safeErr}`);
+      if (this.shouldFailClosed() || this.store.name === 'redis') {
+        throw new ServiceUnavailableException('Authentication protection unavailable.');
+      }
       return { locked: false, retryAfterSeconds: 0 };
     }
   }
@@ -356,8 +370,12 @@ export class RateLimiterService implements OnModuleDestroy {
 
       return { locked: false, retryAfterSeconds: 0 };
     } catch (err: any) {
-      this.logger.error(`Failed to record failed login: ${err.message}`);
-      if (process.env.NODE_ENV === 'production') throw new ServiceUnavailableException('Authentication protection unavailable.');
+      const safeErr = sanitizeSecretString(err?.message || 'Authentication protection store failure');
+      this.alerting?.notifyDependencyState('redis', false, safeErr);
+      this.logger.error(`Failed to record failed login: ${safeErr}`);
+      if (this.shouldFailClosed() || this.store.name === 'redis') {
+        throw new ServiceUnavailableException('Authentication protection unavailable.');
+      }
       return { locked: false, retryAfterSeconds: 0 };
     }
   }

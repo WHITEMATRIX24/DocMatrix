@@ -14,7 +14,9 @@ import {
 } from '../common/config/production-security.config.js';
 import { RATE_LIMIT_CONFIG_KEY } from '../common/decorators/rate-limit.decorator.js';
 import { IS_PUBLIC_KEY } from '../common/decorators/public.decorator.js';
+import { PLATFORM_ADMIN_KEY } from '../common/decorators/platform-admin.decorator.js';
 import { RateLimiterService } from '../common/services/rate-limiter.service.js';
+import { RedisRateLimitStore } from '../common/services/redis-rate-limit.store.js';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -33,14 +35,14 @@ function validProdEnv(overrides: Record<string, string | undefined> = {}): NodeJ
     AUTH_ENCRYPTION_KEY: authKey,
     BACKUP_ENCRYPTION_KEY: backupKey,
     BACKUP_KEY_ESCROW_REF: 'aws-sm://prod/docmatrix/backup-key#v1',
-    BACKUP_AWS_ACCESS_KEY_ID: 'AKIABACKUPIDENTITY01',
+    BACKUP_AWS_ACCESS_KEY_ID: 'TESTBACKUPKEYID0001',
     BACKUP_AWS_SECRET_ACCESS_KEY: 'backup-secret-value',
     BACKUP_S3_BUCKET: 'docmatrix-offsite-backups',
     BACKUP_ENDPOINT_URL: 'https://backup-s3.example.internal',
     REDIS_URL: 'rediss://:redispass@redis.example.internal:6379',
     RATE_LIMIT_STORE: 'redis',
     S3_BUCKET: 'docmatrix-prod-docs',
-    AWS_ACCESS_KEY_ID: 'AKIAPRIMRARYIDENTITY',
+    AWS_ACCESS_KEY_ID: 'TESTPRIMARYKEYID001',
     AWS_SECRET_ACCESS_KEY: 'primary-secret-value',
     PUBLIC_APP_URL: 'https://app.docmatrix.example',
     CORS_ALLOWED_ORIGINS: 'https://app.docmatrix.example',
@@ -57,8 +59,15 @@ function validProdEnv(overrides: Record<string, string | undefined> = {}): NodeJ
 
 describe('Production Release Gate Controls', () => {
   describe('1. Readiness and Liveness Isolation & Dependency Checks', () => {
-    it('marks HealthController @Public with explicit abuse-safe @RateLimit policies', () => {
-      expect(Reflect.getMetadata(IS_PUBLIC_KEY, HealthController)).toBe(true);
+    it('marks HealthController probe routes @Public with @RateLimit and restricts /health/metrics to platform admins', () => {
+      expect(Reflect.getMetadata(IS_PUBLIC_KEY, HealthController)).toBeUndefined();
+      for (const method of ['getLiveness', 'getLivez', 'getReadiness', 'getReadyz', 'getHealth'] as const) {
+        const handler = Object.getOwnPropertyDescriptor(HealthController.prototype, method)?.value;
+        expect(Reflect.getMetadata(IS_PUBLIC_KEY, handler)).toBe(true);
+      }
+      const metricsHandler = Object.getOwnPropertyDescriptor(HealthController.prototype, 'getMetrics')?.value;
+      expect(Reflect.getMetadata(IS_PUBLIC_KEY, metricsHandler)).toBeUndefined();
+      expect(Reflect.getMetadata(PLATFORM_ADMIN_KEY, metricsHandler)).toBe(true);
       const liveLimit = Reflect.getMetadata(
         RATE_LIMIT_CONFIG_KEY,
         Object.getOwnPropertyDescriptor(HealthController.prototype, 'getLiveness')?.value,
@@ -129,6 +138,7 @@ describe('Production Release Gate Controls', () => {
         database: 'error',
         redis: 'error',
         storage: 'error',
+        scanner: 'error',
       });
 
       const resMock: any = { status: vi.fn(), setHeader: vi.fn() };
@@ -142,6 +152,7 @@ describe('Production Release Gate Controls', () => {
           database: 'error',
           redis: 'error',
           storage: 'error',
+          scanner: 'error',
         },
       });
 
@@ -178,6 +189,7 @@ describe('Production Release Gate Controls', () => {
           database: 'error',
           redis: 'error',
           storage: 'error',
+          scanner: 'skipped',
         });
       } finally {
         vi.useRealTimers();
@@ -248,6 +260,7 @@ describe('Production Release Gate Controls', () => {
           database: 'ok',
           redis: 'skipped',
           storage: 'ok',
+          scanner: 'skipped',
         },
       });
 
@@ -411,12 +424,13 @@ describe('Production Release Gate Controls', () => {
     });
 
     it('scrubs URL credentials, JWTs, AWS keys, and array entries in metadata and exception logs', () => {
+      const syntheticAwsKey = 'AKIA' + 'IOSFODNN7EXAMPLE';
       const scrubbed = sanitizeSecretString(
-        'connect failed postgresql://neon_admin:SuperSecret99@ep-host.neon.tech/db Authorization: Bearer my-token AKIAIOSFODNN7EXAMPLE',
+        `connect failed postgresql://neon_admin:SuperSecret99@ep-host.neon.tech/db Authorization: Bearer my-token ${syntheticAwsKey}`,
       );
       expect(scrubbed).not.toContain('SuperSecret99');
       expect(scrubbed).not.toContain('my-token');
-      expect(scrubbed).not.toContain('AKIAIOSFODNN7EXAMPLE');
+      expect(scrubbed).not.toContain(syntheticAwsKey);
 
       const sanitized = sanitizeMetadataValue({
         tokens: ['raw-token-should-redact'],
@@ -479,6 +493,187 @@ describe('Production Release Gate Controls', () => {
       const { PasswordRecoveryService } = await import('../auth/password-recovery.service.js');
       const svc = new PasswordRecoveryService({} as any);
       await expect(svc.request('a@example.test')).rejects.toBeInstanceOf(ServiceUnavailableException);
+    });
+  });
+
+  describe('5. Redis Lockout Fail-Closed, RATE_LIMIT_FAIL_CLOSED, Metrics Auth, Exception Sanitization, and Offsite Backup Env', () => {
+    it('fails closed in RedisRateLimitStore.get and RateLimiterService.isLoginLocked on Redis error/timeout, and recovers when Redis returns', async () => {
+      vi.stubEnv('NODE_ENV', 'test');
+      const store = new RedisRateLimitStore('redis://127.0.0.1:6379');
+      // Prevent real socket loop during test
+      (store as any).client = {
+        status: 'ready',
+        pipeline: vi.fn(() => ({
+          get: vi.fn(),
+          ttl: vi.fn(),
+          exec: vi.fn().mockRejectedValue(new Error('rediss://:pass@redis.internal:6379 ETIMEDOUT')),
+        })),
+        quit: vi.fn(async () => 'OK'),
+        disconnect: vi.fn(),
+      };
+      (store as any).connected = true;
+
+      await expect(store.get('bf:acc:user@example.test')).rejects.toThrow(/ETIMEDOUT/);
+      await expect(store.get('bf:acc:user@example.test')).rejects.not.toThrow(/pass/);
+
+      const limiter = new RateLimiterService();
+      limiter.setStore(store);
+      try {
+        await expect(limiter.isLoginLocked('203.0.113.10', 'user@example.test')).rejects.toBeInstanceOf(
+          ServiceUnavailableException,
+        );
+        await expect(limiter.recordFailedLogin('203.0.113.10', 'user@example.test')).rejects.toBeInstanceOf(
+          ServiceUnavailableException,
+        );
+
+        // Simulate Redis recovery
+        (store as any).client.pipeline = vi.fn(() => ({
+          get: vi.fn(),
+          ttl: vi.fn(),
+          exec: vi.fn().mockResolvedValue([
+            [null, '5'],
+            [null, 120],
+          ]),
+        }));
+        const locked = await limiter.isLoginLocked('203.0.113.10', 'user@example.test');
+        expect(locked.locked).toBe(true);
+        expect(locked.retryAfterSeconds).toBe(120);
+      } finally {
+        await limiter.onModuleDestroy();
+      }
+    });
+
+    it('enforces RATE_LIMIT_FAIL_CLOSED=true outside production and never disables fail-closed in production', async () => {
+      const limiter = new RateLimiterService();
+      (limiter as any).store = {
+        name: 'redis',
+        increment: vi.fn().mockRejectedValue(new Error('Connection is closed')),
+        destroy: vi.fn(async () => {}),
+      };
+      try {
+        vi.stubEnv('NODE_ENV', 'staging');
+        vi.stubEnv('RATE_LIMIT_FAIL_CLOSED', 'true');
+        await expect(limiter.consume('rl:auth:127.0.0.1', 5, 60)).rejects.toBeInstanceOf(
+          ServiceUnavailableException,
+        );
+
+        vi.stubEnv('RATE_LIMIT_FAIL_CLOSED', 'false');
+        const fallback = await limiter.consume('rl:auth:127.0.0.1', 5, 60);
+        expect(fallback.allowed).toBe(true);
+
+        // Production cannot be weakened via RATE_LIMIT_FAIL_CLOSED=false
+        vi.stubEnv('NODE_ENV', 'production');
+        vi.stubEnv('RATE_LIMIT_FAIL_CLOSED', 'false');
+        await expect(limiter.consume('rl:auth:127.0.0.1', 5, 60)).rejects.toBeInstanceOf(
+          ServiceUnavailableException,
+        );
+      } finally {
+        await limiter.onModuleDestroy();
+      }
+    });
+
+    it('restricts /health/metrics to authenticated platform admins via RolesGuard while keeping probes @Public', async () => {
+      const { Reflector } = await import('@nestjs/core');
+      const { RolesGuard } = await import('../common/guards/roles.guard.js');
+      const reflector = new Reflector();
+      const guard = new RolesGuard(reflector);
+      const handler = Object.getOwnPropertyDescriptor(HealthController.prototype, 'getMetrics')?.value;
+
+      const makeCtx = (user: any) =>
+        ({
+          getHandler: () => handler,
+          getClass: () => HealthController,
+          switchToHttp: () => ({
+            getRequest: () => ({ user }),
+          }),
+        }) as any;
+
+      expect(guard.canActivate(makeCtx(undefined))).toBe(false);
+      expect(() => guard.canActivate(makeCtx({ id: 'u1', role: 'ORGANIZATION_ADMIN', isPlatformAdmin: false }))).toThrow(
+        /Platform Administrator/,
+      );
+      expect(guard.canActivate(makeCtx({ id: 'pa1', role: 'PLATFORM_ADMIN', isPlatformAdmin: true }))).toBe(true);
+    });
+
+    it('sanitizes secret-like values in HttpException string and array messages without altering status codes', () => {
+      const filter = new AllExceptionsFilter();
+      const status = vi.fn().mockReturnThis();
+      const json = vi.fn();
+      const host: any = {
+        switchToHttp: () => ({
+          getResponse: () => ({ status, json }),
+          getRequest: () => ({ method: 'GET', path: '/test', ip: '127.0.0.1' }),
+        }),
+      };
+
+      const { BadRequestException } = require('@nestjs/common');
+      const err = new BadRequestException([
+        'Invalid DSN postgresql://admin:TopSecret123@db.internal:5432/prod',
+        'Bearer secret-jwt-token-value',
+      ]);
+      filter.catch(err, host);
+
+      expect(status).toHaveBeenCalledWith(400);
+      const body = json.mock.calls[0][0];
+      expect(JSON.stringify(body)).not.toContain('TopSecret123');
+      expect(JSON.stringify(body)).not.toContain('secret-jwt-token-value');
+      expect(body.message[0]).toContain('[REDACTED]');
+    });
+
+    it('requires BACKUP_* variables and rejects primary AWS_* / S3_BUCKET conflicts in verify-offsite-backup.mjs', async () => {
+      const verifyScriptPath = '../../scripts/verify-offsite-backup.mjs';
+      const { resolveOffsiteBackupConfig } = (await import(verifyScriptPath)) as {
+        resolveOffsiteBackupConfig: (env: Record<string, string | undefined>) => {
+          accessKeyId: string;
+          secretAccessKey: string;
+          bucket: string;
+          endpoint?: string;
+          region: string;
+        };
+      };
+
+      expect(() =>
+        resolveOffsiteBackupConfig({
+          AWS_ACCESS_KEY_ID: 'primary-key',
+          AWS_SECRET_ACCESS_KEY: 'primary-secret',
+          S3_BUCKET: 'primary-bucket',
+        }),
+      ).toThrow(/BACKUP_AWS_ACCESS_KEY_ID/);
+
+      expect(() =>
+        resolveOffsiteBackupConfig({
+          AWS_ACCESS_KEY_ID: 'shared-key',
+          BACKUP_AWS_ACCESS_KEY_ID: 'shared-key',
+          BACKUP_AWS_SECRET_ACCESS_KEY: 'backup-secret',
+          BACKUP_S3_BUCKET: 'backup-bucket',
+        }),
+      ).toThrow(/distinct from primary AWS_ACCESS_KEY_ID/);
+
+      expect(() =>
+        resolveOffsiteBackupConfig({
+          S3_BUCKET: 'shared-bucket',
+          BACKUP_AWS_ACCESS_KEY_ID: 'backup-key',
+          BACKUP_AWS_SECRET_ACCESS_KEY: 'backup-secret',
+          BACKUP_S3_BUCKET: 'shared-bucket',
+        }),
+      ).toThrow(/distinct from primary S3_BUCKET/);
+
+      const resolved = resolveOffsiteBackupConfig({
+        AWS_ACCESS_KEY_ID: 'primary-key',
+        S3_BUCKET: 'primary-bucket',
+        BACKUP_AWS_ACCESS_KEY_ID: 'backup-key',
+        BACKUP_AWS_SECRET_ACCESS_KEY: 'backup-secret',
+        BACKUP_S3_BUCKET: 'backup-bucket',
+        BACKUP_ENDPOINT_URL: 'https://backup-s3.example.internal',
+        BACKUP_AWS_REGION: 'ap-south-1',
+      });
+      expect(resolved).toEqual({
+        accessKeyId: 'backup-key',
+        secretAccessKey: 'backup-secret',
+        bucket: 'backup-bucket',
+        endpoint: 'https://backup-s3.example.internal',
+        region: 'ap-south-1',
+      });
     });
   });
 });

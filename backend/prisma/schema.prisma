@@ -598,6 +598,13 @@ model ConsentTemplate {
   isReviewed                Boolean  @default(false)
   reviewedBy                String?
   reviewedAt                DateTime?
+  // Existing Neon metadata, retained without inferring clinical approval.
+  anesthesiaInfo            String?
+  approvedAt                DateTime?
+  approvedBy                String?
+  isApproved                Boolean  @default(false)
+  sourceReference           String?
+  sourceUrl                 String?
   createdAt                 DateTime @default(now())
   updatedAt                 DateTime @updatedAt
 
@@ -639,6 +646,9 @@ model PatientConsent {
   evidenceHash           String?
   consentText            String?
   consentContentSnapshot Json?
+  // Existing document provenance in Neon.
+  documentPath           String?
+  sourceReference        String?
   patientSignature       String?
   patientSignedAt        DateTime?
   patientSignatureMethod String?

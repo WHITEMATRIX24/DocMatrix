@@ -33,11 +33,17 @@ export class AllExceptionsFilter implements ExceptionFilter {
       status = exception.getStatus();
       const res = exception.getResponse();
       if (typeof res === 'object' && res !== null) {
-        message = (res as any).message || exception.message;
-        errorName = (res as any).error || exception.name;
+        const rawMessage = (res as any).message || exception.message;
+        message = Array.isArray(rawMessage)
+          ? rawMessage.map((item) => (typeof item === 'string' ? sanitizeSecretString(item) : item))
+          : typeof rawMessage === 'string'
+            ? sanitizeSecretString(rawMessage)
+            : rawMessage;
+        const rawError = (res as any).error || exception.name;
+        errorName = typeof rawError === 'string' ? sanitizeSecretString(rawError) : rawError;
       } else {
-        message = res;
-        errorName = exception.name;
+        message = typeof res === 'string' ? sanitizeSecretString(res) : res;
+        errorName = sanitizeSecretString(exception.name);
       }
     } else if (
       typeof exception === 'object' &&

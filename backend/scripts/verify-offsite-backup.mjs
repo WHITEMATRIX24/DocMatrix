@@ -11,6 +11,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   MAGIC_DB_LOGICAL,
   MAGIC_DB_PGDUMP,
@@ -19,40 +20,70 @@ import {
   validateBackupKey,
 } from './backup-lib.mjs';
 
-const proofPath = resolve(process.argv[2] || '');
-const privateRoot = resolve('.verification') + sep;
-if (!proofPath.startsWith(privateRoot) || !proofPath.endsWith(`${sep}proof.json`)) {
-  throw new Error('Select a recovery proof inside .verification.');
-}
-const directory = dirname(proofPath);
-const proof = JSON.parse(await readFile(proofPath, 'utf8'));
-if (!proof.restoreVerified || !proof.migrationRehearsalVerified) {
-  throw new Error('Recovery and migration rehearsal must both pass first.');
+export function resolveOffsiteBackupConfig(env = process.env) {
+  const accessKeyId = env.BACKUP_AWS_ACCESS_KEY_ID?.trim() || '';
+  const secretAccessKey = env.BACKUP_AWS_SECRET_ACCESS_KEY?.trim() || '';
+  const bucket = env.BACKUP_S3_BUCKET?.trim() || '';
+  const endpoint = env.BACKUP_ENDPOINT_URL?.trim() || undefined;
+  const region = env.BACKUP_AWS_REGION?.trim() || 'ap-southeast-1';
+
+  if (!accessKeyId || !secretAccessKey || !bucket) {
+    throw new Error(
+      'BACKUP_AWS_ACCESS_KEY_ID, BACKUP_AWS_SECRET_ACCESS_KEY, and BACKUP_S3_BUCKET must be configured for offsite backup verification.',
+    );
+  }
+  if (env.AWS_ACCESS_KEY_ID?.trim() && accessKeyId === env.AWS_ACCESS_KEY_ID.trim()) {
+    throw new Error('BACKUP_AWS_ACCESS_KEY_ID must be distinct from primary AWS_ACCESS_KEY_ID.');
+  }
+  if (env.S3_BUCKET?.trim() && bucket === env.S3_BUCKET.trim()) {
+    throw new Error('BACKUP_S3_BUCKET must be distinct from primary S3_BUCKET.');
+  }
+  if (endpoint) {
+    const parsed = new URL(endpoint);
+    if (parsed.protocol !== 'https:') {
+      throw new Error('Offsite S3 endpoint (BACKUP_ENDPOINT_URL) must use HTTPS.');
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error('BACKUP_ENDPOINT_URL must not contain embedded credentials.');
+    }
+  }
+
+  return { accessKeyId, secretAccessKey, bucket, endpoint, region };
 }
 
-const archiveFileName = proof.archiveFile || 'database.dump.aesgcm';
-const data = await readFile(join(directory, archiveFileName));
-if (sha256Hex(data) !== proof.encryptedSha256) {
-  throw new Error('Local archive checksum mismatch.');
-}
+async function runCli() {
+  const proofPath = resolve(process.argv[2] || '');
+  const privateRoot = resolve('.verification') + sep;
+  if (!proofPath.startsWith(privateRoot) || !proofPath.endsWith(`${sep}proof.json`)) {
+    throw new Error('Select a recovery proof inside .verification.');
+  }
+  const directory = dirname(proofPath);
+  const proof = JSON.parse(await readFile(proofPath, 'utf8'));
+  if (!proof.restoreVerified || !proof.migrationRehearsalVerified) {
+    throw new Error('Recovery and migration rehearsal must both pass first.');
+  }
 
-const keyState = validateBackupKey(process.env, { allowEphemeralTestKey: false });
-if (process.env.AWS_ENDPOINT_URL_S3 && new URL(process.env.AWS_ENDPOINT_URL_S3).protocol !== 'https:') {
-  throw new Error('Offsite S3 endpoint must use HTTPS.');
-}
+  const archiveFileName = proof.archiveFile || 'database.dump.aesgcm';
+  const data = await readFile(join(directory, archiveFileName));
+  if (sha256Hex(data) !== proof.encryptedSha256) {
+    throw new Error('Local archive checksum mismatch.');
+  }
 
-const client = new S3Client({
-  endpoint: process.env.AWS_ENDPOINT_URL_S3 || undefined,
-  region: process.env.AWS_REGION || 'ap-southeast-1',
-  credentials: {
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID || '',
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || '',
-  },
-  forcePathStyle: true,
-  maxAttempts: 2,
-});
-const Bucket = process.env.S3_BUCKET || 'uploads';
-const Key = `operations/backups/${proof.createdAt.replace(/[:.]/g, '-')}/${archiveFileName}`;
+  const keyState = validateBackupKey(process.env, { allowEphemeralTestKey: false });
+  const offsiteConfig = resolveOffsiteBackupConfig(process.env);
+
+  const client = new S3Client({
+    endpoint: offsiteConfig.endpoint,
+    region: offsiteConfig.region,
+    credentials: {
+      accessKeyId: offsiteConfig.accessKeyId,
+      secretAccessKey: offsiteConfig.secretAccessKey,
+    },
+    forcePathStyle: true,
+    maxAttempts: 2,
+  });
+  const Bucket = offsiteConfig.bucket;
+  const Key = `operations/backups/${proof.createdAt.replace(/[:.]/g, '-')}/${archiveFileName}`;
 
 try {
   await client.send(
@@ -120,4 +151,9 @@ try {
   process.exitCode = 1;
 } finally {
   client.destroy();
+}
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  await runCli();
 }

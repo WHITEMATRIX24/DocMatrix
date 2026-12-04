@@ -1392,13 +1392,12 @@ interface ClinicMutationContext {
 
 const getActiveAuthIdentity = (): string => {
   try {
-    const token = getAuthToken() || '';
     const rawUser =
       (typeof browserSessionStorage !== 'undefined' && browserSessionStorage.getItem('docmatrix_auth_user')) ||
       (typeof browserLocalStorage !== 'undefined' && browserLocalStorage.getItem('docmatrix_auth_user'));
-    if (!rawUser) return `anon:${token}`;
+    if (!rawUser) return 'anon';
     const u = JSON.parse(rawUser);
-    return `${u?.clinicId || ''}:${u?.id || u?.email || ''}:${token}`;
+    return `${u?.clinicId || ''}:${u?.id || u?.email || ''}`;
   } catch {
     return 'unknown';
   }

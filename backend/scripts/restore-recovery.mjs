@@ -152,7 +152,10 @@ try {
       pgEnv,
     );
     const schemaSql = await readFile(preDataSql, 'utf8');
-    await writeFile(preDataSql, schemaSql.replace(/^ALTER TABLE ONLY .+ ALTER COLUMN .+ SET \(pg_attver=\d+\);\r?$/gm, ''));
+    const cleanedSql = schemaSql
+      .replace(/^ALTER TABLE ONLY .+ ALTER COLUMN .+ SET \(pg_attver=\d+\);\r?$/gm, '')
+      .replace(/^(DROP (?:TABLE|SEQUENCE|TYPE|VIEW) IF EXISTS [^;]+);(\r?)$/gm, '$1 CASCADE;$2');
+    await writeFile(preDataSql, cleanedSql);
     await runCmd(tools.psql, ['-X', '--set=ON_ERROR_STOP=on', `--dbname=${pgCfg.database}`, `--file=${preDataSql}`], pgEnv);
     await runCmd(
       tools.pgRestore,

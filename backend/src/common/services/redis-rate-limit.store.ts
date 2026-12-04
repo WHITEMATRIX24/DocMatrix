@@ -179,14 +179,26 @@ export class RedisRateLimitStore implements RateLimitStore {
   }
 
   async get(key: string): Promise<CounterResult | null> {
-    if (!this.client) return null;
+    if (!this.client || !this.isAvailable()) {
+      throw new Error(this.lastError || 'Redis store unavailable.');
+    }
     try {
       const pipeline = this.client.pipeline();
       pipeline.get(key);
       pipeline.ttl(key);
       const results = await pipeline.exec();
 
-      if (!results || !results[0] || results[0][1] === null || results[0][1] === undefined) {
+      if (!results || !results[0]) {
+        throw new Error('Redis pipeline returned no results.');
+      }
+      if (results[0][0]) {
+        throw results[0][0];
+      }
+      if (results[1]?.[0]) {
+        throw results[1][0];
+      }
+
+      if (results[0][1] === null || results[0][1] === undefined) {
         return null;
       }
 
@@ -201,8 +213,9 @@ export class RedisRateLimitStore implements RateLimitStore {
         ttlRemainingSeconds: ttl > 0 ? ttl : 0,
       };
     } catch (err: any) {
-      this.logger.error(`Redis get failed for key ${key}: ${sanitizeSecretString(err?.message || 'error')}`);
-      return null;
+      const safeMsg = sanitizeSecretString(err?.message || 'Redis get failed');
+      this.logger.error(`Redis get failed for key ${key}: ${safeMsg}`);
+      throw new Error(safeMsg);
     }
   }
 

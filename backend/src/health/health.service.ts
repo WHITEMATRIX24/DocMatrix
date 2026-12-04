@@ -20,6 +20,7 @@ export interface ReadinessResponse {
     database: 'ok' | 'error';
     redis: ReadinessProbeState;
     storage: ReadinessProbeState;
+    scanner: ReadinessProbeState;
   };
 }
 
@@ -190,6 +191,7 @@ export class HealthService {
         database: dbOutcome.state === 'ok' ? 'ok' : 'error',
         redis: redisOutcome.state,
         storage: storageOutcome.state,
+        scanner: scannerOutcome.state,
       },
     };
   }

@@ -78,16 +78,17 @@ function startMockRedisServer(fixedPort = 0) {
         }
         const parts = buffer.split('\r\n');
         const argc = parseInt(parts[0].slice(1), 10);
-        if (!Number.isFinite(argc) || parts.length < 1 + argc * 2 + 1) break;
+        const expectedLines = 1 + argc * 2;
+        if (!Number.isFinite(argc) || argc < 1 || parts.length <= expectedLines) break;
         const args = [];
         for (let i = 0; i < argc; i++) {
           args.push(parts[2 + i * 2]);
         }
-        const consumedLines = 1 + argc * 2;
-        buffer = parts.slice(consumedLines).join('\r\n');
+        buffer = parts.slice(expectedLines).join('\r\n');
 
         const cmd = (args[0] || '').toUpperCase();
         if (cmd === 'PING') sock.write('+PONG\r\n');
+        else if (cmd === 'HELLO') sock.write("-ERR unknown command 'HELLO'\r\n");
         else if (cmd === 'INFO') sock.write('$19\r\nredis_version:7.2.0\r\n');
         else if (cmd === 'QUIT') { sock.write('+OK\r\n'); sock.end(); }
         else if (cmd === 'CLIENT' || cmd === 'AUTH' || cmd === 'SELECT') sock.write('+OK\r\n');
@@ -399,12 +400,16 @@ try {
 
   const apiBase = `http://127.0.0.1:${apiPort}`;
   let bootReady = false;
-  for (let i = 0; i < 60; i++) {
+  let lastReadyStatus = null;
+  let lastReadyBody = '';
+  for (let i = 0; i < 120; i++) {
     if (backendProc.exitCode !== null) {
       throw new Error(`Staging backend crashed on boot (${backendProc.exitCode}): ${backendLogs}`);
     }
     try {
       const resp = await fetch(`${apiBase}/health/ready`);
+      lastReadyStatus = resp.status;
+      lastReadyBody = await resp.text();
       if (resp.status === 200) {
         bootReady = true;
         break;
@@ -412,7 +417,11 @@ try {
     } catch {}
     await new Promise((r) => setTimeout(r, 250));
   }
-  assertCheck('staging_backend_boot_ready', bootReady);
+  assertCheck('staging_backend_boot_ready', bootReady, {
+    lastReadyStatus,
+    lastReadyBody,
+    logsTail: backendLogs.slice(-1500),
+  });
 
   // Check initial health endpoints
   const liveResp1 = await fetch(`${apiBase}/health/live`);

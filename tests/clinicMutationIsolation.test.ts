@@ -45,6 +45,7 @@ describe('Clinic mutation response isolation', () => {
     const remote = deferred(); vi.spyOn(billingApi, 'createAndIssueInvoice').mockReturnValue(remote.promise);
     const pending = createItemisedInvoice(details) as any;
     const currentUser = JSON.parse(browserSessionStorage.getItem('docmatrix_auth_user')!);
+    browserSessionStorage.setItem('docmatrix_auth_token', 'refreshed-synthetic-token');
     browserSessionStorage.setItem('docmatrix_auth_user', JSON.stringify({ ...currentUser, clinicName: 'Updated display name' }));
     notifyAuthSessionRefreshed(); remote.resolve(invoice);
     await expect(pending).resolves.toMatchObject({ backendId: invoice.id });

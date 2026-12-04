@@ -44,14 +44,7 @@ try {
   await run(
     'scripts/verify-offsite-backup.mjs',
     [resolve('.verification', candidates.at(-1), 'proof.json')],
-    {
-      ...process.env,
-      AWS_ACCESS_KEY_ID: process.env.BACKUP_AWS_ACCESS_KEY_ID,
-      AWS_SECRET_ACCESS_KEY: process.env.BACKUP_AWS_SECRET_ACCESS_KEY,
-      AWS_ENDPOINT_URL_S3: process.env.BACKUP_ENDPOINT_URL || '',
-      S3_BUCKET: process.env.BACKUP_S3_BUCKET,
-      AWS_REGION: process.env.BACKUP_AWS_REGION || process.env.AWS_REGION,
-    },
+    process.env,
   );
 
   const hasPrimaryS3 = Boolean(

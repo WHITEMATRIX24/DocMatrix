@@ -284,6 +284,18 @@ export class PatientsService {
 
   async updatePatient(clinicId: string, id: string, dto: UpdatePatientDto, actor?: AuthenticatedUser) {
     const patient = await this.getPatient(clinicId, id);
+    let parsedDob: Date | undefined;
+    if (dto.dateOfBirth !== undefined) {
+      const trimmedDob = typeof dto.dateOfBirth === 'string' ? dto.dateOfBirth.trim() : '';
+      if (!trimmedDob) {
+        throw new BadRequestException('Invalid dateOfBirth.');
+      }
+      const candidate = new Date(trimmedDob);
+      if (Number.isNaN(candidate.getTime())) {
+        throw new BadRequestException('Invalid dateOfBirth.');
+      }
+      parsedDob = candidate;
+    }
     const medicalChanges =
       dto.medicalSafetyAlerts !== undefined
         ? this.diffMedicalHistory(patient.medicalSafetyAlerts, dto.medicalSafetyAlerts)
@@ -294,7 +306,7 @@ export class PatientsService {
       data: {
         ...(dto.firstName && { firstName: dto.firstName.trim() }),
         ...(dto.lastName && { lastName: dto.lastName.trim() }),
-        ...(dto.dateOfBirth && { dateOfBirth: new Date(dto.dateOfBirth), ...(dto.age === undefined ? { age: null } : {}) }),
+        ...(parsedDob !== undefined && { dateOfBirth: parsedDob, ...(dto.age === undefined ? { age: null } : {}) }),
         ...(dto.age !== undefined && { age: dto.age }),
         ...(dto.gender && { gender: dto.gender }),
         ...(dto.mobile && { mobile: dto.mobile.trim() }),

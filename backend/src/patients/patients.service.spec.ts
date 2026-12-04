@@ -242,5 +242,47 @@ describe('PatientsService - Simple and Straightforward Patient ID Generation', (
         expect.objectContaining({ skip: 20, take: 20 }),
       );
     });
+
+    it('rejects invalid or empty dateOfBirth strings in updatePatient before database writes', async () => {
+      mockPrisma.patient.findFirst.mockResolvedValue({
+        id: 'pat-1',
+        clinicId: 'clinic-1',
+        patientCode: 'PAT-001',
+        firstName: 'Asha',
+        lastName: 'Rao',
+        gender: 'FEMALE',
+        mobile: '9999999999',
+        dateOfBirth: new Date('1995-01-01T00:00:00Z'),
+        age: null,
+        medicalSafetyAlerts: null,
+        createdAt: new Date('2026-10-01T00:00:00Z'),
+        updatedAt: new Date('2026-10-01T00:00:00Z'),
+      });
+      mockPrisma.patient.update.mockResolvedValue({
+        id: 'pat-1',
+        clinicId: 'clinic-1',
+        patientCode: 'PAT-001',
+        firstName: 'Asha',
+        lastName: 'Rao',
+        gender: 'FEMALE',
+        mobile: '9999999999',
+        dateOfBirth: new Date('1900-01-01T00:00:00Z'),
+        age: null,
+        createdAt: new Date('2026-10-01T00:00:00Z'),
+        updatedAt: new Date('2026-10-01T00:00:00Z'),
+      });
+
+      await expect(service.updatePatient('clinic-1', 'pat-1', { dateOfBirth: 'not-a-valid-date' } as any)).rejects.toThrow(
+        /Invalid dateOfBirth/,
+      );
+      await expect(service.updatePatient('clinic-1', 'pat-1', { dateOfBirth: '   ' } as any)).rejects.toThrow(
+        /Invalid dateOfBirth/,
+      );
+      expect(mockPrisma.patient.update).not.toHaveBeenCalled();
+
+      const boundaryRes = await service.updatePatient('clinic-1', 'pat-1', { dateOfBirth: '1900-01-01' });
+      expect(boundaryRes.dateOfBirth).toBe('1900-01-01');
+      expect(mockPrisma.patient.update).toHaveBeenCalledTimes(1);
+    });
   });
 });
