@@ -96,7 +96,7 @@ export const NewPatientPage: React.FC = () => {
     const value = (key: string) => String(values.get(key) || '').trim()
     const enteredDob = value('dateOfBirth') || dob
     // Directly calculate age from DOB if DOB is provided
-    const finalAge = (enteredDob ? computeAgeFromDob(enteredDob) : '') || value('age') || age || '30'
+    const finalAge = (enteredDob ? computeAgeFromDob(enteredDob) : '') || value('age') || age
 
     setSaving(true)
     try {

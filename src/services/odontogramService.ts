@@ -274,6 +274,25 @@ function inferLocalConditionFromProcedure(procedureName: string): string | null 
 
 // ─── API + Local Fallback Operations ─────────────────────────────────────────
 
+const odontogramListeners = new Set<(patientId: string) => void>()
+
+export function subscribeOdontogramChanges(listener: (patientId: string) => void): () => void {
+  odontogramListeners.add(listener)
+  return () => {
+    odontogramListeners.delete(listener)
+  }
+}
+
+function notifyOdontogramChange(patientId: string) {
+  for (const listener of odontogramListeners) {
+    try {
+      listener(patientId)
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
 export async function fetchPatientOdontogram(patientId: string): Promise<PatientOdontogramData> {
   if (isAuthenticatedClinic()) {
     return apiClient.get<PatientOdontogramData>(`/patients/${encodeURIComponent(patientId)}/odontogram`)
@@ -448,10 +467,12 @@ export async function addOdontogramTreatment(
   doctorName = 'Attending Dentist',
 ): Promise<OdontogramTreatmentRecord> {
   if (isAuthenticatedClinic()) {
-    return apiClient.post<OdontogramTreatmentRecord>(
+    const created = await apiClient.post<OdontogramTreatmentRecord>(
       `/patients/${encodeURIComponent(patientId)}/odontogram/treatments`,
       payload,
     )
+    notifyOdontogramChange(patientId)
+    return created
   }
   const now = new Date().toISOString()
   const current = getOrCreateLocalOdontogram(patientId)
@@ -496,6 +517,7 @@ export async function addOdontogramTreatment(
     treatments: [record, ...current.treatments],
     histories: [hist, ...current.histories],
   })
+  notifyOdontogramChange(patientId)
   return record
 }
 
@@ -512,10 +534,12 @@ export async function updateOdontogramTreatment(
   doctorName = 'Attending Dentist',
 ): Promise<OdontogramTreatmentRecord> {
   if (isAuthenticatedClinic()) {
-    return apiClient.patch<OdontogramTreatmentRecord>(
+    const updatedRemote = await apiClient.patch<OdontogramTreatmentRecord>(
       `/patients/${encodeURIComponent(patientId)}/odontogram/treatments/${encodeURIComponent(treatmentId)}`,
       payload,
     )
+    notifyOdontogramChange(patientId)
+    return updatedRemote
   }
   const now = new Date().toISOString()
   const current = getOrCreateLocalOdontogram(patientId)
@@ -588,6 +612,7 @@ export async function updateOdontogramTreatment(
     treatments: current.treatments.map((t) => (t.id === treatmentId ? updated : t)),
     histories: [hist, ...current.histories],
   })
+  notifyOdontogramChange(patientId)
   return updated
 }
 

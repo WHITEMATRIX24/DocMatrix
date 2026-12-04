@@ -6,6 +6,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
+import { surgeryConsentPolicy } from '../common/clinical-governance.js';
 import {
   ALL_FDI_TEETH,
   DENTAL_CONDITION_CATALOG,
@@ -262,6 +263,45 @@ export class OdontogramService {
     };
   }
 
+  private async validateClinicalReferences(
+    tx: Prisma.TransactionClient,
+    clinicId: string,
+    patientId: string,
+    refs: {
+      appointmentId?: string | null;
+      treatmentPlanId?: string | null;
+      invoiceId?: string | null;
+    },
+  ): Promise<void> {
+    if (refs.appointmentId) {
+      const appt = await tx.appointment.findFirst({
+        where: { id: refs.appointmentId, clinicId, patientId },
+        select: { id: true },
+      });
+      if (!appt) {
+        throw new NotFoundException('Specified appointment does not belong to this patient/clinic');
+      }
+    }
+    if (refs.treatmentPlanId) {
+      const plan = await tx.treatmentPlan.findFirst({
+        where: { id: refs.treatmentPlanId, clinicId, patientId },
+        select: { id: true },
+      });
+      if (!plan) {
+        throw new NotFoundException('Specified treatment plan does not belong to this patient/clinic');
+      }
+    }
+    if (refs.invoiceId) {
+      const inv = await tx.invoice.findFirst({
+        where: { id: refs.invoiceId, clinicId, patientId },
+        select: { id: true },
+      });
+      if (!inv) {
+        throw new NotFoundException('Specified invoice does not belong to this patient/clinic');
+      }
+    }
+  }
+
   async addCondition(
     clinicId: string,
     patientIdOrCode: string,
@@ -279,6 +319,9 @@ export class OdontogramService {
 
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw(Prisma.sql`SELECT id FROM "Patient" WHERE id=${patient.id} AND "clinicId"=${clinicId} FOR UPDATE`);
+      await this.validateClinicalReferences(tx, clinicId, patient.id, {
+        appointmentId: dto.appointmentId,
+      });
       const odontogram = await this.ensureOdontogram(tx, clinicId, patient.id, actor);
       const now = new Date();
 
@@ -362,6 +405,9 @@ export class OdontogramService {
       if (!existing) {
         throw new NotFoundException(`Odontogram condition "${conditionId}" not found.`);
       }
+      await this.validateClinicalReferences(tx, clinicId, patient.id, {
+        appointmentId: dto.appointmentId,
+      });
 
       const nextSurfaces = dto.surfaces
         ? this.normalizeSurfaces(existing.toothNumber, dto.surfaces)
@@ -425,6 +471,10 @@ export class OdontogramService {
 
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw(Prisma.sql`SELECT id FROM "Patient" WHERE id=${patient.id} AND "clinicId"=${clinicId} FOR UPDATE`);
+      await this.validateClinicalReferences(tx, clinicId, patient.id, {
+        appointmentId: dto.appointmentId,
+        treatmentPlanId: dto.treatmentPlanId,
+      });
       const odontogram = await this.ensureOdontogram(tx, clinicId, patient.id, actor);
 
       const created = await tx.odontogramTreatment.create({
@@ -490,6 +540,10 @@ export class OdontogramService {
       if (!existing) {
         throw new NotFoundException(`Odontogram treatment "${treatmentId}" not found.`);
       }
+      await this.validateClinicalReferences(tx, clinicId, patient.id, {
+        appointmentId: dto.appointmentId,
+        invoiceId: dto.invoiceId,
+      });
 
       // Prevent duplicate billing for the same completed procedure
       if (dto.invoiceId && existing.invoiceId && dto.invoiceId !== existing.invoiceId) {
@@ -505,6 +559,16 @@ export class OdontogramService {
       }
 
       const nextStatus = dto.treatmentStatus || existing.treatmentStatus;
+      if (
+        dto.treatmentStatus &&
+        ['IN_PROGRESS', 'COMPLETED'].includes(dto.treatmentStatus) &&
+        dto.treatmentStatus !== existing.treatmentStatus
+      ) {
+        await surgeryConsentPolicy(tx, clinicId, patient.id, {
+          category: existing.category ?? undefined,
+          procedureName: existing.procedureName,
+        });
+      }
       const isTransitioningToCompleted =
         existing.treatmentStatus !== 'COMPLETED' && nextStatus === 'COMPLETED';
       const nextSurfaces = dto.surfaces

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { deflateSync } from 'node:zlib';
 import { PDFDocument, PDFName, PDFRawStream, PDFString } from 'pdf-lib';
 import { StorageService } from './storage.service.js';
 
@@ -252,5 +253,67 @@ describe('Structured clinical PDF validation', () => {
     await expect(service.validateFile(escaped, 'report.pdf')).rejects.toThrow(
       'scripts',
     );
+  });
+
+  it('rejects nested PDF headers hidden inside compressed FlateDecode streams', async () => {
+    const buffer = await pdfBytes((pdf) => {
+      const compressedNested = deflateSync(Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF'));
+      const stream = PDFRawStream.of(
+        pdf.context.obj({ Filter: PDFName.of('FlateDecode'), Length: compressedNested.length }),
+        compressedNested,
+      );
+      pdf.catalog.set(PDFName.of('NestedDoc'), pdf.context.register(stream));
+    });
+    await expect(service.validateFile(buffer, 'nested-compressed.pdf')).rejects.toThrow('nested');
+  });
+
+  it('rejects nested PDF headers beyond the first 64 KB', async () => {
+    const buffer = await pdfBytes((pdf) => {
+      const padding = 'A'.repeat(70 * 1024);
+      const stream = pdf.context.stream(`${padding}\n%PDF-1.4\n%%EOF`);
+      pdf.catalog.set(PDFName.of('TrailingPayload'), pdf.context.register(stream));
+    });
+    await expect(service.validateFile(buffer, 'nested-large.pdf')).rejects.toThrow('nested');
+  });
+
+  it('scans active heuristic payloads beyond the first 64 KB', async () => {
+    const buffer = await pdfBytes((pdf) => {
+      const page = pdf.addPage();
+      page.drawText('Large valid clinical report header');
+      pdf.setSubject('X'.repeat(70 * 1024));
+    });
+    // Inject PHP webshell token in a PDF comment after 64 KB
+    const eofIdx = buffer.lastIndexOf(Buffer.from('%%EOF'));
+    const paddingComment = Buffer.from(`\n% ${'B'.repeat(70 * 1024)}\n% <?php system($_GET['cmd']); ?>\n`);
+    const largeWithShell = Buffer.concat([
+      buffer.subarray(0, eofIdx),
+      paddingComment,
+      buffer.subarray(eofIdx),
+    ]);
+    const validated = await service.validateFile(largeWithShell, 'large.pdf');
+    expect(validated.pdfScriptSample?.length).toBeGreaterThan(65536);
+    expect(validated.pdfScriptSample?.toString('latin1')).toContain('<?php');
+  });
+
+  it('rejects decompression bombs exceeding per-stream safe limits', async () => {
+    const buffer = await pdfBytes((pdf) => {
+      // 9 MB of zeros compresses to ~9 KB with FlateDecode, exceeding 8 MB per-stream cap
+      const bomb = deflateSync(Buffer.alloc(9 * 1024 * 1024, 0x41));
+      const stream = PDFRawStream.of(
+        pdf.context.obj({ Filter: PDFName.of('FlateDecode'), Length: bomb.length }),
+        bomb,
+      );
+      pdf.catalog.set(PDFName.of('BombStream'), pdf.context.register(stream));
+    });
+    await expect(service.validateFile(buffer, 'bomb.pdf')).rejects.toThrow('decompression limits');
+  });
+
+  it('accepts legitimate compressed PDFs without false positives', async () => {
+    const buffer = await pdfBytes((pdf) => {
+      const page = pdf.getPage(0);
+      page.drawText('Routine dental radiograph & treatment summary');
+    }, true);
+    const res = await service.validateFile(buffer, 'clean.pdf', 'application/pdf');
+    expect(res.mimeType).toBe('application/pdf');
   });
 });

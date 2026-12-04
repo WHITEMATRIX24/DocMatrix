@@ -37,15 +37,15 @@ const createMemoryStorage = () => {
 }
 
 if (typeof window !== 'undefined') {
-  if (!browserLocalStorage || typeof browserLocalStorage.clear !== 'function') {
+  if (!window.localStorage || typeof window.localStorage.clear !== 'function') {
     const ls = createMemoryStorage()
-    Object.defineProperty(window, 'browserLocalStorage', { value: ls, configurable: true, writable: true })
-    Object.defineProperty(globalThis, 'browserLocalStorage', { value: ls, configurable: true, writable: true })
+    Object.defineProperty(window, 'localStorage', { value: ls, configurable: true, writable: true })
+    Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true, writable: true })
   }
-  if (!browserSessionStorage || typeof browserSessionStorage.clear !== 'function') {
+  if (!window.sessionStorage || typeof window.sessionStorage.clear !== 'function') {
     const ss = createMemoryStorage()
-    Object.defineProperty(window, 'browserSessionStorage', { value: ss, configurable: true, writable: true })
-    Object.defineProperty(globalThis, 'browserSessionStorage', { value: ss, configurable: true, writable: true })
+    Object.defineProperty(window, 'sessionStorage', { value: ss, configurable: true, writable: true })
+    Object.defineProperty(globalThis, 'sessionStorage', { value: ss, configurable: true, writable: true })
   }
 }
 

@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { inflateSync } from 'node:zlib';
 import {
   PDFArray,
   PDFDict,
@@ -13,6 +14,11 @@ import {
   PDFStream,
   PDFString,
 } from 'pdf-lib';
+
+const MAX_PDF_OBJECTS = 20_000;
+const MAX_STREAM_DECOMPRESSED_BYTES = 8 * 1024 * 1024;
+const MAX_TOTAL_DECOMPRESSED_BYTES = 32 * 1024 * 1024;
+const NESTED_PDF_HEADER = /%PDF-[12]\.[0-9]/;
 
 /** Inspect parsed PDF objects, never byte patterns in compressed page/font streams. */
 export async function assertSafePdf(buffer: Buffer): Promise<Buffer> {
@@ -126,15 +132,40 @@ export async function assertSafePdf(buffer: Buffer): Promise<Buffer> {
     };
     // Raw stream contents are byte views into the original Buffer in pdf-lib.
     // Verify those bounds before excluding non-executable data from text heuristics.
-    const scriptSample = Buffer.from(buffer.subarray(0, 65536));
+    const scriptSample = Buffer.from(buffer);
     const pending: PDFObject[] = pdf.context
       .enumerateIndirectObjects()
       .map(([, object]) => object);
     const visited = new Set<PDFObject>();
+    let totalDecompressedBytes = 0;
+
+    const hasFlateFilter = (dict: PDFDict): boolean => {
+      const filter = pdf.context.lookup(dict.get(PDFName.of('Filter')));
+      if (filter instanceof PDFName) return filter.decodeText() === 'FlateDecode';
+      if (filter instanceof PDFArray) {
+        for (let i = 0; i < filter.size(); i++) {
+          const item = pdf.context.lookup(filter.get(i));
+          if (item instanceof PDFName && item.decodeText() === 'FlateDecode') return true;
+        }
+      }
+      return false;
+    };
+
+    const rejectNestedPdf = () => {
+      throw new BadRequestException(
+        'PDFs containing nested or embedded PDF documents are not supported.',
+      );
+    };
+
     while (pending.length) {
       const object = pending.pop()!;
       if (visited.has(object)) continue;
       visited.add(object);
+      if (visited.size > MAX_PDF_OBJECTS) {
+        throw new BadRequestException(
+          'This PDF exceeds safe structural limits and cannot be processed.',
+        );
+      }
       if (object instanceof PDFInvalidObject)
         throw new Error('Invalid PDF object.');
       if (object instanceof PDFName && blocked.has(object.decodeText())) {
@@ -159,11 +190,35 @@ export async function assertSafePdf(buffer: Buffer): Promise<Buffer> {
         ) {
           throw new Error('PDF stream source bounds could not be verified.');
         }
-        scriptSample.fill(
-          32,
-          Math.min(start, scriptSample.length),
-          Math.min(start + contents.byteLength, scriptSample.length),
-        );
+        scriptSample.fill(32, start, start + contents.byteLength);
+
+        if (hasFlateFilter(object.dict)) {
+          let inflated: Buffer;
+          try {
+            inflated = inflateSync(contents, {
+              maxOutputLength: MAX_STREAM_DECOMPRESSED_BYTES,
+            });
+          } catch (inflateErr: any) {
+            if (inflateErr?.code === 'ERR_BUFFER_TOO_LARGE') {
+              throw new BadRequestException(
+                'This PDF exceeds safe decompression limits and cannot be processed.',
+              );
+            }
+            throw new Error('Malformed compressed PDF stream.');
+          }
+          totalDecompressedBytes += inflated.length;
+          if (totalDecompressedBytes > MAX_TOTAL_DECOMPRESSED_BYTES) {
+            throw new BadRequestException(
+              'This PDF exceeds safe decompression limits and cannot be processed.',
+            );
+          }
+          if (NESTED_PDF_HEADER.test(inflated.toString('latin1'))) {
+            rejectNestedPdf();
+          }
+        } else if (NESTED_PDF_HEADER.test(Buffer.from(contents).toString('latin1'))) {
+          rejectNestedPdf();
+        }
+
         pending.push(object.dict);
       }
       if (object instanceof PDFArray)
@@ -224,6 +279,9 @@ export async function assertSafePdf(buffer: Buffer): Promise<Buffer> {
           index = end;
         }
       }
+    }
+    if (NESTED_PDF_HEADER.test(scriptSample.subarray(8).toString('latin1'))) {
+      rejectNestedPdf();
     }
     return scriptSample;
   } catch (error) {

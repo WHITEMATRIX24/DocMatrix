@@ -64,6 +64,7 @@ import { PostTreatmentInstructionsModal } from '@/components/clinical/PostTreatm
 import { TreatmentPlanModal } from '@/components/clinical/TreatmentPlanModal'
 import { TreatmentPlanDetailsModal } from '@/components/clinical/TreatmentPlanDetailsModal'
 import { TreatmentPlanPrintModal } from '@/components/clinical/TreatmentPlanPrintModal'
+import { UnifiedPatientTreatmentPlans } from '@/components/clinical/UnifiedPatientTreatmentPlans'
 import { ConsentDocumentModal } from '@/components/clinical/ConsentDocumentModal'
 import { OdontogramWorkspace } from '@/components/clinical/odontogram/OdontogramWorkspace'
 import {
@@ -2403,165 +2404,16 @@ export const PatientProfilePage: React.FC = () => {
         )}
 
             {clinicalSubTab === 'plans' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }} data-testid="patient-treatment-plans-section">
-            <div className="pat-section-head">
-              <div>
-                <h3>Treatment Plans & Integrated Cost Estimates</h3>
-                <p>Comprehensive multi-stage dental procedures, tooth chart associations, and chairside financial estimates.</p>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <button
-                  type="button"
-                  disabled={!allowed('treatment.write')} onClick={() => setTpModalOpen(true)}
-                  className="pat-btn pat-btn-primary"
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-                >
-                  <Plus size={14} /> New Treatment Plan
-                </button>
-              </div>
-            </div>
-
-            {patientPlans.length > 0 ? (
-              <div className="pat-table-container">
-                <table className="pat-table" aria-label="Patient treatment plans table">
-                  <thead>
-                    <tr>
-                      <th>Plan # & Date</th>
-                      <th>Care Plan & Procedures</th>
-                      <th>Category</th>
-                      <th>Treating Doctor</th>
-                      <th>Total Estimate</th>
-                      <th>Status</th>
-                      <th style={{ textAlign: 'right' }}>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {patientPlans.map((plan) => {
-                      const cost = plan.totalEstimatedCost || plan.cost || 0
-                      const stageCount = plan.stages?.length || 1
-
-                      return (
-                        <tr key={plan.id} className="pat-row">
-                          <td>
-                            <strong style={{ fontFamily: 'monospace', color: 'var(--teal-primary, #008891)' }}>
-                              {plan.planNumber || plan.id}
-                            </strong>
-                            <small style={{ display: 'block', color: 'var(--text-muted, #64748b)', fontSize: '11.5px' }}>
-                              {plan.date} • v{plan.currentVersion || 1}
-                            </small>
-                          </td>
-
-                          <td>
-                            <div
-                              onClick={() => setViewingPlan(plan)}
-                              style={{ cursor: 'pointer' }}
-                              title="Click to view stages and progress"
-                            >
-                              <strong style={{ display: 'block', color: 'var(--text-main, #0f172a)' }}>
-                                {plan.title || plan.procedure}
-                              </strong>
-                              {plan.toothNumber && (
-                                <span style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)' }}>
-                                  Tooth #{plan.toothNumber}
-                                </span>
-                              )}
-                              <small style={{ display: 'block', color: 'var(--teal-primary, #008891)', marginTop: '2px' }}>
-                                {stageCount} stage{stageCount > 1 ? 's' : ''} planned
-                              </small>
-                            </div>
-                          </td>
-
-                          <td>
-                            <span className="pat-badge">{plan.category}</span>
-                          </td>
-
-                          <td>
-                            <span style={{ fontSize: '13px' }}>{plan.doctor}</span>
-                          </td>
-
-                          <td>
-                            <strong style={{ fontSize: '14px', color: 'var(--teal-primary, #008891)' }}>
-                              ₹{cost.toLocaleString('en-IN')}
-                            </strong>
-                          </td>
-
-                          <td>
-                            <span
-                              className="pat-badge"
-                              style={{
-                                background:
-                                  plan.status === 'Accepted'
-                                    ? 'rgba(37, 99, 235, 0.1)'
-                                    : plan.status === 'Completed'
-                                    ? 'rgba(16, 185, 129, 0.1)'
-                                    : plan.status === 'In Progress'
-                                    ? 'rgba(14, 165, 233, 0.1)'
-                                    : plan.status === 'Pending'
-                                    ? 'rgba(245, 158, 11, 0.1)'
-                                    : 'rgba(100, 116, 139, 0.1)',
-                                color:
-                                  plan.status === 'Accepted'
-                                    ? '#2563eb'
-                                    : plan.status === 'Completed'
-                                    ? '#059669'
-                                    : plan.status === 'In Progress'
-                                    ? '#0ea5e9'
-                                    : plan.status === 'Pending'
-                                    ? '#d97706'
-                                    : '#475569',
-                                fontWeight: 600,
-                              }}
-                            >
-                              {plan.status}
-                            </span>
-                          </td>
-
-                          <td style={{ textAlign: 'right' }}>
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                              <button
-                                type="button"
-                                className="pat-action-btn"
-                                onClick={() => setViewingPlan(plan)}
-                                style={{ padding: '4px 8px', fontSize: '12px' }}
-                              >
-                                <Eye size={12} />
-                                <span>Details</span>
-                              </button>
-                              <button
-                                type="button"
-                                className="pat-action-btn"
-                                onClick={() => setPrintingPlan(plan)}
-                                style={{ padding: '4px 8px', fontSize: '12px' }}
-                              >
-                                <Printer size={12} />
-                                <span>Print</span>
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="cn-table-container cn-empty-state">
-                <div className="cn-empty-icon">
-                  <Stethoscope />
-                </div>
-                <h3>No Treatment Plans on Record</h3>
-                <p>No multi-stage dental treatment plans or cost estimates have been authored for this patient yet.</p>
-                <button
-                  type="button"
-                  disabled={!allowed('treatment.write')} onClick={() => setTpModalOpen(true)}
-                  className="cn-btn cn-btn-primary cn-btn-sm"
-                >
-                  <Plus size={13} /> Create First Treatment Plan
-                </button>
-              </div>
-            )}
-          </div>
+          <UnifiedPatientTreatmentPlans
+            patient={patient}
+            patientPlans={patientPlans}
+            patientInvoices={patientInvoices}
+            canWrite={allowed('treatment.write')}
+            onOpenNewPlan={() => setTpModalOpen(true)}
+            onViewPlan={(plan) => setViewingPlan(plan)}
+            onPrintPlan={(plan) => setPrintingPlan(plan)}
+            onOpenOdontogram={() => setTab('odontogram')}
+          />
         )}
           </div>
         )}

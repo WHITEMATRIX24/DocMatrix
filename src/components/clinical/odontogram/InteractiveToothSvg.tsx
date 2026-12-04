@@ -1,5 +1,6 @@
 import React from 'react'
 import {
+  DENTAL_CONDITION_CATALOG,
   getFdiToothName,
   getFdiToothType,
   isAnteriorTooth,
@@ -17,10 +18,18 @@ interface InteractiveToothSvgProps {
   onSelect: (toothNumber: number, multi: boolean) => void
 }
 
+function resolveConditionColor(c: OdontogramConditionRecord): string {
+  if (c.clinicalState === 'PLANNED') return '#f59e0b'
+  if (c.colorHex) return c.colorHex
+  const def = DENTAL_CONDITION_CATALOG.find((d) => d.code === c.conditionCode)
+  return def?.colorHex || '#dc2626'
+}
+
 function getSurfaceColor(
   surfaceCode: string,
   conditions: OdontogramConditionRecord[],
 ): string | null {
+  // 1. Surface-specific conditions take precedence on their affected surfaces
   for (const c of conditions) {
     if (c.status !== 'ACTIVE') continue
     if (['MISSING', 'EXTRACTED', 'UNERUPTED'].includes(c.conditionCode)) continue
@@ -29,7 +38,15 @@ function getSurfaceColor(
       (surfaceCode === 'F' && c.surfaces.includes('B')) ||
       (surfaceCode === 'B' && c.surfaces.includes('F'))
     if (matchesSurface) {
-      return c.colorHex || '#dc2626'
+      return resolveConditionColor(c)
+    }
+  }
+  // 2. Whole-tooth conditions colour the full crown (excluding HEALTHY/IMPLANT which use crown/root styles)
+  for (const c of conditions) {
+    if (c.status !== 'ACTIVE') continue
+    if (['MISSING', 'EXTRACTED', 'UNERUPTED', 'HEALTHY', 'IMPLANT'].includes(c.conditionCode)) continue
+    if (c.surfaces.includes('WHOLE') || c.surfaces.length === 0) {
+      return resolveConditionColor(c)
     }
   }
   return null
@@ -100,6 +117,15 @@ export const InteractiveToothSvg: React.FC<InteractiveToothSvgProps> = ({
   const leftColor = getSurfaceColor(leftSurface, activeConditions)
   const rightColor = getSurfaceColor(rightSurface, activeConditions)
   const centerColor = getSurfaceColor(centerSurface, activeConditions)
+
+  const wholeToothCondition = activeConditions.find(
+    (c) =>
+      !['MISSING', 'EXTRACTED', 'UNERUPTED'].includes(c.conditionCode) &&
+      (c.surfaces.includes('WHOLE') ||
+        c.surfaces.length === 0 ||
+        ['HEALTHY', 'CROWN', 'BRIDGE', 'PROSTHESIS', 'RCT', 'IMPLANT'].includes(c.conditionCode)),
+  )
+  const wholeToothColor = wholeToothCondition ? resolveConditionColor(wholeToothCondition) : null
 
   const crownY = isUpper ? 36 : 7
   const rootY = isUpper ? 5 : 44
@@ -196,6 +222,15 @@ export const InteractiveToothSvg: React.FC<InteractiveToothSvgProps> = ({
             d={crownPath}
             className="odo-crown-path"
             strokeDasharray={isMissingOrExtracted ? '3 2.5' : undefined}
+            style={
+              !isMissingOrExtracted && wholeToothColor
+                ? {
+                    fill: wholeToothColor,
+                    fillOpacity: wholeToothCondition?.conditionCode === 'HEALTHY' ? 0.12 : 0.22,
+                    ...(isSelected ? {} : { stroke: wholeToothColor }),
+                  }
+                : undefined
+            }
           />
 
           {/* Subtle enamel reflection arc */}

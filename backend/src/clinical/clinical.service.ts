@@ -927,13 +927,32 @@ export class ClinicalService {
       throw new BadRequestException(`No active consent-required template found for procedure "${procedureName}".`);
     }
 
+    const appointment = dto.appointmentId
+      ? await db.appointment?.findFirst?.({
+          where: { id: dto.appointmentId, clinicId, patientId: patient.id },
+          include: { doctor: { select: { id: true, fullName: true } } },
+        })
+      : null;
+    if (dto.appointmentId && !appointment) {
+      throw new NotFoundException('Specified appointment does not belong to this patient/clinic');
+    }
+
+    const treatmentPlan = dto.treatmentPlanId
+      ? await db.treatmentPlan?.findFirst?.({
+          where: { id: dto.treatmentPlanId, clinicId, patientId: patient.id },
+        })
+      : null;
+    if (dto.treatmentPlanId && !treatmentPlan) {
+      throw new NotFoundException('Specified treatment plan does not belong to this patient/clinic');
+    }
+
     // Prevent duplicate active consent for the same patient, appointment, and procedure
-    if (dto.appointmentId) {
+    if (appointment) {
       const existing = await db.patientConsent.findFirst({
         where: {
           clinicId,
           patientId: patient.id,
-          appointmentId: dto.appointmentId,
+          appointmentId: appointment.id,
           procedureName: { equals: procedureName, mode: 'insensitive' },
           status: { notIn: ['CANCELLED', 'DECLINED', 'EXPIRED', 'Revoked', 'Declined'] },
         },
@@ -944,15 +963,6 @@ export class ClinicalService {
     }
 
     const clinic = await db.clinic?.findUnique?.({ where: { id: clinicId } });
-    const appointment = dto.appointmentId
-      ? await db.appointment?.findFirst?.({
-          where: { id: dto.appointmentId, clinicId },
-          include: { doctor: { select: { id: true, fullName: true } } },
-        })
-      : null;
-    const treatmentPlan = dto.treatmentPlanId
-      ? await db.treatmentPlan?.findFirst?.({ where: { id: dto.treatmentPlanId, clinicId } })
-      : null;
 
     const snapshot = this.buildConsentSnapshot({
       template,
@@ -974,7 +984,7 @@ export class ClinicalService {
       const payloadForHash = {
         clinicId,
         patientId: patient.id,
-        appointmentId: dto.appointmentId || null,
+        appointmentId: appointment?.id || null,
         procedureName,
         templateId: template.id || null,
         templateVersion: template.version || 1,
@@ -986,8 +996,8 @@ export class ClinicalService {
         data: {
           clinicId,
           patientId: patient.id,
-          appointmentId: dto.appointmentId || null,
-          treatmentPlanId: dto.treatmentPlanId || null,
+          appointmentId: appointment?.id || null,
+          treatmentPlanId: treatmentPlan?.id || null,
           consultationId: dto.consultationId || null,
           doctorId: dto.doctorId || appointment?.doctorId || null,
           doctorName: dto.doctorName || appointment?.doctor?.fullName || null,

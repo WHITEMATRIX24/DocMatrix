@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { OdontogramService } from './odontogram.service.js';
 import {
   ALL_FDI_TEETH,
@@ -16,6 +16,8 @@ describe('Patient-Specific Dental Tooth Chart (OdontogramService)', () => {
   let treatments: any[];
   let histories: any[];
   let periodontals: any[];
+  let clinics: any[];
+  let consents: any[];
 
   const patients = [
     { id: 'pat-a-uuid', clinicId: 'clinic-1', patientCode: 'PAT-A', firstName: 'Aarav', lastName: 'Menon' },
@@ -29,8 +31,43 @@ describe('Patient-Specific Dental Tooth Chart (OdontogramService)', () => {
     treatments = [];
     histories = [];
     periodontals = [];
+    clinics = [{ id: 'clinic-1', clinicalConfig: {} }, { id: 'clinic-2', clinicalConfig: {} }];
+    consents = [];
 
     mockPrisma = {
+      clinic: {
+        findUnique: vi.fn(async ({ where }: any) => clinics.find((c) => c.id === where.id) || null),
+      },
+      patientConsent: {
+        findFirst: vi.fn(async ({ where }: any) => {
+          return (
+            consents.find((c) => {
+              if (c.clinicId !== where.clinicId || c.patientId !== where.patientId) return false;
+              if (where.status?.in && !where.status.in.includes(c.status)) return false;
+              if (where.revokedAt === null && c.revokedAt !== null) return false;
+              if (where.cancelledAt === null && c.cancelledAt !== null) return false;
+              if (where.evidenceHash?.not === null && !c.evidenceHash) return false;
+              if (where.AND && !c.signatureData && !c.patientSignature && !c.guardianSignature) return false;
+              if (where.OR) {
+                const matchesOr = where.OR.some((clause: any) => {
+                  if (clause.consentType?.equals) {
+                    return (c.consentType || '').toLowerCase() === clause.consentType.equals.toLowerCase();
+                  }
+                  if (clause.procedureName?.equals) {
+                    return (c.procedureName || '').toLowerCase() === clause.procedureName.equals.toLowerCase();
+                  }
+                  if (clause.consentText?.contains) {
+                    return (c.consentText || '').toLowerCase().includes(clause.consentText.contains.toLowerCase());
+                  }
+                  return false;
+                });
+                if (!matchesOr) return false;
+              }
+              return true;
+            }) || null
+          );
+        }),
+      },
       patient: {
         findFirst: vi.fn(async ({ where }: any) => {
           return (
@@ -154,6 +191,38 @@ describe('Patient-Specific Dental Tooth Chart (OdontogramService)', () => {
           const rec = { id: `perio-${periodontals.length + 1}`, ...data, recordedAt: new Date() };
           periodontals.push(rec);
           return rec;
+        }),
+      },
+      appointment: {
+        findFirst: vi.fn(async ({ where }: any) => {
+          const records = [
+            { id: 'appt-1', clinicId: 'clinic-1', patientId: 'pat-a-uuid' },
+            { id: 'appt-pat-b', clinicId: 'clinic-1', patientId: 'pat-b-uuid' },
+            { id: 'appt-c2', clinicId: 'clinic-2', patientId: 'pat-other-clinic' },
+          ];
+          return records.find((r) => r.id === where.id && r.clinicId === where.clinicId && r.patientId === where.patientId) || null;
+        }),
+      },
+      treatmentPlan: {
+        findFirst: vi.fn(async ({ where }: any) => {
+          const records = [
+            { id: 'plan-1', clinicId: 'clinic-1', patientId: 'pat-a-uuid' },
+            { id: 'plan-pat-b', clinicId: 'clinic-1', patientId: 'pat-b-uuid' },
+            { id: 'plan-c2', clinicId: 'clinic-2', patientId: 'pat-other-clinic' },
+          ];
+          return records.find((r) => r.id === where.id && r.clinicId === where.clinicId && r.patientId === where.patientId) || null;
+        }),
+      },
+      invoice: {
+        findFirst: vi.fn(async ({ where }: any) => {
+          const records = [
+            { id: 'INV-1', clinicId: 'clinic-1', patientId: 'pat-a-uuid' },
+            { id: 'INV-101', clinicId: 'clinic-1', patientId: 'pat-a-uuid' },
+            { id: 'INV-102', clinicId: 'clinic-1', patientId: 'pat-a-uuid' },
+            { id: 'INV-pat-b', clinicId: 'clinic-1', patientId: 'pat-b-uuid' },
+            { id: 'INV-c2', clinicId: 'clinic-2', patientId: 'pat-other-clinic' },
+          ];
+          return records.find((r) => r.id === where.id && r.clinicId === where.clinicId && r.patientId === where.patientId) || null;
         }),
       },
       $queryRaw: vi.fn(async () => []),
@@ -297,5 +366,258 @@ describe('Patient-Specific Dental Tooth Chart (OdontogramService)', () => {
     const chart = await service.getOdontogram('clinic-1', 'PAT-A');
     expect(chart.periodontal).toHaveLength(1);
     expect(chart.conditions).toHaveLength(0);
+  });
+
+  describe('A05: Surgical consent enforcement on Odontogram treatment transitions', () => {
+    it.each([
+      ['Extraction', 'Surgical'],
+      ['Implant Placement', 'Prosthetic'],
+      ['Odontectomy', 'Surgical'],
+      ['Apicoectomy', 'Endodontic'],
+      ['Gingivectomy', 'Periodontal'],
+    ])('blocks %s from entering IN_PROGRESS or COMPLETED without signed consent', async (procedureName, category) => {
+      const trt = await service.addTreatment('clinic-1', 'PAT-A', {
+        toothNumber: 46,
+        surfaces: ['WHOLE'],
+        procedureName,
+        category,
+        estimatedCost: 2500,
+      });
+
+      await expect(
+        service.updateTreatment('clinic-1', 'PAT-A', trt.id, { treatmentStatus: 'IN_PROGRESS' }),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.updateTreatment('clinic-1', 'PAT-A', trt.id, { treatmentStatus: 'COMPLETED' }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('rejects revoked, cancelled, or foreign-patient/foreign-clinic consents', async () => {
+      const trt = await service.addTreatment('clinic-1', 'PAT-A', {
+        toothNumber: 46,
+        surfaces: ['WHOLE'],
+        procedureName: 'Tooth Extraction',
+        category: 'Surgery',
+        estimatedCost: 1200,
+      });
+
+      // Revoked consent
+      consents.push({
+        clinicId: 'clinic-1',
+        patientId: 'pat-a-uuid',
+        status: 'COMPLETED',
+        revokedAt: new Date(),
+        cancelledAt: null,
+        procedureName: 'Tooth Extraction',
+        evidenceHash: 'hash-1',
+        patientSignature: 'sig-1',
+      });
+      await expect(
+        service.updateTreatment('clinic-1', 'PAT-A', trt.id, { treatmentStatus: 'IN_PROGRESS' }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Cancelled consent
+      consents.length = 0;
+      consents.push({
+        clinicId: 'clinic-1',
+        patientId: 'pat-a-uuid',
+        status: 'COMPLETED',
+        revokedAt: null,
+        cancelledAt: new Date(),
+        procedureName: 'Tooth Extraction',
+        evidenceHash: 'hash-1',
+        patientSignature: 'sig-1',
+      });
+      await expect(
+        service.updateTreatment('clinic-1', 'PAT-A', trt.id, { treatmentStatus: 'COMPLETED' }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Consent belonging to another patient or clinic
+      consents.length = 0;
+      consents.push(
+        {
+          clinicId: 'clinic-1',
+          patientId: 'pat-b-uuid',
+          status: 'COMPLETED',
+          revokedAt: null,
+          cancelledAt: null,
+          procedureName: 'Tooth Extraction',
+          evidenceHash: 'hash-2',
+          patientSignature: 'sig-2',
+        },
+        {
+          clinicId: 'clinic-2',
+          patientId: 'pat-a-uuid',
+          status: 'COMPLETED',
+          revokedAt: null,
+          cancelledAt: null,
+          procedureName: 'Tooth Extraction',
+          evidenceHash: 'hash-3',
+          patientSignature: 'sig-3',
+        },
+      );
+      await expect(
+        service.updateTreatment('clinic-1', 'PAT-A', trt.id, { treatmentStatus: 'IN_PROGRESS' }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('allows IN_PROGRESS and COMPLETED transitions when valid signed consent with evidence exists', async () => {
+      const trt = await service.addTreatment('clinic-1', 'PAT-A', {
+        toothNumber: 46,
+        surfaces: ['WHOLE'],
+        procedureName: 'Dental Implant',
+        category: 'Surgery',
+        estimatedCost: 25000,
+      });
+
+      consents.push({
+        clinicId: 'clinic-1',
+        patientId: 'pat-a-uuid',
+        status: 'PATIENT_SIGNED',
+        revokedAt: null,
+        cancelledAt: null,
+        procedureName: 'Dental Implant',
+        evidenceHash: 'sha256-evidence',
+        patientSignature: 'data:image/png;base64,sig',
+      });
+
+      const inProgress = await service.updateTreatment('clinic-1', 'PAT-A', trt.id, {
+        treatmentStatus: 'IN_PROGRESS',
+      });
+      expect(inProgress.treatmentStatus).toBe('IN_PROGRESS');
+
+      const completed = await service.updateTreatment('clinic-1', 'PAT-A', trt.id, {
+        treatmentStatus: 'COMPLETED',
+      });
+      expect(completed.treatmentStatus).toBe('COMPLETED');
+    });
+
+    it('does not block non-surgical treatments and respects mandatoryConsentForSurgery: false', async () => {
+      const filling = await service.addTreatment('clinic-1', 'PAT-A', {
+        toothNumber: 36,
+        surfaces: ['O'],
+        procedureName: 'Composite Dental Restoration (Filling)',
+        category: 'Restorative',
+        estimatedCost: 1500,
+      });
+      const updatedFilling = await service.updateTreatment('clinic-1', 'PAT-A', filling.id, {
+        treatmentStatus: 'IN_PROGRESS',
+      });
+      expect(updatedFilling.treatmentStatus).toBe('IN_PROGRESS');
+
+      // Opt-out policy in clinic config
+      clinics[0].clinicalConfig = { governancePolicies: { mandatoryConsentForSurgery: false } };
+      const extraction = await service.addTreatment('clinic-1', 'PAT-A', {
+        toothNumber: 48,
+        surfaces: ['WHOLE'],
+        procedureName: 'Surgical Extraction',
+        category: 'Surgery',
+        estimatedCost: 3000,
+      });
+      const completedExtraction = await service.updateTreatment('clinic-1', 'PAT-A', extraction.id, {
+        treatmentStatus: 'COMPLETED',
+      });
+      expect(completedExtraction.treatmentStatus).toBe('COMPLETED');
+    });
+  });
+
+  describe('A04 foreign reference & clinic/patient ownership validation', () => {
+    it('rejects missing, foreign-clinic, and foreign-patient appointmentId in addCondition and updateCondition', async () => {
+      for (const badAppt of ['appt-missing', 'appt-c2', 'appt-pat-b']) {
+        await expect(
+          service.addCondition('clinic-1', 'PAT-A', {
+            toothNumber: 36,
+            surfaces: ['O'],
+            conditionCode: 'CARIES',
+            appointmentId: badAppt,
+          }),
+        ).rejects.toThrow(NotFoundException);
+      }
+
+      const validCond = await service.addCondition('clinic-1', 'PAT-A', {
+        toothNumber: 36,
+        surfaces: ['O'],
+        conditionCode: 'CARIES',
+        appointmentId: 'appt-1',
+      });
+      expect(validCond.appointmentId).toBe('appt-1');
+
+      for (const badAppt of ['appt-missing', 'appt-c2', 'appt-pat-b']) {
+        await expect(
+          service.updateCondition('clinic-1', 'PAT-A', validCond.id, {
+            notes: 'Updated',
+            appointmentId: badAppt,
+          }),
+        ).rejects.toThrow(NotFoundException);
+      }
+
+      const updatedCond = await service.updateCondition('clinic-1', 'PAT-A', validCond.id, {
+        notes: 'Updated with valid appt',
+        appointmentId: 'appt-1',
+      });
+      expect(updatedCond.notes).toBe('Updated with valid appt');
+    });
+
+    it('rejects missing, foreign-clinic, and foreign-patient references in addTreatment and updateTreatment', async () => {
+      for (const badAppt of ['appt-missing', 'appt-c2', 'appt-pat-b']) {
+        await expect(
+          service.addTreatment('clinic-1', 'PAT-A', {
+            toothNumber: 36,
+            surfaces: ['O'],
+            procedureName: 'Composite Dental Restoration (Filling)',
+            appointmentId: badAppt,
+          }),
+        ).rejects.toThrow(NotFoundException);
+      }
+
+      for (const badPlan of ['plan-missing', 'plan-c2', 'plan-pat-b']) {
+        await expect(
+          service.addTreatment('clinic-1', 'PAT-A', {
+            toothNumber: 36,
+            surfaces: ['O'],
+            procedureName: 'Composite Dental Restoration (Filling)',
+            treatmentPlanId: badPlan,
+          }),
+        ).rejects.toThrow(NotFoundException);
+      }
+
+      const planned = await service.addTreatment('clinic-1', 'PAT-A', {
+        toothNumber: 36,
+        surfaces: ['O'],
+        procedureName: 'Composite Dental Restoration (Filling)',
+        appointmentId: 'appt-1',
+        treatmentPlanId: 'plan-1',
+      });
+      expect(planned.appointmentId).toBe('appt-1');
+      expect(planned.treatmentPlanId).toBe('plan-1');
+
+      await service.updateTreatment('clinic-1', 'PAT-A', planned.id, {
+        treatmentStatus: 'COMPLETED',
+      });
+
+      for (const badAppt of ['appt-missing', 'appt-c2', 'appt-pat-b']) {
+        await expect(
+          service.updateTreatment('clinic-1', 'PAT-A', planned.id, {
+            appointmentId: badAppt,
+          }),
+        ).rejects.toThrow(NotFoundException);
+      }
+
+      for (const badInv of ['INV-missing', 'INV-c2', 'INV-pat-b']) {
+        await expect(
+          service.updateTreatment('clinic-1', 'PAT-A', planned.id, {
+            invoiceId: badInv,
+          }),
+        ).rejects.toThrow(NotFoundException);
+      }
+
+      const linked = await service.updateTreatment('clinic-1', 'PAT-A', planned.id, {
+        appointmentId: 'appt-1',
+        invoiceId: 'INV-101',
+      });
+      expect(linked.appointmentId).toBe('appt-1');
+      expect(linked.invoiceId).toBe('INV-101');
+    });
   });
 });

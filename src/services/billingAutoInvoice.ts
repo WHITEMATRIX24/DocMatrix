@@ -65,7 +65,7 @@ const CLINICAL_ALIASES: Array<{ regex: RegExp; query: string }> = [
 export function splitTreatmentProcedures(raw: string): string[] {
   if (!raw || !raw.trim()) return []
   return raw
-    .split(/[,;\n\r]+/)
+    .split(/[,;\n\r+|]+/)
     .map((s) => s.trim())
     .filter((s) => s.length > 0)
 }

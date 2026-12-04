@@ -238,5 +238,113 @@ describe('ClinicalService - Clinical Modules & Multi-Tenant Isolation', () => {
       expect(updated.notes).toBe('Patient opted for extraction instead');
     });
   });
+
+  describe('Consent Generation Ownership Validation', () => {
+    const template = {
+      id: 'tpl-1',
+      clinicId: 'clinic-A',
+      procedureType: 'Surgical Extraction',
+      procedureName: 'Surgical Extraction',
+      category: 'Surgery',
+      consentType: 'Surgical Extraction Consent',
+      version: 1,
+      isActive: true,
+      requiresConsent: true,
+      requiresSignature: true,
+      bodyTemplate: 'Consent for {{procedureName}}',
+    };
+
+    const setupOwnershipMocks = () => {
+      mockPrisma.patient.findFirst.mockResolvedValue({
+        id: 'uuid-pat-1',
+        patientCode: 'pt-1001',
+        clinicId: 'clinic-A',
+        firstName: 'Arjun',
+        lastName: 'Menon',
+      });
+      mockPrisma.clinic = {
+        findUnique: vi.fn().mockResolvedValue({ id: 'clinic-A', name: 'Clinic A' }),
+      };
+      mockPrisma.consentTemplate = {
+        count: vi.fn().mockResolvedValue(1),
+        findMany: vi.fn().mockResolvedValue([template]),
+        findFirst: vi.fn().mockResolvedValue(template),
+      };
+      const appointments = [
+        { id: 'appt-valid', clinicId: 'clinic-A', patientId: 'uuid-pat-1', doctorId: 'doc-1', doctor: { id: 'doc-1', fullName: 'Dr. Arun' } },
+        { id: 'appt-other-patient', clinicId: 'clinic-A', patientId: 'uuid-pat-2' },
+        { id: 'appt-other-clinic', clinicId: 'clinic-B', patientId: 'uuid-pat-1' },
+      ];
+      const plans = [
+        { id: 'plan-valid', clinicId: 'clinic-A', patientId: 'uuid-pat-1', title: 'Extraction Plan' },
+        { id: 'plan-other-patient', clinicId: 'clinic-A', patientId: 'uuid-pat-2' },
+        { id: 'plan-other-clinic', clinicId: 'clinic-B', patientId: 'uuid-pat-1' },
+      ];
+      mockPrisma.appointment = {
+        findFirst: vi.fn(async ({ where }: any) =>
+          appointments.find((a) => a.id === where.id && a.clinicId === where.clinicId && a.patientId === where.patientId) || null,
+        ),
+      };
+      mockPrisma.treatmentPlan = {
+        findFirst: vi.fn(async ({ where }: any) =>
+          plans.find((p) => p.id === where.id && p.clinicId === where.clinicId && p.patientId === where.patientId) || null,
+        ),
+      };
+      mockPrisma.patientConsent.findFirst.mockResolvedValue(null);
+      mockPrisma.patientConsent.create.mockImplementation(async ({ data }: any) => ({
+        id: 'cns-gen-1',
+        ...data,
+        dateRecorded: new Date(),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }));
+    };
+
+    it('rejects missing, foreign-clinic, and foreign-patient appointmentId and treatmentPlanId', async () => {
+      setupOwnershipMocks();
+
+      for (const badAppt of ['appt-missing', 'appt-other-patient', 'appt-other-clinic']) {
+        await expect(
+          service.generateConsentForProcedure('clinic-A', 'pt-1001', {
+            procedureName: 'Surgical Extraction',
+            appointmentId: badAppt,
+          }),
+        ).rejects.toThrow(NotFoundException);
+      }
+
+      for (const badPlan of ['plan-missing', 'plan-other-patient', 'plan-other-clinic']) {
+        await expect(
+          service.generateConsentForProcedure('clinic-A', 'pt-1001', {
+            procedureName: 'Surgical Extraction',
+            treatmentPlanId: badPlan,
+          }),
+        ).rejects.toThrow(NotFoundException);
+      }
+
+      expect(mockPrisma.patientConsent.create).not.toHaveBeenCalled();
+    });
+
+    it('generates consent with validated same-clinic, same-patient appointmentId and treatmentPlanId', async () => {
+      setupOwnershipMocks();
+
+      const result = await service.generateConsentForProcedure('clinic-A', 'pt-1001', {
+        procedureName: 'Surgical Extraction',
+        appointmentId: 'appt-valid',
+        treatmentPlanId: 'plan-valid',
+      });
+
+      expect(result.id).toBe('cns-gen-1');
+      expect(mockPrisma.patientConsent.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            clinicId: 'clinic-A',
+            patientId: 'uuid-pat-1',
+            appointmentId: 'appt-valid',
+            treatmentPlanId: 'plan-valid',
+          }),
+        }),
+      );
+    });
+  });
 });
 

@@ -27,6 +27,7 @@ import {
   getFdiToothName,
   getFdiToothType,
   savePeriodontalEntry,
+  subscribeOdontogramChanges,
   updateOdontogramCondition,
   updateOdontogramTreatment,
   upsertPatientOdontogram,
@@ -159,6 +160,12 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
     setTreatmentNotes('')
     setNotice('')
     void loadChart()
+    return subscribeOdontogramChanges((changedPatientId) => {
+      const target = changedPatientId.toLowerCase()
+      if (target === effectivePatientId.toLowerCase() || target === patient.id.toLowerCase()) {
+        void loadChart()
+      }
+    })
   }, [effectivePatientId])
 
   useEffect(() => {
@@ -352,7 +359,7 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
   }
 
   const handleSendToBilling = async (trt: OdontogramTreatmentRecord) => {
-    if (!canBill) return
+    if (!canBill || saving) return
     if (trt.treatmentStatus !== 'COMPLETED') {
       setError('Only completed procedures can be billed.')
       return
@@ -367,6 +374,7 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
       const inv = await createItemisedInvoice({
         patientId: patient.id,
         appointmentId: trt.appointmentId || appointmentId || undefined,
+        creationKey: `odo-trt-${trt.id}`,
         items: [
           {
             id: `odo-${trt.id}`,
@@ -380,10 +388,11 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
         ],
         notes: `Generated from Odontogram completed procedure on Tooth #${trt.toothNumber}${trt.performedByName || activeDoctor ? ` (${trt.performedByName || activeDoctor})` : ''}.`,
       })
+      const persistedInvoiceId = inv.backendId || inv.id
       await updateOdontogramTreatment(
         effectivePatientId,
         trt.id,
-        { invoiceId: inv.id },
+        { invoiceId: persistedInvoiceId },
         activeDoctor,
       )
       await loadChart()

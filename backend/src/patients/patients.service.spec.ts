@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { ValidationPipe } from '@nestjs/common';
+import { CreatePatientDto } from './dto/create-patient.dto.js';
 import { PatientsService } from './patients.service.js';
 
 describe('PatientsService - Simple and Straightforward Patient ID Generation', () => {
@@ -149,6 +151,104 @@ describe('PatientsService - Simple and Straightforward Patient ID Generation', (
           }),
         }),
       );
+    });
+
+    it('creates a patient without dateOfBirth using age and preserves medical safety answers', async () => {
+      mockPrisma.patient.findMany.mockResolvedValue([]);
+      mockPrisma.patient.create.mockImplementation(({ data }: any) =>
+        Promise.resolve({
+          id: 'uuid-4',
+          ...data,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          appointments: [],
+        }),
+      );
+
+      const alerts = {
+        allergiesAnswer: 'yes',
+        conditionsAnswer: 'no',
+        medicationsAnswer: 'unknown',
+        allergies: 'Penicillin',
+      };
+
+      const result = await service.createPatient('clinic-1', {
+        firstName: 'Kavya',
+        lastName: 'Menon',
+        age: 29,
+        gender: 'FEMALE',
+        mobile: '9876543213',
+        medicalSafetyAlerts: alerts,
+      });
+
+      expect(mockPrisma.patient.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            dateOfBirth: null,
+            age: 29,
+            medicalSafetyAlerts: alerts,
+          }),
+        }),
+      );
+      expect(result.dateOfBirth).toBeNull();
+      expect(result.age).toBe('29');
+      expect(result.medicalSafetyAlerts).toEqual(alerts);
+    });
+  });
+
+  describe('CreatePatientDto ValidationPipe', () => {
+    const pipe = new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      forbidNonWhitelisted: true,
+    });
+
+    it('accepts age without "property age should not exist" when dateOfBirth is omitted', async () => {
+      const dto = await pipe.transform(
+        {
+          firstName: 'Anita',
+          lastName: 'Sharma',
+          age: 28,
+          mobile: '9876543210',
+        },
+        { type: 'body', metatype: CreatePatientDto },
+      );
+      expect(dto.age).toBe(28);
+      expect(dto.dateOfBirth).toBeUndefined();
+    });
+
+    it('accepts dateOfBirth with blank optional fields and medical safety answers', async () => {
+      const dto = await pipe.transform(
+        {
+          firstName: 'Vikram',
+          lastName: 'Rao',
+          dateOfBirth: '1990-06-15',
+          mobile: '9876543214',
+          medicalSafetyAlerts: {
+            allergiesAnswer: 'no',
+            conditionsAnswer: 'unknown',
+            medicationsAnswer: 'yes',
+            medications: 'Metformin',
+          },
+        },
+        { type: 'body', metatype: CreatePatientDto },
+      );
+      expect(dto.dateOfBirth).toBe('1990-06-15');
+      expect(dto.medicalSafetyAlerts?.medicationsAnswer).toBe('yes');
+    });
+
+    it('rejects out-of-range age values', async () => {
+      await expect(
+        pipe.transform(
+          {
+            firstName: 'Test',
+            lastName: 'User',
+            age: 150,
+            mobile: '9876543215',
+          },
+          { type: 'body', metatype: CreatePatientDto },
+        ),
+      ).rejects.toThrow();
     });
   });
 });

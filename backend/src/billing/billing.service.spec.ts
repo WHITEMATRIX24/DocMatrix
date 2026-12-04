@@ -6,7 +6,10 @@ import {
   BadRequestException,
   ConflictException,
   NotFoundException,
+  ValidationPipe,
 } from '@nestjs/common';
+import { CreateAndIssueInvoiceDto } from './dto/issue-invoice.dto.js';
+import { CreateDraftInvoiceDto } from './dto/create-draft-invoice.dto.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
 import {
@@ -1013,6 +1016,60 @@ describe('BillingService & BillingCalculationService', () => {
           items: [{ name: 'Race Condition Procedure', quantity: 1, unitPrice: 900, serviceTariffId: 'tar-race-1' }],
         }),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('accepts creationKey in CreateAndIssueInvoiceDto and CreateDraftInvoiceDto ValidationPipe', async () => {
+      const pipe = new ValidationPipe({ whitelist: true, transform: true, forbidNonWhitelisted: true });
+      const issued = await pipe.transform(
+        {
+          patientId: 'pt-1001',
+          creationKey: 'odo-trt-1',
+          items: [{ name: 'Composite Dental Restoration (Filling) (Tooth #46)', quantity: 1, unitPrice: 1500 }],
+        },
+        { type: 'body', metatype: CreateAndIssueInvoiceDto },
+      );
+      expect(issued.creationKey).toBe('odo-trt-1');
+
+      const draft = await pipe.transform(
+        {
+          patientId: 'pt-1001',
+          creationKey: 'draft-key-1',
+          items: [{ name: 'Consultation', quantity: 1, unitPrice: 500 }],
+        },
+        { type: 'body', metatype: CreateDraftInvoiceDto },
+      );
+      expect(draft.creationKey).toBe('draft-key-1');
+    });
+
+    it('replays existing invoice on matching creationKey and rejects conflicting payload reuse', async () => {
+      const dto = {
+        patientId: 'pt-1001',
+        creationKey: 'odo-trt-46',
+        items: [{ name: 'Composite Filling', quantity: 1, unitPrice: 1500 }],
+      };
+      const existingInv = {
+        id: 'inv-uuid-1',
+        invoiceNumber: 'INV-2026-0001',
+        patientId: mockPatient.id,
+        creationKey: 'odo-trt-46',
+        creationFingerprint: (billingService as any).creationFingerprint(dto, mockPatient.id, 'ISSUED'),
+        items: [],
+        payments: [],
+      };
+      prisma.invoice.findUnique.mockResolvedValueOnce(existingInv);
+
+      const replayed = await billingService.createAndIssueInvoice(mockClinicId, mockStaffUser, dto);
+      expect(replayed.id).toBe('inv-uuid-1');
+      expect(prisma.invoice.create).not.toHaveBeenCalled();
+
+      prisma.invoice.findUnique.mockResolvedValueOnce(existingInv);
+      await expect(
+        billingService.createAndIssueInvoice(mockClinicId, mockStaffUser, {
+          patientId: 'pt-1001',
+          creationKey: 'odo-trt-46',
+          items: [{ name: 'Composite Filling', quantity: 1, unitPrice: 9999 }],
+        }),
+      ).rejects.toThrow(ConflictException);
     });
   });
 });
