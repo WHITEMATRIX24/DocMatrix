@@ -8,6 +8,7 @@ import {
   getCurrentUser,
   getRememberedEmail
 } from '@/services/authService'
+import { getSafeNextPath } from '@/services/authSession'
 import PasswordInput from '@/components/PasswordInput'
 import AuthBanner from '@/components/AuthBanner'
 import Spinner from '@/components/Spinner'
@@ -64,9 +65,10 @@ export default function Login({ onLoginSuccess }) {
   useEffect(() => {
     const user = getCurrentUser()
     if (isAuthenticated() && !user?.isPlatformAdmin) {
-      navigate('/dashboard', { replace: true })
+      const params = new URLSearchParams(location.search)
+      navigate(getSafeNextPath(params.get('next')), { replace: true })
     }
-  }, [navigate])
+  }, [location.search, navigate])
 
   // Pre-fill remembered email (Requirement 6)
   useEffect(() => {
@@ -115,7 +117,7 @@ export default function Login({ onLoginSuccess }) {
     }
     if (user.accountSetupRequired) { navigate('/account-security', { replace: true }); return; }
     const params = new URLSearchParams(location.search)
-    const next = params.get('next') || '/dashboard'
+    const next = getSafeNextPath(params.get('next'))
     navigate(next, { replace: true })
   }
 

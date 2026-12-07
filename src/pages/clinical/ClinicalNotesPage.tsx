@@ -62,6 +62,11 @@ export const ClinicalNotesPage: React.FC = () => {
   const [finalizingId, setFinalizingId] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  const activeViewingNote = useMemo(() => {
+    if (!viewingNote) return null;
+    return clinicalNotes.find((n) => n.id === viewingNote.id) || viewingNote;
+  }, [clinicalNotes, viewingNote]);
+
   const handleRefresh = async () => {
     setRefreshing(true);
     await refreshClinicalNotes();
@@ -356,6 +361,18 @@ export const ClinicalNotesPage: React.FC = () => {
                         <small style={{ display: 'block', color: 'var(--text-muted, #64748b)' }}>
                           {dateStr}
                         </small>
+                        {note.appointmentId ? (
+                          <Link
+                            to={`/appointments/${note.appointmentId}`}
+                            style={{ display: 'block', marginTop: '2px', color: 'var(--teal-primary, #0f766e)', fontSize: '11px', textDecoration: 'none' }}
+                          >
+                            Linked Appt: {note.appointment?.startTime ? note.appointment.startTime.slice(0, 10) : note.appointment?.date || 'Scheduled'}
+                          </Link>
+                        ) : (
+                          <small style={{ display: 'block', marginTop: '2px', color: 'var(--text-muted, #94a3b8)', fontSize: '11px' }}>
+                            Unlinked Note
+                          </small>
+                        )}
                       </td>
 
                       <td className="cn-cell-patient">
@@ -514,9 +531,9 @@ export const ClinicalNotesPage: React.FC = () => {
       )}
 
       {/* View Details Modal */}
-      {viewingNote && (
+      {activeViewingNote && (
         <ClinicalNoteDetailsModal
-          note={viewingNote}
+          note={activeViewingNote}
           onClose={() => setViewingNote(null)}
           onEdit={(n) => {
             setViewingNote(null);

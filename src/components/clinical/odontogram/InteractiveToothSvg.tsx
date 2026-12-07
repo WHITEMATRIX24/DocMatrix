@@ -92,7 +92,8 @@ export const InteractiveToothSvg: React.FC<InteractiveToothSvgProps> = ({
   const topSurface = isUpper ? (anterior ? 'F' : 'B') : 'L'
   const bottomSurface = isUpper ? 'L' : (anterior ? 'F' : 'B')
   const centerSurface = anterior ? 'I' : 'O'
-  const leftSurface = toothNumber % 20 < 10 ? 'D' : 'M'
+  const quadrant = Math.floor(toothNumber / 10)
+  const leftSurface = [1, 4, 5, 8].includes(quadrant) ? 'D' : 'M'
   const rightSurface = leftSurface === 'D' ? 'M' : 'D'
 
   const topColor = getSurfaceColor(topSurface, activeConditions)

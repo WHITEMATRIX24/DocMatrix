@@ -1,4 +1,24 @@
 import { ForbiddenException } from '@nestjs/common';
+import { matchDefaultConsentTemplate } from '../clinical/consent-templates.catalog.js';
+
+const SURGICAL_PROCEDURE_PATTERN =
+  /\b(oral\s*surgery|implantology|surgical\s+extraction|surgical|surgery|extract|extraction|wisdom\s+tooth|third\s+molar|implant|odontectomy|apicoectomy|gingivectomy|bone\s*graft(?:ing)?|socket\s*preservation|ridge\s*augmentation|sinus\s*lift|sinus\s*augmentation|flap\s*surgery|crown\s*lengthening|frenectomy|biopsy|alveoloplasty|cyst)\b/i;
+
+export function isSurgicalProcedure(procedure: {
+  category?: string | null;
+  procedureName?: string | null;
+  procedureCode?: string | null;
+}): boolean {
+  const combined = `${procedure.category || ''} ${procedure.procedureName || ''}`.trim();
+  if (SURGICAL_PROCEDURE_PATTERN.test(combined)) return true;
+
+  const tpl = matchDefaultConsentTemplate(procedure.procedureName) ||
+    (procedure.procedureCode ? matchDefaultConsentTemplate(procedure.procedureCode) : null);
+  if (tpl && (tpl.procedureCategory === 'Oral Surgery' || /surgery|implant/i.test(tpl.procedureType))) {
+    return true;
+  }
+  return false;
+}
 
 export async function prescriptionPolicy(db: any, clinicId: string, userId: string, sessionId: string | undefined, diagnosis: string) {
   const clinic = await db.clinic.findUnique({ where: { id: clinicId }, select: { clinicalConfig: true } });
@@ -10,35 +30,101 @@ export async function prescriptionPolicy(db: any, clinicId: string, userId: stri
   }
 }
 
-export async function surgeryConsentPolicy(db: any, clinicId: string, patientId: string, procedure: { category?: string; procedureName?: string }) {
+export async function surgeryConsentPolicy(
+  db: any,
+  clinicId: string,
+  patientId: string,
+  procedure: {
+    category?: string | null;
+    procedureName?: string | null;
+    procedureCode?: string | null;
+    treatmentPlanId?: string | null;
+  },
+  phase: 'IN_PROGRESS' | 'COMPLETED' = 'IN_PROGRESS',
+) {
+  if (!isSurgicalProcedure(procedure)) return;
+
   const clinic = await db.clinic.findUnique({ where: { id: clinicId }, select: { clinicalConfig: true } });
-  if (!/surg|extract|implant|odontectomy|apicoectomy|gingivectomy/i.test(`${procedure.category || ''} ${procedure.procedureName || ''}`)) return;
   if (clinic?.clinicalConfig?.governancePolicies?.mandatoryConsentForSurgery === false) return;
-  // Catalogue categories identify surgery; names provide a conservative fallback for legacy entries.
-  if (!/surg|extract|implant|odontectomy|apicoectomy|gingivectomy/i.test(`${procedure.category || ''} ${procedure.procedureName || ''}`)) return;
-  const consent = await db.patientConsent.findFirst({
-    where: {
-      clinicId,
-      patientId,
-      status: { in: ['Signed', 'PATIENT_SIGNED', 'DENTIST_VERIFIED', 'COMPLETED'] },
-      revokedAt: null,
-      cancelledAt: null,
-      OR: [
-        { consentType: { equals: procedure.procedureName || '__missing__', mode: 'insensitive' } },
-        { procedureName: { equals: procedure.procedureName || '__missing__', mode: 'insensitive' } },
-        { consentText: { contains: procedure.procedureName || '__missing__', mode: 'insensitive' } },
-      ],
-      evidenceHash: { not: null },
-      AND: [
-        {
-          OR: [
-            { signatureData: { not: null } },
-            { patientSignature: { not: null } },
-            { guardianSignature: { not: null } },
-          ],
-        },
-      ],
-    },
-  });
-  if (!consent) throw new ForbiddenException('A signed consent with preserved evidence is required before starting surgery.');
+
+  const rawName = (procedure.procedureName || '').trim();
+  const tpl =
+    matchDefaultConsentTemplate(rawName) ||
+    (procedure.procedureCode ? matchDefaultConsentTemplate(procedure.procedureCode) : null);
+
+  const candidateExactValues = Array.from(
+    new Set(
+      [
+        rawName,
+        tpl?.procedureType,
+        tpl?.title,
+        ...(tpl?.aliases || []),
+      ]
+        .map((v) => (v || '').trim())
+        .filter(Boolean),
+    ),
+  );
+
+  const procedureMatchers: any[] = [];
+  for (const val of candidateExactValues) {
+    procedureMatchers.push({ consentType: { equals: val, mode: 'insensitive' } });
+    procedureMatchers.push({ procedureName: { equals: val, mode: 'insensitive' } });
+  }
+  if (rawName) {
+    procedureMatchers.push({ consentText: { contains: rawName, mode: 'insensitive' } });
+  }
+  if (tpl?.procedureType) {
+    procedureMatchers.push({ consentText: { contains: tpl.procedureType, mode: 'insensitive' } });
+  }
+  if (procedureMatchers.length === 0) {
+    procedureMatchers.push({ consentType: { equals: '__missing__', mode: 'insensitive' } });
+  }
+
+  const now = new Date();
+  const where: Record<string, any> = {
+    clinicId,
+    patientId,
+    status: { in: ['Signed', 'PATIENT_SIGNED', 'DENTIST_VERIFIED', 'COMPLETED'] },
+    revokedAt: null,
+    cancelledAt: null,
+    declinedAt: null,
+    evidenceHash: { not: null },
+    AND: [
+      {
+        OR: [
+          { expiresAt: null },
+          { expiresAt: { gt: now } },
+        ],
+      },
+      {
+        OR: [
+          { signatureData: { not: null } },
+          { patientSignature: { not: null } },
+          { guardianSignature: { not: null } },
+        ],
+      },
+      {
+        OR: procedureMatchers,
+      },
+      ...(procedure.treatmentPlanId
+        ? [
+            {
+              OR: [
+                { treatmentPlanId: null },
+                { treatmentPlanId: procedure.treatmentPlanId },
+              ],
+            },
+          ]
+        : []),
+    ],
+  };
+
+  const consent = await db.patientConsent.findFirst({ where });
+  if (!consent) {
+    const label = rawName || procedure.category || 'surgical procedure';
+    const actionVerb = phase === 'COMPLETED' ? 'completing' : 'starting';
+    throw new ForbiddenException(
+      `A valid, non-expired signed consent with preserved evidence is required before ${actionVerb} surgery (${label}).`,
+    );
+  }
 }

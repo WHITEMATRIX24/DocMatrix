@@ -2,6 +2,7 @@ import {
   IsArray,
   IsBoolean,
   IsDateString,
+  IsDefined,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -277,16 +278,16 @@ export class UpdateOdontogramTreatmentDto {
 }
 
 export class SavePeriodontalEntryDto {
-  @IsInt()
+  @IsInt({ message: 'toothNumber must be a valid FDI integer tooth number.' })
   @IsIn(ALL_FDI_TEETH, { message: 'Invalid FDI tooth number.' })
   toothNumber!: number;
 
-  @IsObject()
-  @IsOptional()
+  @IsDefined({ message: 'pocketDepths measurements are required.' })
+  @IsObject({ message: 'pocketDepths must be an object mapping periodontal sites to mm values.' })
   @IsPeriodontalSiteMap(0, 20)
-  pocketDepths?: Record<string, number>;
+  pocketDepths!: Record<string, number>;
 
-  @IsObject()
+  @IsObject({ message: 'gingivalMargins must be an object mapping periodontal sites to mm values.' })
   @IsOptional()
   @IsPeriodontalSiteMap(-15, 15)
   gingivalMargins?: Record<string, number>;

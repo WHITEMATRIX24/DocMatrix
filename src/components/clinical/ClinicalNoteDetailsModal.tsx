@@ -418,10 +418,10 @@ export const ClinicalNoteDetailsModal: React.FC<ClinicalNoteDetailsModalProps> =
               <div className="cn-addenda-container">
                 {note.addenda && note.addenda.length > 0 ? (
                   note.addenda.map((addendum, idx) => (
-                    <div key={addendum.id || idx} className="cn-addendum-item">
+                    <div key={addendum.id || idx} className="cn-addendum-item" data-testid={`clinical-note-addendum-${idx}`}>
                       <div className="cn-addendum-head">
                         <span>
-                          <strong>{addendum.doctorName || 'Doctor'}</strong> · Addendum #{idx + 1}
+                          <strong>{addendum.authorName || addendum.doctorName || 'Doctor'}</strong> · Addendum #{idx + 1}
                         </span>
                         <span>{new Date(addendum.createdAt).toLocaleString()}</span>
                       </div>

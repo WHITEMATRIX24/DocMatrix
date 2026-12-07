@@ -9,6 +9,8 @@ import { billingApi, toFrontendStatus, toFrontendMode, toBackendMode, type Backe
 import { getAuthSessionVersion } from './authSession'
 import { canRescheduleAppointment, canTransitionAppointment, clinicHours, getClinicNow, setAppointmentScheduleConfig } from './appointmentPolicy'
 import {
+  inspectSurgicalConsentForProcedure,
+  isSurgicalProcedureClient,
   matchFrontendConsentTemplate,
   type ConsentSnapshot,
   type ConsentWorkflowStatus,
@@ -110,7 +112,10 @@ export interface AppointmentRecord {
 export interface ClinicalNoteAddendumRecord {
   id: string
   noteId: string
+  clinicalNoteId?: string
   content: string
+  authorId?: string
+  authorName?: string
   doctorId?: string
   doctorName?: string
   createdAt: string
@@ -341,6 +346,7 @@ export interface TreatmentPlanRecord {
   clinicId?: string
   planNumber?: string
   patientId: string
+  patientUuid?: string
   title?: string
   procedure: string
   category: string
@@ -2039,6 +2045,209 @@ export const fetchPatientAppointments = async (patientId: string): Promise<Appoi
   );
 };
 
+const sanitizeTreatmentStagesForDto = (
+  stages: {
+    stageNumber: number;
+    name: string;
+    targetDate?: string;
+    items: {
+      procedureCode?: string;
+      procedureName: string;
+      category: string;
+      toothNumber?: string;
+      surface?: string;
+      quantity?: number;
+      unitFee: number;
+      discount?: number;
+      notes?: string;
+    }[];
+  }[] = [],
+) =>
+  stages.map((st, idx) => ({
+    stageNumber: Number(st.stageNumber) > 0 ? Number(st.stageNumber) : idx + 1,
+    name: String(st.name || '').trim(),
+    ...(st.targetDate ? { targetDate: String(st.targetDate).slice(0, 10) } : {}),
+    items: (Array.isArray(st.items) ? st.items : []).map((it) => ({
+      ...(it.procedureCode ? { procedureCode: String(it.procedureCode).trim() } : {}),
+      procedureName: String(it.procedureName || '').trim(),
+      category: String(it.category || 'General').trim(),
+      ...(it.toothNumber ? { toothNumber: String(it.toothNumber).trim() } : {}),
+      ...(it.surface ? { surface: String(it.surface).trim() } : {}),
+      quantity: Number(it.quantity) > 0 ? Number(it.quantity) : 1,
+      unitFee: Number(it.unitFee) >= 0 ? Number(it.unitFee) : 0,
+      ...(it.discount !== undefined && it.discount !== null ? { discount: Math.max(0, Number(it.discount) || 0) } : {}),
+      ...(it.notes ? { notes: String(it.notes).trim() } : {}),
+    })),
+  }));
+
+const validateTreatmentPlanClientStages = (
+  title: string | undefined,
+  stages: { stageNumber?: number; name?: string; items?: any[] }[] | undefined,
+  requireTitle = true,
+) => {
+  if (requireTitle && (!title || !title.trim())) {
+    throw new Error('Treatment plan title is required.');
+  }
+  if (!Array.isArray(stages) || stages.length === 0) {
+    throw new Error('At least one stage with one procedure is required.');
+  }
+  const seenStageNumbers = new Set<number>();
+  for (const [idx, st] of stages.entries()) {
+    const stageNum =
+      st.stageNumber !== undefined && st.stageNumber !== null
+        ? Number(st.stageNumber)
+        : idx + 1;
+    if (!Number.isFinite(stageNum) || stageNum < 1) {
+      throw new Error('Stage number must be a positive integer.');
+    }
+    if (seenStageNumbers.has(stageNum)) {
+      throw new Error(`Duplicate stage number (${stageNum}) is not allowed in the same treatment plan.`);
+    }
+    seenStageNumbers.add(stageNum);
+    if (!st.name || !String(st.name).trim()) {
+      throw new Error(`Stage ${stageNum} must have a valid name.`);
+    }
+    if (!Array.isArray(st.items) || st.items.length === 0) {
+      throw new Error(`Stage "${String(st.name).trim()}" must contain at least one procedure.`);
+    }
+    const seenProcedures = new Set<string>();
+    for (const it of st.items) {
+      const procName = String(it.procedureName || '').trim();
+      if (!procName) {
+        throw new Error(`Every procedure in stage "${String(st.name).trim()}" must have a procedure name.`);
+      }
+      if (it.category !== undefined && it.category !== null && !String(it.category).trim()) {
+        throw new Error(`Procedure "${procName}" must have a clinical category.`);
+      }
+      const tooth = String(it.toothNumber || '').trim().toLowerCase();
+      const surface = String(it.surface || '').trim().toLowerCase();
+      const dupKey = `${procName.toLowerCase()}::${tooth}::${surface}`;
+      if (seenProcedures.has(dupKey)) {
+        throw new Error(
+          `Duplicate procedure "${procName}"${tooth ? ` on tooth #${it.toothNumber}` : ''} in stage "${String(st.name).trim()}".`,
+        );
+      }
+      seenProcedures.add(dupKey);
+    }
+  }
+};
+
+export const mapRemoteTreatmentPlan = (
+  tp: any,
+  mappedAppts: AppointmentRecord[] = appointmentsState,
+): TreatmentPlanRecord => {
+  let s: TreatmentPlanRecord['status'] = 'Proposed';
+  if (tp.status === 'ACCEPTED') s = 'Accepted';
+  else if (tp.status === 'IN_PROGRESS') s = 'In Progress';
+  else if (tp.status === 'COMPLETED') s = 'Completed';
+  else if (tp.status === 'PENDING') s = 'Pending';
+  else if (tp.status === 'REJECTED') s = 'Rejected';
+  else if (tp.status === 'CANCELLED') s = 'Cancelled';
+
+  const stages: TreatmentPlanStageRecord[] = Array.isArray(tp.stages)
+    ? tp.stages.map((st: any) => ({
+      id: st.id,
+      treatmentPlanId: st.treatmentPlanId || tp.id,
+      stageNumber: st.stageNumber,
+      name: st.name,
+      status: st.status || 'PLANNED',
+      targetDate: st.targetDate ? String(st.targetDate).slice(0, 10) : undefined,
+      estimatedCost: Number(st.estimatedCost) || 0,
+      items: Array.isArray(st.items)
+        ? st.items.map((it: any) => ({
+          id: it.id,
+          stageId: it.stageId || st.id,
+          procedureCode: it.procedureCode,
+          procedureName: it.procedureName,
+          category: it.category,
+          toothNumber: it.toothNumber,
+          surface: it.surface,
+          quantity: it.quantity || 1,
+          unitFee: Number(it.unitFee) || 0,
+          discount: Number(it.discount) || 0,
+          netFee: Number(it.netFee) || 0,
+          status: it.status || 'PENDING',
+          notes: it.notes,
+        }))
+        : [],
+    }))
+    : [];
+
+  const estimateRevisions: TreatmentEstimateRevisionRecord[] = Array.isArray(tp.estimateRevisions)
+    ? tp.estimateRevisions.map((rev: any) => ({
+      id: rev.id,
+      treatmentPlanId: rev.treatmentPlanId,
+      versionNumber: rev.versionNumber,
+      revisionReason: rev.revisionReason,
+      subtotal: Number(rev.subtotal) || 0,
+      discount: Number(rev.discount) || 0,
+      tax: Number(rev.tax) || 0,
+      totalEstimatedCost: Number(rev.totalEstimatedCost) || 0,
+      status: rev.status,
+      acceptedAt: rev.acceptedAt,
+      acceptedByName: rev.acceptedByName,
+      acceptanceMethod: rev.acceptanceMethod,
+      isStaffRecorded: rev.isStaffRecorded,
+      createdByName: rev.createdByName,
+      createdAt: rev.createdAt,
+      itemsSnapshot: rev.itemsSnapshot,
+    }))
+    : [];
+
+  const primaryItem = stages[0]?.items[0];
+  const cost = Number(tp.totalEstimatedCost) || Number(tp.subtotal) || 0;
+  const linkedAppt = tp.appointmentId
+    ? mappedAppts.find((a) => a.id === tp.appointmentId || a.backendId === tp.appointmentId)
+    : undefined;
+  const resolvedDoctorName = isClinicalDoctorName(tp.doctorName)
+    ? tp.doctorName.trim()
+    : (linkedAppt && isClinicalDoctorName(linkedAppt.doctor))
+      ? linkedAppt.doctor
+      : resolvePlanDoctor(
+          tp.doctorName,
+          tp.patientId,
+          tp.patient?.patientCode,
+          `${primaryItem?.category || ''} ${primaryItem?.procedureName || ''} ${tp.title || ''}`,
+          mappedAppts
+        );
+
+  return {
+    id: tp.id,
+    billingContextOnly: tp.billingContextOnly === true,
+    backendId: tp.id,
+    clinicId: tp.clinicId,
+    planNumber: tp.planNumber || tp.id,
+    patientId: tp.patient?.patientCode || tp.patientId,
+    patientUuid: tp.patientId,
+    title: tp.title || primaryItem?.procedureName || 'Dental Care Plan',
+    procedure: tp.title || primaryItem?.procedureName || 'Comprehensive Care Plan',
+    category: primaryItem?.category || 'General',
+    toothNumber: primaryItem?.toothNumber || '',
+    status: s,
+    cost,
+    doctor: resolvedDoctorName,
+    doctorId: tp.doctorId,
+    notes: tp.notes || '',
+    date: tp.createdAt ? String(tp.createdAt).slice(0, 10) : getTodayDateStr(),
+    subtotal: Number(tp.subtotal) || cost,
+    discount: Number(tp.discount) || 0,
+    tax: Number(tp.tax) || 0,
+    totalEstimatedCost: cost,
+    currentVersion: tp.currentVersion || 1,
+    acceptedVersion: tp.acceptedVersion,
+    patientAcceptedAt: tp.patientAcceptedAt,
+    patientAcceptedByName: tp.patientAcceptedByName,
+    acceptanceMethod: tp.acceptanceMethod,
+    isStaffRecorded: tp.isStaffRecorded,
+    rejectionReason: tp.rejectionReason,
+    origin: tp.origin,
+    stages,
+    estimateRevisions,
+    history: Array.isArray(tp.histories) ? tp.histories : (Array.isArray(tp.history) ? tp.history : []),
+    patient: tp.patient,
+  };
+};
+
 /**
  * Synchronize local clinic store with DocMatrix NestJS/PostgreSQL backend.
  * Overwrites with authoritative database records; never appends mock data.
@@ -2232,192 +2441,16 @@ export const syncWithBackend = async (): Promise<void> => {
       : [];
 
     const mappedClinicalNotes: ClinicalNoteRecord[] = Array.isArray(remoteClinicalNotes)
-      ? remoteClinicalNotes.map((n: any) => ({
-        id: n.id,
-        clinicId: n.clinicId,
-        patientId: n.patient?.patientCode || n.patientId,
-        appointmentId: n.appointmentId,
-        doctorId: n.doctorId,
-        noteNumber: n.noteNumber,
-        consultationDate: n.consultationDate,
-        consultationType: n.consultationType,
-        status: n.status,
-        finalizedAt: n.finalizedAt,
-        finalizedById: n.finalizedById,
-        finalizedByName: n.finalizedByName,
-        doctorName: n.doctor?.fullName || n.finalizedByName || 'Attending Doctor',
-        chiefComplaint: n.chiefComplaint,
-        symptoms: n.symptoms,
-        symptomDuration: n.symptomDuration,
-        painSeverity: n.painSeverity,
-        historyNotes: n.historyNotes,
-        extraoralFindings: n.extraoralFindings,
-        intraoralFindings: n.intraoralFindings,
-        toothSpecificFindings: n.toothSpecificFindings,
-        periodontalFindings: n.periodontalFindings,
-        examinationNotes: n.examinationNotes,
-        primaryDiagnosis: n.primaryDiagnosis,
-        additionalDiagnoses: n.additionalDiagnoses,
-        diagnosisNotes: n.diagnosisNotes,
-        treatmentPerformed: n.treatmentPerformed,
-        treatmentToothNumber: n.treatmentToothNumber,
-        treatmentDescription: n.treatmentDescription,
-        materialsUsed: n.materialsUsed,
-        treatmentOutcome: n.treatmentOutcome,
-        treatmentRecommendations: n.treatmentRecommendations,
-        referralNotes: n.referralNotes,
-        followUpRequired: n.followUpRequired,
-        followUpDate: n.followUpDate,
-        followUpInstructions: n.followUpInstructions,
-        patientAdvice: n.patientAdvice,
-        addenda: Array.isArray(n.addenda) ? n.addenda : [],
-        visitDate: n.consultationDate ? n.consultationDate.slice(0, 10) : (n.createdAt ? n.createdAt.slice(0, 10) : getTodayDateStr()),
-        complaint: n.chiefComplaint || '',
-        findings: n.examinationNotes || n.intraoralFindings || '',
-        plan: n.treatmentRecommendations || n.treatmentPerformed || '',
-        patient: n.patient
-          ? {
-            id: n.patient.id,
-            patientCode: n.patient.patientCode,
-            firstName: n.patient.firstName,
-            lastName: n.patient.lastName,
-            gender: n.patient.gender,
-            dateOfBirth: n.patient.dateOfBirth,
-            mobile: n.patient.mobile,
-            medicalSafetyAlerts: Array.isArray(n.patient.medicalSafetyAlerts)
-              ? n.patient.medicalSafetyAlerts
-              : [],
-          }
-          : undefined,
-        doctor: n.doctor
-          ? {
-            id: n.doctor.id,
-            fullName: n.doctor.fullName,
-            email: n.doctor.email,
-            role: n.doctor.role,
-          }
-          : undefined,
-        appointment: n.appointment || undefined,
-        createdAt: n.createdAt || new Date().toISOString(),
-        updatedAt: n.updatedAt,
-      }))
+      ? remoteClinicalNotes.map(mapRemoteClinicalNote)
       : [];
 
     const rawPlansList = Array.isArray(remoteTreatmentPlans)
       ? remoteTreatmentPlans
       : (Array.isArray(remoteTreatmentPlans?.items) ? remoteTreatmentPlans.items : []);
 
-    const mappedTreatmentPlans: TreatmentPlanRecord[] = rawPlansList.map((tp: any) => {
-      let s: TreatmentPlanRecord['status'] = 'Proposed';
-      if (tp.status === 'ACCEPTED') s = 'Accepted';
-      else if (tp.status === 'IN_PROGRESS') s = 'In Progress';
-      else if (tp.status === 'COMPLETED') s = 'Completed';
-      else if (tp.status === 'PENDING') s = 'Pending';
-      else if (tp.status === 'REJECTED') s = 'Rejected';
-      else if (tp.status === 'CANCELLED') s = 'Cancelled';
-
-      const stages: TreatmentPlanStageRecord[] = Array.isArray(tp.stages)
-        ? tp.stages.map((st: any) => ({
-          id: st.id,
-          treatmentPlanId: st.treatmentPlanId,
-          stageNumber: st.stageNumber,
-          name: st.name,
-          status: st.status,
-          targetDate: st.targetDate ? st.targetDate.slice(0, 10) : undefined,
-          estimatedCost: Number(st.estimatedCost) || 0,
-          items: Array.isArray(st.items)
-            ? st.items.map((it: any) => ({
-              id: it.id,
-              stageId: it.stageId,
-              procedureCode: it.procedureCode,
-              procedureName: it.procedureName,
-              category: it.category,
-              toothNumber: it.toothNumber,
-              surface: it.surface,
-              quantity: it.quantity || 1,
-              unitFee: Number(it.unitFee) || 0,
-              discount: Number(it.discount) || 0,
-              netFee: Number(it.netFee) || 0,
-              status: it.status,
-              notes: it.notes,
-            }))
-            : [],
-        }))
-        : [];
-
-      const estimateRevisions: TreatmentEstimateRevisionRecord[] = Array.isArray(tp.estimateRevisions)
-        ? tp.estimateRevisions.map((rev: any) => ({
-          id: rev.id,
-          treatmentPlanId: rev.treatmentPlanId,
-          versionNumber: rev.versionNumber,
-          revisionReason: rev.revisionReason,
-          subtotal: Number(rev.subtotal) || 0,
-          discount: Number(rev.discount) || 0,
-          tax: Number(rev.tax) || 0,
-          totalEstimatedCost: Number(rev.totalEstimatedCost) || 0,
-          status: rev.status,
-          acceptedAt: rev.acceptedAt,
-          acceptedByName: rev.acceptedByName,
-          acceptanceMethod: rev.acceptanceMethod,
-          isStaffRecorded: rev.isStaffRecorded,
-          createdByName: rev.createdByName,
-          createdAt: rev.createdAt,
-          itemsSnapshot: rev.itemsSnapshot,
-        }))
-        : [];
-
-      const primaryItem = stages[0]?.items[0];
-      const cost = Number(tp.totalEstimatedCost) || Number(tp.subtotal) || 0;
-      const linkedAppt = tp.appointmentId
-        ? mappedAppts.find((a) => a.id === tp.appointmentId || a.backendId === tp.appointmentId)
-        : undefined;
-      const resolvedDoctorName = isClinicalDoctorName(tp.doctorName)
-        ? tp.doctorName.trim()
-        : (linkedAppt && isClinicalDoctorName(linkedAppt.doctor))
-          ? linkedAppt.doctor
-          : resolvePlanDoctor(
-              tp.doctorName,
-              tp.patientId,
-              tp.patient?.patientCode,
-               `${primaryItem?.category || ''} ${primaryItem?.procedureName || ''} ${tp.title || ''}`,
-              mappedAppts
-            );
-
-      return {
-        id: tp.id,
-        billingContextOnly: tp.billingContextOnly === true,
-        backendId: tp.id,
-        clinicId: tp.clinicId,
-        planNumber: tp.planNumber || tp.id,
-        patientId: tp.patient?.patientCode || tp.patientId,
-        title: tp.title || primaryItem?.procedureName || 'Dental Care Plan',
-        procedure: tp.title || primaryItem?.procedureName || 'Comprehensive Care Plan',
-        category: primaryItem?.category || 'General',
-        toothNumber: primaryItem?.toothNumber || '',
-        status: s,
-        cost,
-        doctor: resolvedDoctorName,
-        doctorId: tp.doctorId,
-        notes: tp.notes || '',
-        date: tp.createdAt ? tp.createdAt.slice(0, 10) : getTodayDateStr(),
-        subtotal: Number(tp.subtotal) || cost,
-        discount: Number(tp.discount) || 0,
-        tax: Number(tp.tax) || 0,
-        totalEstimatedCost: cost,
-        currentVersion: tp.currentVersion || 1,
-        acceptedVersion: tp.acceptedVersion,
-        patientAcceptedAt: tp.patientAcceptedAt,
-        patientAcceptedByName: tp.patientAcceptedByName,
-        acceptanceMethod: tp.acceptanceMethod,
-        isStaffRecorded: tp.isStaffRecorded,
-        rejectionReason: tp.rejectionReason,
-        origin: tp.origin,
-        stages,
-        estimateRevisions,
-        history: tp.history || [],
-        patient: tp.patient,
-      };
-    });
+    const mappedTreatmentPlans: TreatmentPlanRecord[] = rawPlansList.map((tp: any) =>
+      mapRemoteTreatmentPlan(tp, mappedAppts)
+    );
 
     const rawInvoicesList = Array.isArray(remoteInvoices?.data)
       ? remoteInvoices.data
@@ -3909,6 +3942,8 @@ export const createStructuredTreatmentPlan = async (
     }[];
   }
 ): Promise<TreatmentPlanRecord> => {
+  validateTreatmentPlanClientStages(dto.title, dto.stages, true);
+
   let subtotal = 0;
   let totalDiscount = 0;
   const stages: TreatmentPlanStageRecord[] = dto.stages.map((st, idx) => {
@@ -3961,8 +3996,8 @@ export const createStructuredTreatmentPlan = async (
     id: `TP-${Date.now().toString().slice(-4)}`,
     planNumber: `TP-${Date.now().toString().slice(-4)}`,
     patientId: dto.patientId,
-    title: dto.title,
-    procedure: primaryItem?.procedureName || dto.title,
+    title: dto.title.trim(),
+    procedure: primaryItem?.procedureName || dto.title.trim(),
     category: primaryItem?.category || 'General',
     toothNumber: primaryItem?.toothNumber || '',
     status: 'Proposed',
@@ -4002,55 +4037,167 @@ export const createStructuredTreatmentPlan = async (
       ? (browserSessionStorage.getItem('docmatrix_auth_token') || browserLocalStorage.getItem('docmatrix_auth_token'))
       : null;
     if (token) {
-      const payload = {
-        ...dto,
-        doctorName: resolvedDoctor,
+      const apiPayload = {
+        patientId: dto.patientId,
+        ...(dto.appointmentId ? { appointmentId: dto.appointmentId } : {}),
+        ...(dto.doctorId ? { doctorId: dto.doctorId } : {}),
+        title: dto.title.trim(),
+        ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+        ...(dto.taxRate !== undefined ? { taxRate: dto.taxRate } : {}),
+        stages: sanitizeTreatmentStagesForDto(dto.stages),
       };
-      const remote = await apiClient.post<any>('/treatment-plans', payload);
+      const remote = await apiClient.post<any>('/treatment-plans', apiPayload);
       if (remote && remote.id) {
-        localPlan.backendId = remote.id;
-        localPlan.planNumber = remote.planNumber || localPlan.planNumber;
-        localPlan.id = remote.id;
-        if (remote.doctorName && isClinicalDoctorName(remote.doctorName)) {
-          localPlan.doctor = remote.doctorName;
+        const synced = mapRemoteTreatmentPlan(remote);
+        if (!isClinicalDoctorName(remote.doctorName) && isClinicalDoctorName(localPlan.doctor)) {
+          synced.doctor = localPlan.doctor;
         }
-        if (Array.isArray(remote.stages) && remote.stages.length > 0) {
-          localPlan.stages = remote.stages.map((st: any) => ({
-            id: st.id,
-            treatmentPlanId: st.treatmentPlanId || remote.id,
-            stageNumber: st.stageNumber,
-            name: st.name,
-            status: st.status || 'PLANNED',
-            targetDate: st.targetDate ? String(st.targetDate).slice(0, 10) : undefined,
-            estimatedCost: Number(st.estimatedCost) || 0,
-            items: Array.isArray(st.items)
-              ? st.items.map((it: any) => ({
-                  id: it.id,
-                  stageId: it.stageId || st.id,
-                  procedureCode: it.procedureCode,
-                  procedureName: it.procedureName,
-                  category: it.category,
-                  toothNumber: it.toothNumber,
-                  surface: it.surface,
-                  quantity: it.quantity || 1,
-                  unitFee: Number(it.unitFee) || 0,
-                  discount: Number(it.discount) || 0,
-                  netFee: Number(it.netFee) || 0,
-                  status: it.status || 'PENDING',
-                  notes: it.notes,
-                }))
-              : [],
-          }));
-        }
-        treatmentPlansState = [...treatmentPlansState];
+        treatmentPlansState = treatmentPlansState.map((p) => (p === localPlan ? synced : p));
         emitChange();
+        return synced;
       }
     }
   } catch (err) {
+    if (hasAuthToken() && !isDemoSession()) {
+      treatmentPlansState = treatmentPlansState.filter((p) => p !== localPlan);
+      emitChange();
+      throw err;
+    }
     console.warn('[clinicStore] createStructuredTreatmentPlan backend call failed, kept local:', err);
   }
 
   return localPlan;
+};
+
+export const getPatientIdentifiersForPlan = (plan: TreatmentPlanRecord): string[] => {
+  const matchedPatient = patientsState.find(
+    (p) =>
+      p.id === plan.patientId ||
+      p.backendId === plan.patientId ||
+      p.patientCode === plan.patientId ||
+      (plan.patientUuid && (p.backendId === plan.patientUuid || p.id === plan.patientUuid)),
+  );
+  return Array.from(
+    new Set(
+      [
+        plan.patientId,
+        plan.patientUuid,
+        plan.patient?.id,
+        plan.patient?.patientCode,
+        matchedPatient?.id,
+        matchedPatient?.backendId,
+        matchedPatient?.patientCode,
+      ].filter((v): v is string => Boolean(v && String(v).trim())),
+    ),
+  );
+};
+
+export interface PlanSurgicalConsentItemStatus {
+  itemId: string;
+  procedureName: string;
+  procedureCode?: string;
+  category: string;
+  toothNumber?: string;
+  stageName?: string;
+  state: 'signed' | 'pending' | 'expired' | 'revoked' | 'declined' | 'cancelled' | 'missing';
+  consentId?: string | null;
+}
+
+export const getSurgicalConsentSummaryForPlan = (
+  plan: TreatmentPlanRecord,
+): {
+  hasSurgicalProcedures: boolean;
+  allSigned: boolean;
+  items: PlanSurgicalConsentItemStatus[];
+  missingOrInvalid: PlanSurgicalConsentItemStatus[];
+} => {
+  const patientIds = getPatientIdentifiersForPlan(plan);
+  const rawItems: Array<{
+    itemId: string;
+    procedureName: string;
+    procedureCode?: string;
+    category: string;
+    toothNumber?: string;
+    stageName?: string;
+  }> = [];
+
+  if (Array.isArray(plan.stages) && plan.stages.length > 0) {
+    for (const st of plan.stages) {
+      for (const it of st.items || []) {
+        if (it.status === 'CANCELLED') continue;
+        if (isSurgicalProcedureClient({ category: it.category, procedureName: it.procedureName, procedureCode: it.procedureCode })) {
+          rawItems.push({
+            itemId: it.id,
+            procedureName: it.procedureName,
+            procedureCode: it.procedureCode,
+            category: it.category,
+            toothNumber: it.toothNumber,
+            stageName: st.name,
+          });
+        }
+      }
+    }
+  } else if (
+    isSurgicalProcedureClient({ category: plan.category, procedureName: plan.procedure || plan.title })
+  ) {
+    rawItems.push({
+      itemId: plan.id,
+      procedureName: plan.procedure || plan.title || 'Surgical Procedure',
+      category: plan.category || 'Oral Surgery',
+      toothNumber: plan.toothNumber,
+    });
+  }
+
+  const statuses: PlanSurgicalConsentItemStatus[] = rawItems.map((it) => {
+    const inspection = inspectSurgicalConsentForProcedure({
+      consents: patientConsentsState,
+      patientIds,
+      procedure: {
+        category: it.category,
+        procedureName: it.procedureName,
+        procedureCode: it.procedureCode,
+      },
+      treatmentPlanId: plan.backendId || plan.id,
+    });
+    return {
+      ...it,
+      state: inspection.state,
+      consentId: inspection.consent?.id || null,
+    };
+  });
+
+  const missingOrInvalid = statuses.filter((s) => s.state !== 'signed');
+  return {
+    hasSurgicalProcedures: statuses.length > 0,
+    allSigned: statuses.length === 0 || missingOrInvalid.length === 0,
+    items: statuses,
+    missingOrInvalid,
+  };
+};
+
+const assertSurgicalPlanConsentClient = (
+  plan: TreatmentPlanRecord,
+  phaseLabel: 'starting' | 'completing',
+) => {
+  const summary = getSurgicalConsentSummaryForPlan(plan);
+  if (!summary.hasSurgicalProcedures || summary.allSigned) return;
+  const firstBad = summary.missingOrInvalid[0];
+  const procNames = summary.missingOrInvalid.map((i) => i.procedureName).join(', ');
+  const reasonDetail =
+    firstBad.state === 'expired'
+      ? 'existing consent is expired'
+      : firstBad.state === 'pending'
+        ? 'consent is still pending signature'
+        : firstBad.state === 'revoked'
+          ? 'existing consent was revoked'
+          : firstBad.state === 'declined'
+            ? 'existing consent was declined'
+            : firstBad.state === 'cancelled'
+              ? 'existing consent was cancelled'
+              : 'no valid signed consent exists';
+  throw new Error(
+    `Signed surgical consent is required before ${phaseLabel} this treatment plan (${procNames}: ${reasonDetail}).`,
+  );
 };
 
 export const updateStructuredTreatmentPlan = async (
@@ -4068,6 +4215,9 @@ export const updateStructuredTreatmentPlan = async (
 ): Promise<TreatmentPlanRecord | null> => {
   const plan = treatmentPlansState.find((p) => p.id === id || p.backendId === id);
   if (!plan) return null;
+  if (dto.stages !== undefined) {
+    validateTreatmentPlanClientStages(dto.title ?? plan.title, dto.stages, false);
+  }
   const previousPlan: TreatmentPlanRecord = JSON.parse(JSON.stringify(plan));
 
   let subtotal = plan.subtotal || plan.cost;
@@ -4146,23 +4296,35 @@ export const updateStructuredTreatmentPlan = async (
         ? browserSessionStorage.getItem('docmatrix_auth_token') || browserLocalStorage.getItem('docmatrix_auth_token')
         : null;
     if (token && targetId && !targetId.startsWith('TRT-')) {
-      let backendStatus = 'PROPOSED';
-      if (nextStatus === 'Accepted') backendStatus = 'ACCEPTED';
-      else if (nextStatus === 'In Progress') backendStatus = 'IN_PROGRESS';
-      else if (nextStatus === 'Completed') backendStatus = 'COMPLETED';
-      else if (nextStatus === 'Pending') backendStatus = 'PENDING';
-      else if (nextStatus === 'Rejected') backendStatus = 'REJECTED';
-      else if (nextStatus === 'Cancelled') backendStatus = 'CANCELLED';
+      const toBackendStatus = (st: TreatmentPlanRecord['status']) => {
+        if (st === 'Accepted') return 'ACCEPTED';
+        if (st === 'In Progress') return 'IN_PROGRESS';
+        if (st === 'Completed') return 'COMPLETED';
+        if (st === 'Pending') return 'PENDING';
+        if (st === 'Rejected') return 'REJECTED';
+        if (st === 'Cancelled') return 'CANCELLED';
+        return 'PROPOSED';
+      };
 
-      await apiClient.patch<any>(`/treatment-plans/${targetId}`, {
-        title: dto.title,
-        notes: dto.notes,
-        status: backendStatus,
-        taxRate: dto.taxRate,
-        stages: dto.stages,
-        revisionReason: dto.revisionReason,
-        doctorId: dto.doctorId,
-      });
+      const apiPayload: Record<string, any> = {
+        ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
+        ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+        ...(dto.taxRate !== undefined ? { taxRate: dto.taxRate } : {}),
+        ...(dto.stages !== undefined ? { stages: sanitizeTreatmentStagesForDto(dto.stages) } : {}),
+        ...(dto.revisionReason !== undefined ? { revisionReason: dto.revisionReason } : {}),
+        ...(dto.doctorId ? { doctorId: dto.doctorId } : {}),
+        ...(nextStatus !== previousPlan.status || dto.status !== undefined
+          ? { status: toBackendStatus(nextStatus) }
+          : {}),
+      };
+
+      const remote = await apiClient.patch<any>(`/treatment-plans/${targetId}`, apiPayload);
+      if (remote && remote.id) {
+        const synced = mapRemoteTreatmentPlan(remote);
+        treatmentPlansState = treatmentPlansState.map((p) => (p === plan ? synced : p));
+        emitChange();
+        return synced;
+      }
     }
   } catch (err) {
     treatmentPlansState = treatmentPlansState.map(p => p === plan ? previousPlan : p);
@@ -4181,16 +4343,62 @@ export const updateTreatmentPlanStatus = async (
   const plan = treatmentPlansState.find(p => p.id === id || p.backendId === id || p.planNumber === id);
   if (!plan) throw new Error('Treatment plan not found.');
   if (status === 'Accepted' || status === 'Rejected') throw new Error('Open the plan details to record acceptance or rejection evidence.');
+
+  const allowedClientTransitions: Record<TreatmentPlanRecord['status'], TreatmentPlanRecord['status'][]> = {
+    Proposed: ['Pending', 'Cancelled'],
+    Pending: ['In Progress', 'Cancelled'],
+    Accepted: ['In Progress', 'Cancelled'],
+    'In Progress': ['Completed', 'Pending', 'Cancelled'],
+    Rejected: ['Proposed', 'Cancelled'],
+    Completed: [],
+    Cancelled: [],
+  };
+
+  if (status !== plan.status && !(allowedClientTransitions[plan.status] || []).includes(status)) {
+    if (status === 'In Progress') {
+      throw new Error('Treatment plan must be Accepted before moving to In Progress.');
+    }
+    if (status === 'Completed') {
+      throw new Error('Treatment plan must be In Progress before marking as Completed.');
+    }
+    throw new Error(`Invalid treatment plan status transition from ${plan.status} to ${status}.`);
+  }
+
   const targetId = plan.backendId || plan.id;
+  if (status === 'In Progress') {
+    assertSurgicalPlanConsentClient(plan, 'starting');
+  } else if (status === 'Completed') {
+    assertSurgicalPlanConsentClient(plan, 'completing');
+    if (
+      (isDemoSession() || !hasAuthToken() || targetId.startsWith('TRT-')) &&
+      Array.isArray(plan.stages) &&
+      plan.stages.length > 0
+    ) {
+      const activeItems = plan.stages.flatMap((s) => s.items || []).filter((i) => i.status !== 'CANCELLED');
+      if (activeItems.length === 0 || activeItems.some((i) => i.status !== 'COMPLETED')) {
+        throw new Error('Complete all required procedures and stages before marking this treatment plan as Completed.');
+      }
+    }
+  }
   const session = getClinicMutationVersion();
   if (!isDemoSession()) {
     if (!hasAuthToken()) throw new Error('Sign in again to update this plan.');
     if (targetId.startsWith('TRT-')) throw new Error('Save the plan before changing its status.');
     const statuses: Record<string, string> = { Proposed: 'PROPOSED', 'In Progress': 'IN_PROGRESS', Completed: 'COMPLETED', Pending: 'PENDING', Cancelled: 'CANCELLED' };
-    await apiClient.patch(`/treatment-plans/${targetId}/status`, { status: statuses[status], reason });
+    const remote = await apiClient.patch<any>(`/treatment-plans/${targetId}/status`, { status: statuses[status], reason });
     if (session !== getClinicMutationVersion()) return false;
+    if (remote && Array.isArray(remote.stages)) {
+      const synced = mapRemoteTreatmentPlan(remote);
+      treatmentPlansState = treatmentPlansState.map((p) => (p === plan ? synced : p));
+      emitChange();
+      return true;
+    }
   }
+
   plan.status = status;
+  if (status === 'Completed' && Array.isArray(plan.stages)) {
+    plan.stages = plan.stages.map((st) => ({ ...st, status: 'COMPLETED' }));
+  }
   treatmentPlansState = [...treatmentPlansState];
   emitChange();
   return true;
@@ -4222,6 +4430,9 @@ export const recordTreatmentPlanAcceptance = async (
 ): Promise<boolean> => {
   const plan = treatmentPlansState.find((p) => p.id === id || p.backendId === id);
   if (!plan) return false;
+  if (plan.status !== 'Proposed') {
+    throw new Error('Only a Proposed treatment plan can be accepted.');
+  }
 
   const targetId = plan.backendId || plan.id;
   const token = typeof browserSessionStorage !== 'undefined'
@@ -4256,6 +4467,10 @@ export const recordTreatmentPlanRejection = async (
 ): Promise<boolean> => {
   const plan = treatmentPlansState.find((p) => p.id === id || p.backendId === id);
   if (!plan) return false;
+  if (!dto.rejectionReason || !dto.rejectionReason.trim()) {
+    throw new Error('A rejection reason is required.');
+  }
+  const previousPlan: TreatmentPlanRecord = JSON.parse(JSON.stringify(plan));
 
   plan.status = 'Rejected';
   plan.rejectionReason = dto.rejectionReason;
@@ -4272,6 +4487,11 @@ export const recordTreatmentPlanRejection = async (
       await apiClient.post(`/treatment-plans/${targetId}/reject`, dto);
     }
   } catch (err) {
+    if (hasAuthToken() && !isDemoSession()) {
+      treatmentPlansState = treatmentPlansState.map((p) => (p === plan ? previousPlan : p));
+      emitChange();
+      throw err;
+    }
     console.warn('[clinicStore] recordTreatmentPlanRejection failed on backend:', err);
   }
 
@@ -4286,6 +4506,39 @@ export const updateTreatmentPlanItemStatus = async (
 ): Promise<boolean> => {
   const plan = treatmentPlansState.find((p) => p.id === planId || p.backendId === planId || p.planNumber === planId);
   if (!plan || !plan.stages) return false;
+
+  const targetItem = plan.stages.flatMap((s) => s.items || []).find((i) => i.id === itemId);
+  if (
+    targetItem &&
+    (status === 'IN_PROGRESS' || status === 'COMPLETED') &&
+    isSurgicalProcedureClient({
+      category: targetItem.category,
+      procedureName: targetItem.procedureName,
+      procedureCode: targetItem.procedureCode,
+    })
+  ) {
+    assertSurgicalPlanConsentClient(
+      plan,
+      status === 'COMPLETED' ? 'completing' : 'starting',
+    );
+  }
+
+  const allItemsPreview = plan.stages
+    .flatMap((s) => s.items || [])
+    .map((i) => (i.id === itemId ? { ...i, status } : i))
+    .filter((i) => i.status !== 'CANCELLED');
+  if (
+    allItemsPreview.length > 0 &&
+    allItemsPreview.every((i) => i.status === 'COMPLETED')
+  ) {
+    assertSurgicalPlanConsentClient(plan, 'completing');
+  } else if (
+    plan.status === 'Accepted' &&
+    (status === 'IN_PROGRESS' || status === 'COMPLETED')
+  ) {
+    assertSurgicalPlanConsentClient(plan, 'starting');
+  }
+
   const previousPlan: TreatmentPlanRecord = JSON.parse(JSON.stringify(plan));
 
   plan.stages = plan.stages.map((stage) => {
@@ -4326,7 +4579,12 @@ export const updateTreatmentPlanItemStatus = async (
       ? (browserSessionStorage.getItem('docmatrix_auth_token') || browserLocalStorage.getItem('docmatrix_auth_token'))
       : null;
     if (token && targetId && !targetId.startsWith('TRT-')) {
-      await apiClient.patch(`/treatment-plans/${targetId}/items/${itemId}`, { status, notes });
+      const remote = await apiClient.patch<any>(`/treatment-plans/${targetId}/items/${itemId}`, { status, notes });
+      if (remote && Array.isArray(remote.stages)) {
+        const synced = mapRemoteTreatmentPlan(remote);
+        treatmentPlansState = treatmentPlansState.map((p) => (p === plan ? synced : p));
+        emitChange();
+      }
     }
   } catch (err) {
     treatmentPlansState = treatmentPlansState.map(p => p === plan ? previousPlan : p);
@@ -5264,80 +5522,31 @@ export interface ClinicalNoteInput {
   plan?: string;
 }
 
+export const normalizeClinicalNoteAddendum = (
+  a: any,
+  fallbackNoteId?: string,
+): ClinicalNoteAddendumRecord => {
+  const authorName = a?.authorName || a?.doctorName || 'Attending Doctor';
+  const authorId = a?.authorId || a?.doctorId;
+  return {
+    id: a?.id || `add-${Date.now()}`,
+    noteId: a?.clinicalNoteId || a?.noteId || fallbackNoteId || '',
+    clinicalNoteId: a?.clinicalNoteId || a?.noteId || fallbackNoteId,
+    content: a?.content || '',
+    authorId,
+    authorName,
+    doctorId: authorId,
+    doctorName: authorName,
+    createdAt: a?.createdAt || new Date().toISOString(),
+  };
+};
+
 export const refreshClinicalNotes = async (): Promise<void> => {
   if (!hasAuthToken()) return;
   try {
     const remote = await apiClient.get<any[]>('/clinical-notes');
     if (Array.isArray(remote)) {
-      clinicalNotesState = remote.map((n: any) => ({
-        id: n.id,
-        clinicId: n.clinicId,
-        patientId: n.patient?.patientCode || n.patientId,
-        appointmentId: n.appointmentId,
-        doctorId: n.doctorId,
-        noteNumber: n.noteNumber,
-        consultationDate: n.consultationDate,
-        consultationType: n.consultationType,
-        status: n.status,
-        finalizedAt: n.finalizedAt,
-        finalizedById: n.finalizedById,
-        finalizedByName: n.finalizedByName,
-        doctorName: n.doctor?.fullName || n.finalizedByName || 'Attending Doctor',
-        chiefComplaint: n.chiefComplaint,
-        symptoms: n.symptoms,
-        symptomDuration: n.symptomDuration,
-        painSeverity: n.painSeverity,
-        historyNotes: n.historyNotes,
-        extraoralFindings: n.extraoralFindings,
-        intraoralFindings: n.intraoralFindings,
-        toothSpecificFindings: n.toothSpecificFindings,
-        periodontalFindings: n.periodontalFindings,
-        examinationNotes: n.examinationNotes,
-        primaryDiagnosis: n.primaryDiagnosis,
-        additionalDiagnoses: n.additionalDiagnoses,
-        diagnosisNotes: n.diagnosisNotes,
-        treatmentPerformed: n.treatmentPerformed,
-        treatmentToothNumber: n.treatmentToothNumber,
-        treatmentDescription: n.treatmentDescription,
-        materialsUsed: n.materialsUsed,
-        treatmentOutcome: n.treatmentOutcome,
-        treatmentRecommendations: n.treatmentRecommendations,
-        referralNotes: n.referralNotes,
-        followUpRequired: n.followUpRequired,
-        followUpDate: n.followUpDate,
-        followUpInstructions: n.followUpInstructions,
-        patientAdvice: n.patientAdvice,
-        addenda: Array.isArray(n.addenda) ? n.addenda : [],
-        visitDate: n.consultationDate ? n.consultationDate.slice(0, 10) : (n.createdAt ? n.createdAt.slice(0, 10) : getTodayDateStr()),
-        complaint: n.chiefComplaint || '',
-        findings: n.examinationNotes || n.intraoralFindings || '',
-        plan: n.treatmentRecommendations || n.treatmentPerformed || '',
-        patient: n.patient
-          ? {
-            id: n.patient.id,
-            patientCode: n.patient.patientCode,
-            firstName: n.patient.firstName,
-            lastName: n.patient.lastName,
-            gender: n.patient.gender,
-            dateOfBirth: n.patient.dateOfBirth,
-            mobile: n.patient.mobile,
-            medicalSafetyAlerts: Array.isArray(n.patient.medicalSafetyAlerts)
-              ? n.patient.medicalSafetyAlerts
-              : [],
-          }
-          : undefined,
-        doctor: n.doctor
-          ? {
-            id: n.doctor.id,
-            fullName: n.doctor.fullName,
-            email: n.doctor.email,
-            role: n.doctor.role,
-          }
-          : undefined,
-        appointment: n.appointment,
-        createdAt: n.createdAt || new Date().toISOString(),
-        updatedAt: n.updatedAt,
-      }));
+      clinicalNotesState = remote.map(mapRemoteClinicalNote);
       emitChange();
     }
   } catch (err) {
@@ -5349,12 +5558,13 @@ export const mapRemoteClinicalNote = (n: any): ClinicalNoteRecord => ({
   id: n.id,
   clinicId: n.clinicId,
   patientId: n.patient?.patientCode || n.patientId,
-  appointmentId: n.appointmentId,
+  appointmentId: n.appointmentId ?? undefined,
   doctorId: n.doctorId,
   noteNumber: n.noteNumber,
   consultationDate: n.consultationDate,
   consultationType: n.consultationType,
   status: n.status,
+  isFinalized: n.status === 'FINALIZED',
   finalizedAt: n.finalizedAt,
   finalizedById: n.finalizedById,
   finalizedByName: n.finalizedByName,
@@ -5383,7 +5593,9 @@ export const mapRemoteClinicalNote = (n: any): ClinicalNoteRecord => ({
   followUpDate: n.followUpDate,
   followUpInstructions: n.followUpInstructions,
   patientAdvice: n.patientAdvice,
-  addenda: Array.isArray(n.addenda) ? n.addenda : [],
+  addenda: Array.isArray(n.addenda)
+    ? n.addenda.map((a: any) => normalizeClinicalNoteAddendum(a, n.id))
+    : [],
   visitDate: n.consultationDate ? n.consultationDate.slice(0, 10) : (n.createdAt ? n.createdAt.slice(0, 10) : getTodayDateStr()),
   complaint: n.chiefComplaint || '',
   findings: n.examinationNotes || n.intraoralFindings || '',
@@ -5410,7 +5622,7 @@ export const mapRemoteClinicalNote = (n: any): ClinicalNoteRecord => ({
       role: n.doctor.role,
     }
     : undefined,
-  appointment: n.appointment,
+  appointment: n.appointment || undefined,
   createdAt: n.createdAt || new Date().toISOString(),
   updatedAt: n.updatedAt,
 });
@@ -5603,27 +5815,19 @@ export const addClinicalNote = (
         });
 
         if (created?.id) {
+          const mappedCreated = mapRemoteClinicalNote(created);
           clinicalNotesState = clinicalNotesState.map((cn) =>
             cn.id === tempId
               ? {
                 ...cn,
-                id: created.id,
-                noteNumber: created.noteNumber || cn.noteNumber,
-                appointmentId: created.appointmentId ?? cn.appointmentId,
-                status: created.status || cn.status,
-                finalizedAt: created.finalizedAt || cn.finalizedAt,
-                finalizedById: created.finalizedById || cn.finalizedById,
-                finalizedByName: created.finalizedByName || cn.finalizedByName,
-                doctorName: created.doctor?.fullName || created.finalizedByName || cn.doctorName,
-                patient: created.patient || cn.patient,
-                doctor: created.doctor || cn.doctor,
-                appointment: created.appointment || cn.appointment,
-                createdAt: created.createdAt || cn.createdAt,
+                ...mappedCreated,
+                appointmentId: mappedCreated.appointmentId ?? cn.appointmentId,
+                appointment: mappedCreated.appointment ?? cn.appointment,
               }
               : cn
           );
           emitChange();
-          return clinicalNotesState.find((c) => c.id === created.id) || localNote;
+          return clinicalNotesState.find((c) => c.id === created.id) || mappedCreated;
         }
       } catch (err) {
         console.warn('[clinicStore] addClinicalNote failed on backend, rolling back:', err);
@@ -5645,6 +5849,13 @@ export const updateClinicalNote = async (
   id: string,
   patch: Partial<ClinicalNoteInput>
 ): Promise<ClinicalNoteRecord> => {
+  const existingNote = clinicalNotesState.find((cn) => cn.id === id);
+  if (existingNote && (existingNote.status === 'FINALIZED' || existingNote.isFinalized)) {
+    throw new Error(
+      'Finalized clinical notes cannot be edited. Add an auditable addendum instead.'
+    );
+  }
+
   const prevNotes = [...clinicalNotesState];
   const normalizedApptPatch =
     patch.appointmentId === null
@@ -5721,25 +5932,53 @@ export const updateClinicalNote = async (
 
   if (hasAuthToken() && isLikelyBackendId) {
     try {
-      const apiPatch: Record<string, any> = { ...patch };
+      const apiPatch: Record<string, any> = {};
+      const allowedPatchFields = [
+        'consultationDate',
+        'consultationType',
+        'chiefComplaint',
+        'symptoms',
+        'symptomDuration',
+        'painSeverity',
+        'historyNotes',
+        'extraoralFindings',
+        'intraoralFindings',
+        'toothSpecificFindings',
+        'periodontalFindings',
+        'examinationNotes',
+        'primaryDiagnosis',
+        'additionalDiagnoses',
+        'diagnosisNotes',
+        'treatmentPerformed',
+        'treatmentToothNumber',
+        'treatmentDescription',
+        'materialsUsed',
+        'treatmentOutcome',
+        'treatmentRecommendations',
+        'referralNotes',
+        'followUpRequired',
+        'followUpDate',
+        'followUpInstructions',
+        'patientAdvice',
+      ];
+      for (const field of allowedPatchFields) {
+        if ((patch as Record<string, any>)[field] !== undefined) {
+          apiPatch[field] = (patch as Record<string, any>)[field];
+        }
+      }
       if (resolvedPatchApptId !== undefined) {
         apiPatch.appointmentId = resolvedPatchApptId;
-      } else {
-        delete apiPatch.appointmentId;
       }
       const updated = await apiClient.patch<any>(`/clinical-notes/${id}`, apiPatch);
       if (updated?.id) {
+        const mappedUpdated = mapRemoteClinicalNote(updated);
         clinicalNotesState = clinicalNotesState.map((cn) =>
           cn.id === id
             ? {
               ...cn,
-              ...updated,
-              appointmentId: updated.appointmentId ?? cn.appointmentId,
-              appointment: updated.appointment ?? cn.appointment,
-              visitDate: updated.consultationDate ? updated.consultationDate.slice(0, 10) : cn.visitDate,
-              complaint: updated.chiefComplaint || cn.complaint,
-              findings: updated.examinationNotes || updated.intraoralFindings || cn.findings,
-              plan: updated.treatmentRecommendations || updated.treatmentPerformed || cn.plan,
+              ...mappedUpdated,
+              appointmentId: mappedUpdated.appointmentId ?? cn.appointmentId,
+              appointment: mappedUpdated.appointment ?? cn.appointment,
             }
             : cn
         );
@@ -5763,15 +6002,9 @@ export const finalizeClinicalNote = async (id: string): Promise<ClinicalNoteReco
     throw new Error('Clinical note not found');
   }
 
-  let authUser: any = null;
-  try {
-    const raw = (typeof sessionStorage !== 'undefined' && (sessionStorage.getItem('docmatrix_auth_user') || sessionStorage.getItem('docmatrix_current_user'))) ||
-      (typeof localStorage !== 'undefined' && (localStorage.getItem('docmatrix_auth_user') || localStorage.getItem('docmatrix_current_user')));
-    authUser = raw ? JSON.parse(raw) : null;
-  } catch {
-    authUser = null;
-  }
+  const authUser: any = getPermissionUser();
 
+  const prevNotes = [...clinicalNotesState];
   const practitionerName = authUser?.fullName || authUser?.name || target.doctorName || 'Attending Doctor';
   const nowIso = new Date().toISOString();
 
@@ -5781,6 +6014,7 @@ export const finalizeClinicalNote = async (id: string): Promise<ClinicalNoteReco
       ? {
         ...cn,
         status: 'FINALIZED',
+        isFinalized: true,
         finalizedAt: cn.finalizedAt || nowIso,
         finalizedByName: cn.finalizedByName || practitionerName,
         finalizedById: cn.finalizedById || authUser?.id,
@@ -5800,23 +6034,24 @@ export const finalizeClinicalNote = async (id: string): Promise<ClinicalNoteReco
     try {
       const finalized = await apiClient.post<any>(`/clinical-notes/${id}/finalize`, {});
       if (finalized?.id) {
+        const mappedFinalized = mapRemoteClinicalNote(finalized);
         clinicalNotesState = clinicalNotesState.map((cn) =>
           cn.id === id
             ? {
               ...cn,
-              status: 'FINALIZED',
-              finalizedAt: finalized.finalizedAt || cn.finalizedAt,
-              finalizedById: finalized.finalizedById || cn.finalizedById,
-              finalizedByName: finalized.finalizedByName || cn.finalizedByName,
-              doctorName: finalized.finalizedByName || cn.doctorName,
+              ...mappedFinalized,
+              appointmentId: mappedFinalized.appointmentId ?? cn.appointmentId,
+              appointment: mappedFinalized.appointment ?? cn.appointment,
             }
             : cn
         );
         emitChange();
       }
     } catch (err) {
-      console.warn('[clinicStore] finalizeClinicalNote backend sync failed (retained locally):', err);
-      // Retain the finalized state locally - do not roll back!
+      console.warn('[clinicStore] finalizeClinicalNote failed on backend, rolling back:', err);
+      clinicalNotesState = prevNotes;
+      emitChange();
+      throw err;
     }
   }
 
@@ -5829,13 +6064,27 @@ export const addClinicalNoteAddendum = async (
   noteId: string,
   content: string
 ): Promise<ClinicalNoteAddendumRecord> => {
+  const trimmed = content.trim();
+  if (!trimmed) {
+    throw new Error('Addendum content cannot be empty.');
+  }
+
+  const target = clinicalNotesState.find((cn) => cn.id === noteId);
+  if (target && target.status !== 'FINALIZED' && !target.isFinalized) {
+    throw new Error('Addenda can only be added to finalized clinical notes.');
+  }
+
+  const authUser: any = getPermissionUser();
+
   const prevNotes = [...clinicalNotesState];
-  const tempAddendum: ClinicalNoteAddendumRecord = {
+  const tempAddendum = normalizeClinicalNoteAddendum({
     id: `add-${Date.now()}`,
     noteId,
-    content: content.trim(),
+    content: trimmed,
+    authorId: authUser?.id,
+    authorName: authUser?.fullName || authUser?.name || target?.doctorName || 'Attending Doctor',
     createdAt: new Date().toISOString(),
-  };
+  }, noteId);
 
   clinicalNotesState = clinicalNotesState.map((cn) => {
     if (cn.id !== noteId) return cn;
@@ -5849,18 +6098,19 @@ export const addClinicalNoteAddendum = async (
   if (hasAuthToken()) {
     try {
       const created = await apiClient.post<any>(`/clinical-notes/${noteId}/addenda`, {
-        content: content.trim(),
+        content: trimmed,
       });
       if (created?.id) {
+        const normalized = normalizeClinicalNoteAddendum(created, noteId);
         clinicalNotesState = clinicalNotesState.map((cn) => {
           if (cn.id !== noteId) return cn;
           return {
             ...cn,
-            addenda: (cn.addenda || []).map((a) => (a.id === tempAddendum.id ? created : a)),
+            addenda: (cn.addenda || []).map((a) => (a.id === tempAddendum.id ? normalized : a)),
           };
         });
         emitChange();
-        return created;
+        return normalized;
       }
     } catch (err) {
       console.warn('[clinicStore] addClinicalNoteAddendum failed on backend, rolling back:', err);

@@ -16,7 +16,10 @@ import {
   Stethoscope,
 } from 'lucide-react'
 import {
+  ALL_VALID_FDI_TEETH,
   DENTAL_CONDITION_CATALOG,
+  PERIODONTAL_RANGES,
+  PERIODONTAL_SITES,
   PERMANENT_QUADRANTS,
   PRIMARY_QUADRANTS,
   addOdontogramCondition,
@@ -26,6 +29,8 @@ import {
   fetchPatientOdontogram,
   getFdiToothName,
   getFdiToothType,
+  getSurfacesForTooth,
+  parsePeriodontalNumber,
   savePeriodontalEntry,
   updateOdontogramCondition,
   updateOdontogramTreatment,
@@ -57,7 +62,7 @@ interface OdontogramWorkspaceProps {
   onOpenTreatmentPlans?: () => void
 }
 
-type SubViewKey = 'odontogram' | 'treatment-plan' | 'history'
+type SubViewKey = 'odontogram' | 'periodontal' | 'treatment-plan' | 'history'
 type ConditionFilterKey = 'ALL' | 'EXISTING' | 'PLANNED' | 'COMPLETED'
 
 export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
@@ -90,6 +95,10 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
   const [conditionCode, setConditionCode] = useState('CARIES')
   const [clinicalState, setClinicalState] = useState<ClinicalState>('EXISTING')
   const [conditionNotes, setConditionNotes] = useState('')
+  const [editingConditionId, setEditingConditionId] = useState<string | null>(null)
+  const [editCondSurfaces, setEditCondSurfaces] = useState<ToothSurfaceCode[]>([])
+  const [editCondState, setEditCondState] = useState<ClinicalState>('EXISTING')
+  const [editCondNotes, setEditCondNotes] = useState('')
 
   // Treatment form state
   const [showAddTreatment, setShowAddTreatment] = useState(false)
@@ -100,19 +109,26 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
   const [treatmentNotes, setTreatmentNotes] = useState('')
 
   // Periodontal form state
+  const [perioTooth, setPerioTooth] = useState<string>('36')
   const [perioMb, setPerioMb] = useState('2')
   const [perioB, setPerioB] = useState('2')
   const [perioDb, setPerioDb] = useState('2')
   const [perioMl, setPerioMl] = useState('2')
   const [perioL, setPerioL] = useState('2')
   const [perioDl, setPerioDl] = useState('2')
+  const [perioGmMb, setPerioGmMb] = useState('0')
+  const [perioGmB, setPerioGmB] = useState('0')
+  const [perioGmDb, setPerioGmDb] = useState('0')
+  const [perioGmMl, setPerioGmMl] = useState('0')
+  const [perioGmL, setPerioGmL] = useState('0')
+  const [perioGmDl, setPerioGmDl] = useState('0')
   const [perioBop, setPerioBop] = useState(false)
-  const [perioRecession, setPerioRecession] = useState('0')
   const [perioMobility, setPerioMobility] = useState('0')
   const [perioFurcation, setPerioFurcation] = useState('0')
   const [perioPlaque, setPerioPlaque] = useState(false)
   const [perioCalculus, setPerioCalculus] = useState(false)
   const [perioNotes, setPerioNotes] = useState('')
+  const [perioError, setPerioError] = useState('')
 
   // Historical comparison state
   const [compareDateIso, setCompareDateIso] = useState<string>('')
@@ -291,6 +307,61 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
     }
   }
 
+  const handleStartEditCondition = (cond: OdontogramConditionRecord) => {
+    setEditingConditionId(cond.id)
+    setEditCondSurfaces((cond.surfaces || ['WHOLE']) as ToothSurfaceCode[])
+    setEditCondState(cond.clinicalState)
+    setEditCondNotes(cond.notes || '')
+  }
+
+  const handleSaveEditedCondition = async (cond: OdontogramConditionRecord) => {
+    if (!canWrite) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      const nextSurfaces = editCondSurfaces.length > 0 ? editCondSurfaces : ['WHOLE']
+      await updateOdontogramCondition(
+        effectivePatientId,
+        cond.id,
+        {
+          surfaces: nextSurfaces,
+          clinicalState: editCondState,
+          notes: editCondNotes.trim(),
+        },
+        activeDoctor,
+      )
+      setEditingConditionId(null)
+      await loadChart()
+      setNotice(`Updated "${cond.conditionName}" on Tooth #${cond.toothNumber}.`)
+    } catch (err: any) {
+      setError(err?.message || 'Failed to update condition.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleCompleteCondition = async (cond: OdontogramConditionRecord) => {
+    if (!canWrite) return
+    setSaving(true)
+    setError('')
+    setNotice('')
+    try {
+      await updateOdontogramCondition(
+        effectivePatientId,
+        cond.id,
+        { clinicalState: 'COMPLETED' },
+        activeDoctor,
+      )
+      await loadChart()
+      setNotice(`Marked "${cond.conditionName}" on Tooth #${cond.toothNumber} as Completed.`)
+    } catch (err: any) {
+      setError(err?.message || 'Failed to complete condition.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const handleAddTreatment = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!canWrite || selectedTeeth.length === 0 || !selectedProcedureName.trim()) return
@@ -403,37 +474,79 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
 
   const handleSavePerio = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!canWrite || !primaryTooth) return
-    setSaving(true)
+    if (!canWrite) return
+    setPerioError('')
     setError('')
+    setNotice('')
     try {
-      const pocketDepths = {
-        mb: Number(perioMb) || 0,
-        b: Number(perioB) || 0,
-        db: Number(perioDb) || 0,
-        ml: Number(perioMl) || 0,
-        l: Number(perioL) || 0,
-        dl: Number(perioDl) || 0,
+      const parsedTooth = parsePeriodontalNumber(perioTooth, 'FDI Tooth Number', 11, 85, { integerOnly: true })
+      if (!ALL_VALID_FDI_TEETH.has(parsedTooth)) {
+        throw new Error(`Invalid FDI tooth number: ${parsedTooth}.`)
       }
-      const recession = Number(perioRecession) || 0
-      const cal = {
-        mb: pocketDepths.mb + recession,
-        b: pocketDepths.b + recession,
-        db: pocketDepths.db + recession,
-        ml: pocketDepths.ml + recession,
-        l: pocketDepths.l + recession,
-        dl: pocketDepths.dl + recession,
+      const pdInputs: Record<string, string> = {
+        mb: perioMb,
+        b: perioB,
+        db: perioDb,
+        ml: perioMl,
+        l: perioL,
+        dl: perioDl,
       }
+      const gmInputs: Record<string, string> = {
+        mb: perioGmMb,
+        b: perioGmB,
+        db: perioGmDb,
+        ml: perioGmMl,
+        l: perioGmL,
+        dl: perioGmDl,
+      }
+      const pocketDepths: Record<string, number> = {}
+      const gingivalMargins: Record<string, number> = {}
+      const cal: Record<string, number> = {}
+
+      for (const site of PERIODONTAL_SITES) {
+        const pdVal = parsePeriodontalNumber(
+          pdInputs[site],
+          `Pocket Depth (${site.toUpperCase()})`,
+          PERIODONTAL_RANGES.pocketDepth.min,
+          PERIODONTAL_RANGES.pocketDepth.max,
+        )
+        const gmVal = parsePeriodontalNumber(
+          gmInputs[site],
+          `Gingival Margin (${site.toUpperCase()})`,
+          PERIODONTAL_RANGES.gingivalMargin.min,
+          PERIODONTAL_RANGES.gingivalMargin.max,
+        )
+        pocketDepths[site] = pdVal
+        gingivalMargins[site] = gmVal
+        cal[site] = Math.min(20, Math.max(0, Number((pdVal - gmVal).toFixed(2))))
+      }
+
+      const mobility = parsePeriodontalNumber(
+        perioMobility,
+        'Mobility Grade',
+        PERIODONTAL_RANGES.mobility.min,
+        PERIODONTAL_RANGES.mobility.max,
+        { integerOnly: true },
+      )
+      const furcation = parsePeriodontalNumber(
+        perioFurcation,
+        'Furcation Grade',
+        PERIODONTAL_RANGES.furcation.min,
+        PERIODONTAL_RANGES.furcation.max,
+        { integerOnly: true },
+      )
+
+      setSaving(true)
       await savePeriodontalEntry(
         effectivePatientId,
         {
-          toothNumber: primaryTooth,
+          toothNumber: parsedTooth,
           pocketDepths,
+          gingivalMargins,
           cal,
           bleedingOnProbing: perioBop,
-          recession,
-          mobility: Number(perioMobility) || 0,
-          furcation: Number(perioFurcation) || 0,
+          mobility,
+          furcation,
           plaque: perioPlaque,
           calculus: perioCalculus,
           notes: perioNotes.trim() || undefined,
@@ -442,9 +555,11 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
       )
       setPerioNotes('')
       await loadChart()
-      setNotice(`Saved periodontal measurements for Tooth #${primaryTooth}.`)
+      setNotice(`Saved periodontal measurements for Tooth #${parsedTooth}.`)
     } catch (err: any) {
-      setError(err?.message || 'Failed to save periodontal entry.')
+      const msg = err?.message || 'Failed to save periodontal entry.'
+      setPerioError(msg)
+      setError(msg)
     } finally {
       setSaving(false)
     }
@@ -581,6 +696,19 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
       <div className="odo-subnav" role="tablist" aria-label="Odontogram Sections">
         <button type="button" role="tab" aria-selected={subView === 'odontogram'} onClick={() => setSubView('odontogram')} className={`odo-subnav-btn${subView === 'odontogram' ? ' odo-subnav-btn--active' : ''}`}>
           <Stethoscope size={14} /> Odontogram
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subView === 'periodontal'}
+          onClick={() => {
+            if (primaryTooth) setPerioTooth(String(primaryTooth))
+            setSubView('periodontal')
+          }}
+          className={`odo-subnav-btn${subView === 'periodontal' ? ' odo-subnav-btn--active' : ''}`}
+          data-testid="odo-tab-periodontal"
+        >
+          <Activity size={14} /> Periodontal Chart ({odontogram?.periodontal.length || 0})
         </button>
         <button type="button" role="tab" aria-selected={subView === 'treatment-plan'} onClick={() => setSubView('treatment-plan')} className={`odo-subnav-btn${subView === 'treatment-plan' ? ' odo-subnav-btn--active' : ''}`}>
           <ClipboardList size={14} /> Treatment Plan ({odontogram?.treatments.length || 0})
@@ -1094,35 +1222,149 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
                     {primaryToothConditions.length === 0 ? (
                       <div style={{ fontSize: '12px', color: 'var(--odo-text-muted)' }}>No conditions recorded for Tooth #{primaryTooth}.</div>
                     ) : (
-                      primaryToothConditions.map((c) => (
-                        <div key={c.id} className="odo-item-card">
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                            <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--odo-text-strong)' }}>
-                              <span className="odo-legend-dot" style={{ background: c.colorHex || '#dc2626' }} />
-                              {c.conditionName}
-                            </strong>
-                            <span className="odo-badge" style={{ background: 'var(--odo-surface-raised)', color: 'var(--odo-text)', border: '1px solid var(--odo-line)' }}>
-                              {c.clinicalState}
-                            </span>
-                          </div>
-                          <div style={{ color: 'var(--odo-text-muted)', fontSize: '11.5px' }}>
-                            Surfaces: <strong>{c.surfaces.join(', ')}</strong> · {new Date(c.diagnosedAt).toLocaleDateString()}
-                          </div>
-                          {c.notes && <div style={{ color: 'var(--odo-text)' }}>{c.notes}</div>}
-                          {canWrite && (
-                            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                              <button
-                                type="button"
-                                onClick={() => handleArchiveCondition(c)}
-                                style={{ background: 'none', border: 'none', color: 'var(--odo-text-muted)', fontSize: '11px', cursor: 'pointer' }}
-                              >
-                                Archive
-                              </button>
+                      primaryToothConditions.map((c) => {
+                        const isEditing = editingConditionId === c.id
+                        const availSurfs = getSurfacesForTooth(c.toothNumber)
+                        return (
+                          <div key={c.id} className="odo-item-card" data-testid={`odo-condition-card-${c.id}`}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                              <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--odo-text-strong)' }}>
+                                <span className="odo-legend-dot" style={{ background: c.colorHex || '#dc2626' }} />
+                                {c.conditionName}
+                              </strong>
+                              <span className="odo-badge" style={{ background: 'var(--odo-surface-raised)', color: 'var(--odo-text)', border: '1px solid var(--odo-line)' }}>
+                                {c.clinicalState}
+                              </span>
                             </div>
-                          )}
-                        </div>
-                      ))
+                            <div style={{ color: 'var(--odo-text-muted)', fontSize: '11.5px' }}>
+                              Surfaces: <strong>{c.surfaces.join(', ')}</strong> · {new Date(c.diagnosedAt).toLocaleDateString()}
+                            </div>
+                            {c.notes && <div style={{ color: 'var(--odo-text)' }}>{c.notes}</div>}
+                            {isEditing ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '6px', paddingTop: '6px', borderTop: '1px solid var(--odo-line)' }}>
+                                <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                                  {availSurfs.map((s) => {
+                                    const active = editCondSurfaces.includes(s.code)
+                                    return (
+                                      <button
+                                        key={s.code}
+                                        type="button"
+                                        onClick={() =>
+                                          setEditCondSurfaces((prev) => {
+                                            const base = prev.filter((x) => x !== 'WHOLE') as ToothSurfaceCode[]
+                                            return base.includes(s.code)
+                                              ? base.filter((x) => x !== s.code)
+                                              : [...base, s.code]
+                                          })
+                                        }
+                                        className={`odo-surf-pill${active ? ' odo-surf-pill--active' : ''}`}
+                                      >
+                                        {s.code}
+                                      </button>
+                                    )
+                                  })}
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditCondSurfaces(['WHOLE'])}
+                                    className={`odo-surf-pill${editCondSurfaces.includes('WHOLE') ? ' odo-surf-pill--active' : ''}`}
+                                  >
+                                    WHOLE
+                                  </button>
+                                </div>
+                                <select
+                                  className="pat-form-select"
+                                  value={editCondState}
+                                  onChange={(e) => setEditCondState(e.target.value as ClinicalState)}
+                                  aria-label="Edit condition state"
+                                >
+                                  <option value="EXISTING">Existing</option>
+                                  <option value="PLANNED">Planned</option>
+                                  <option value="COMPLETED">Completed</option>
+                                </select>
+                                <input
+                                  type="text"
+                                  className="pat-form-input"
+                                  value={editCondNotes}
+                                  onChange={(e) => setEditCondNotes(e.target.value)}
+                                  placeholder="Update clinical notes..."
+                                />
+                                <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingConditionId(null)}
+                                    className="pat-btn pat-btn-secondary"
+                                    style={{ padding: '3px 8px', fontSize: '11px' }}
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={() => handleSaveEditedCondition(c)}
+                                    data-testid={`odo-save-edit-condition-${c.id}`}
+                                    className="pat-btn pat-btn-primary"
+                                    style={{ padding: '3px 8px', fontSize: '11px' }}
+                                  >
+                                    Save Changes
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              canWrite && (
+                                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', flexWrap: 'wrap' }}>
+                                  {c.clinicalState !== 'COMPLETED' && (
+                                    <button
+                                      type="button"
+                                      disabled={saving}
+                                      onClick={() => handleCompleteCondition(c)}
+                                      data-testid={`odo-complete-condition-${c.id}`}
+                                      style={{ background: 'none', border: 'none', color: '#059669', fontSize: '11px', fontWeight: 600, cursor: 'pointer' }}
+                                    >
+                                      Mark Completed
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    disabled={saving}
+                                    onClick={() => handleStartEditCondition(c)}
+                                    data-testid={`odo-edit-condition-${c.id}`}
+                                    style={{ background: 'none', border: 'none', color: '#0b8185', fontSize: '11px', fontWeight: 600, cursor: 'pointer' }}
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleArchiveCondition(c)}
+                                    style={{ background: 'none', border: 'none', color: 'var(--odo-text-muted)', fontSize: '11px', cursor: 'pointer' }}
+                                  >
+                                    Archive
+                                  </button>
+                                </div>
+                              )
+                            )}
+                          </div>
+                        )
+                      })
                     )}
+                  </div>
+                )}
+
+                {primaryTooth && (
+                  <div className="odo-panel-section">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <h4 style={{ margin: 0 }}>Periodontal Status</h4>
+                      <button
+                        type="button"
+                        className="pat-btn pat-btn-secondary"
+                        style={{ padding: '4px 8px', fontSize: '11.5px' }}
+                        onClick={() => {
+                          setPerioTooth(String(primaryTooth))
+                          setSubView('periodontal')
+                        }}
+                      >
+                        <Activity size={12} /> Chart Periodontal ({(odontogram?.periodontal || []).filter((p) => p.toothNumber === primaryTooth).length})
+                      </button>
+                    </div>
                   </div>
                 )}
 
@@ -1149,6 +1391,270 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
               </>
             )}
           </aside>
+        </div>
+      )}
+
+      {/* VIEW 2: PERIODONTAL CHARTING */}
+      {subView === 'periodontal' && (
+        <div className="odo-main-grid" data-testid="odo-periodontal-view">
+          <div className="odo-panel-section">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+              <h4 style={{ margin: 0 }}>6-Site Periodontal Probing &amp; Gingival Margin Chart</h4>
+              <span style={{ fontSize: '11.5px', color: 'var(--odo-text-muted)' }}>
+                Pocket Depth: {PERIODONTAL_RANGES.pocketDepth.min}–{PERIODONTAL_RANGES.pocketDepth.max} mm · Gingival Margin: {PERIODONTAL_RANGES.gingivalMargin.min} to {PERIODONTAL_RANGES.gingivalMargin.max} mm
+              </span>
+            </div>
+
+            {perioError && (
+              <div
+                role="alert"
+                data-testid="perio-validation-error"
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  background: '#fef2f2',
+                  border: '1px solid #fca5a5',
+                  color: '#b91c1c',
+                  fontSize: '12.5px',
+                  fontWeight: 600,
+                }}
+              >
+                {perioError}
+              </div>
+            )}
+
+            <form noValidate onSubmit={handleSavePerio} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
+                <div>
+                  <label htmlFor="perio-tooth-select" style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                    FDI Tooth #
+                  </label>
+                  <select
+                    id="perio-tooth-select"
+                    data-testid="perio-tooth-select"
+                    className="pat-form-select"
+                    value={perioTooth}
+                    disabled={!canWrite}
+                    onChange={(e) => setPerioTooth(e.target.value)}
+                  >
+                    {[
+                      ...PERMANENT_QUADRANTS.upperRight,
+                      ...PERMANENT_QUADRANTS.upperLeft,
+                      ...PERMANENT_QUADRANTS.lowerRight,
+                      ...PERMANENT_QUADRANTS.lowerLeft,
+                      ...PRIMARY_QUADRANTS.upperRight,
+                      ...PRIMARY_QUADRANTS.upperLeft,
+                      ...PRIMARY_QUADRANTS.lowerRight,
+                      ...PRIMARY_QUADRANTS.lowerLeft,
+                    ].map((num) => (
+                      <option key={num} value={String(num)}>
+                        #{num} — {getFdiToothName(num)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="perio-mobility" style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                    Mobility Grade (0–3)
+                  </label>
+                  <input
+                    id="perio-mobility"
+                    data-testid="perio-mobility"
+                    type="text"
+                    inputMode="numeric"
+                    disabled={!canWrite}
+                    className="pat-form-input"
+                    value={perioMobility}
+                    onChange={(e) => setPerioMobility(e.target.value)}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="perio-furcation" style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                    Furcation Grade (0–3)
+                  </label>
+                  <input
+                    id="perio-furcation"
+                    data-testid="perio-furcation"
+                    type="text"
+                    inputMode="numeric"
+                    disabled={!canWrite}
+                    className="pat-form-input"
+                    value={perioFurcation}
+                    onChange={(e) => setPerioFurcation(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
+                  Pocket Depths (mm, 0–20)
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: '8px' }}>
+                  {[
+                    { key: 'mb', label: 'MB', val: perioMb, set: setPerioMb },
+                    { key: 'b', label: 'B', val: perioB, set: setPerioB },
+                    { key: 'db', label: 'DB', val: perioDb, set: setPerioDb },
+                    { key: 'ml', label: 'ML', val: perioMl, set: setPerioMl },
+                    { key: 'l', label: 'L', val: perioL, set: setPerioL },
+                    { key: 'dl', label: 'DL', val: perioDl, set: setPerioDl },
+                  ].map((s) => (
+                    <div key={s.key}>
+                      <label htmlFor={`perio-pd-${s.key}`} style={{ display: 'block', fontSize: '11px', fontWeight: 600, marginBottom: '3px' }}>
+                        PD {s.label}
+                      </label>
+                      <input
+                        id={`perio-pd-${s.key}`}
+                        data-testid={`perio-pd-${s.key}`}
+                        type="text"
+                        inputMode="decimal"
+                        disabled={!canWrite}
+                        className="pat-form-input"
+                        value={s.val}
+                        onChange={(e) => s.set(e.target.value)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
+                  Gingival Margins (mm, -15 to 15)
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: '8px' }}>
+                  {[
+                    { key: 'mb', label: 'MB', val: perioGmMb, set: setPerioGmMb },
+                    { key: 'b', label: 'B', val: perioGmB, set: setPerioGmB },
+                    { key: 'db', label: 'DB', val: perioGmDb, set: setPerioGmDb },
+                    { key: 'ml', label: 'ML', val: perioGmMl, set: setPerioGmMl },
+                    { key: 'l', label: 'L', val: perioGmL, set: setPerioGmL },
+                    { key: 'dl', label: 'DL', val: perioGmDl, set: setPerioGmDl },
+                  ].map((s) => (
+                    <div key={s.key}>
+                      <label htmlFor={`perio-gm-${s.key}`} style={{ display: 'block', fontSize: '11px', fontWeight: 600, marginBottom: '3px' }}>
+                        GM {s.label}
+                      </label>
+                      <input
+                        id={`perio-gm-${s.key}`}
+                        data-testid={`perio-gm-${s.key}`}
+                        type="text"
+                        inputMode="decimal"
+                        disabled={!canWrite}
+                        className="pat-form-input"
+                        value={s.val}
+                        onChange={(e) => s.set(e.target.value)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', fontSize: '12.5px' }}>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    data-testid="perio-bop"
+                    checked={perioBop}
+                    disabled={!canWrite}
+                    onChange={(e) => setPerioBop(e.target.checked)}
+                  />
+                  Bleeding on Probing (BOP)
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    data-testid="perio-plaque"
+                    checked={perioPlaque}
+                    disabled={!canWrite}
+                    onChange={(e) => setPerioPlaque(e.target.checked)}
+                  />
+                  Plaque Present
+                </label>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    data-testid="perio-calculus"
+                    checked={perioCalculus}
+                    disabled={!canWrite}
+                    onChange={(e) => setPerioCalculus(e.target.checked)}
+                  />
+                  Calculus Present
+                </label>
+              </div>
+
+              <input
+                type="text"
+                data-testid="perio-notes"
+                className="pat-form-input"
+                placeholder="Periodontal findings / clinical notes..."
+                value={perioNotes}
+                disabled={!canWrite}
+                onChange={(e) => setPerioNotes(e.target.value)}
+              />
+
+              {canWrite && (
+                <div>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    data-testid="perio-save-btn"
+                    className="pat-btn pat-btn-primary"
+                  >
+                    <Plus size={14} /> {saving ? 'Saving...' : 'Save Periodontal Measurements'}
+                  </button>
+                </div>
+              )}
+            </form>
+          </div>
+
+          <div className="odo-panel-section" data-testid="perio-entries-table">
+            <h4>Saved Periodontal Measurements ({odontogram?.periodontal.length || 0})</h4>
+            {(odontogram?.periodontal || []).length === 0 ? (
+              <div className="odo-empty-state">No periodontal charting records recorded yet.</div>
+            ) : (
+              <div style={{ overflowX: 'auto' }}>
+                <table className="tp-stage-items-table" style={{ width: '100%' }}>
+                  <thead>
+                    <tr>
+                      <th>Tooth</th>
+                      <th>Pocket Depths (MB/B/DB · ML/L/DL)</th>
+                      <th>Gingival Margins (MB/B/DB · ML/L/DL)</th>
+                      <th>Indices</th>
+                      <th>Notes</th>
+                      <th>Recorded</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {odontogram!.periodontal.map((entry) => {
+                      const pd = entry.pocketDepths || {}
+                      const gm = entry.gingivalMargins || {}
+                      return (
+                        <tr key={entry.id} data-testid={`perio-entry-row-${entry.toothNumber}`}>
+                          <td><strong>#{entry.toothNumber}</strong></td>
+                          <td>
+                            {`${pd.mb ?? '—'}/${pd.b ?? '—'}/${pd.db ?? '—'} · ${pd.ml ?? '—'}/${pd.l ?? '—'}/${pd.dl ?? '—'} mm`}
+                          </td>
+                          <td>
+                            {entry.gingivalMargins
+                              ? `${gm.mb ?? '—'}/${gm.b ?? '—'}/${gm.db ?? '—'} · ${gm.ml ?? '—'}/${gm.l ?? '—'}/${gm.dl ?? '—'} mm`
+                              : '—'}
+                          </td>
+                          <td>
+                            Mob: {entry.mobility ?? 0} · Furc: {entry.furcation ?? 0}
+                            {entry.bleedingOnProbing ? ' · BOP+' : ''}
+                          </td>
+                          <td>{entry.notes || '—'}</td>
+                          <td>{new Date(entry.recordedAt).toLocaleDateString()}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

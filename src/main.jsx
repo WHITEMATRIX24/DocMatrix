@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import App from './App.jsx'
 import { restoreSession } from './services/authService'
+import { trackInitialSessionRestore } from './services/authSession'
 import { installIdleSessionLock } from './services/idleSession'
 import { applyTheme, getThemePreference, initSystemThemeListener } from './components/ThemeToggle'
 import './styles.css'
@@ -26,7 +27,7 @@ import '@fontsource/manrope/600.css'
 import '@fontsource/manrope/700.css'
 import '@fontsource/manrope/800.css'
 
-restoreSession().catch(() => {})
+trackInitialSessionRestore(restoreSession().catch(() => null))
 installIdleSessionLock()
 applyTheme(getThemePreference(), false)
 initSystemThemeListener()

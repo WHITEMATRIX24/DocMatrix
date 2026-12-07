@@ -166,7 +166,24 @@ export const TreatmentPlansPage: React.FC = () => {
 
   return (
     <section className="clinic-record-page pat-profile-page" data-testid="feature-page-clin.plans">
-      {statusError && <p role="alert">{statusError}</p>}
+      {statusError && (
+        <p
+          role="alert"
+          data-testid="tp-status-error"
+          style={{
+            padding: '10px 14px',
+            marginBottom: '12px',
+            borderRadius: '8px',
+            background: '#fef2f2',
+            border: '1px solid #fca5a5',
+            color: '#b91c1c',
+            fontSize: '13px',
+            fontWeight: 600,
+          }}
+        >
+          {statusError}
+        </p>
+      )}
       {/* Header */}
       <header
         className="clinic-record-header"
@@ -446,6 +463,8 @@ export const TreatmentPlansPage: React.FC = () => {
                     <td>
                       <select
                         value={plan.status}
+                        aria-label="Treatment plan status"
+                        data-testid={`tp-row-status-select-${plan.id}`}
                         disabled={!!savingStatus || !canClinic(getPermissionUser(), 'treatment.write')} onChange={(e) => handleStatusChange(plan.id, e.target.value as TreatmentPlanRecord['status'])}
                         style={{
                           ...badgeStyle,
@@ -463,6 +482,7 @@ export const TreatmentPlansPage: React.FC = () => {
                         <option value="Pending">Pending</option>
                         <option value="Completed">Completed</option>
                         {plan.status === 'Rejected' && <option value="Rejected">Rejected</option>}
+                        {plan.status === 'Cancelled' && <option value="Cancelled">Cancelled</option>}
                       </select>
                     </td>
 

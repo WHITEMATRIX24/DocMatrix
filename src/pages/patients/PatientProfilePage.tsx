@@ -341,6 +341,12 @@ export const PatientProfilePage: React.FC = () => {
   const [viewingNote, setViewingNote] = useState<ClinicalNoteRecord | null>(null)
   const [printingNote, setPrintingNote] = useState<ClinicalNoteRecord | null>(null)
   const [aftercareNote, setAftercareNote] = useState<ClinicalNoteRecord | null>(null)
+  const [noteActionError, setNoteActionError] = useState<string | null>(null)
+
+  const activeViewingNote = useMemo(() => {
+    if (!viewingNote) return null
+    return clinicalNotes.find((cn) => cn.id === viewingNote.id) || viewingNote
+  }, [clinicalNotes, viewingNote])
 
   // Treatment plan modal state
   const [tpModalOpen, setTpModalOpen] = useState(false)
@@ -1482,7 +1488,13 @@ export const PatientProfilePage: React.FC = () => {
                 </div>
               </div>
 
-              {patientNotes.length > 0 ? (
+              {noteActionError && (
+              <div className="cn-safety-banner cn-safety-banner-error" role="alert">
+                <span>{noteActionError}</span>
+              </div>
+            )}
+
+            {patientNotes.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   {patientNotes.slice(0, 3).map((note) => {
                     const isFinal = note.status === 'FINALIZED'
@@ -2263,6 +2275,12 @@ export const PatientProfilePage: React.FC = () => {
               </div>
             </div>
 
+            {noteActionError && (
+              <div className="cn-safety-banner cn-safety-banner-error" role="alert">
+                <span>{noteActionError}</span>
+              </div>
+            )}
+
             {patientNotes.length > 0 ? (
               <div className="cn-table-container">
                 <div className="cn-table-scroll">
@@ -2357,7 +2375,12 @@ export const PatientProfilePage: React.FC = () => {
                                     type="button"
                                     className="cn-btn cn-btn-success cn-btn-sm"
                                     onClick={async () => {
-                                      await finalizeClinicalNote(note.id)
+                                      setNoteActionError(null)
+                                      try {
+                                        await finalizeClinicalNote(note.id)
+                                      } catch (err: any) {
+                                        setNoteActionError(err?.message || 'Failed to finalize clinical note.')
+                                      }
                                     }}
                                     title="Finalize note"
                                   >
@@ -2935,9 +2958,9 @@ export const PatientProfilePage: React.FC = () => {
         />
       )}
 
-      {viewingNote && (
+      {activeViewingNote && (
         <ClinicalNoteDetailsModal
-          note={viewingNote}
+          note={activeViewingNote}
           onClose={() => setViewingNote(null)}
           onPrint={(n) => {
             setViewingNote(null);
@@ -2948,11 +2971,13 @@ export const PatientProfilePage: React.FC = () => {
             navigate(`/clinical/notes/${n.id}/edit?patientId=${patient.backendId || patient.id}`);
           }}
           onFinalize={async (n) => {
+            setNoteActionError(null);
             try {
               const fin = await finalizeClinicalNote(n.id);
               setViewingNote(fin);
-            } catch (err) {
+            } catch (err: any) {
               console.error('Failed to finalize:', err);
+              setNoteActionError(err?.message || 'Failed to finalize clinical note.');
             }
           }}
         />

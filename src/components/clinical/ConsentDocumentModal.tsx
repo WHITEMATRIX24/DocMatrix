@@ -395,7 +395,13 @@ export const ConsentDocumentModal: React.FC<ConsentDocumentModalProps> = ({
             </div>
           </div>
 
-          <button type="button" onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}>
+          <button
+            type="button"
+            aria-label="Close Consent Modal"
+            data-testid="close-consent-modal-btn"
+            onClick={onClose}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b' }}
+          >
             <X size={20} />
           </button>
         </div>
