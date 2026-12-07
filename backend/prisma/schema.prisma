@@ -549,6 +549,10 @@ model PatientDocument {
   uploadedByName String?
   sizeBytes Int?
   archivedAt DateTime?
+  legalHold Boolean @default(false)
+  legalHoldReason String?
+  legalHoldById String?
+  legalHoldAt DateTime?
   title      String
   category   String   // 'Radiology' | 'Intraoral Photo' | 'Lab Report' | 'Prescription' | 'Consent' | 'Other'
   fileName   String

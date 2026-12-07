@@ -1,4 +1,8 @@
 import { DocumentQueryDto } from './dto/document-query.dto.js';
+import {
+  DocumentLegalHoldDto,
+  DocumentLegalHoldReasonDto,
+} from './dto/document-legal-hold.dto.js';
 import { CLINICAL_UPLOAD_LIMITS, clinicalDownloadHeaders } from '../storage/upload-limits.js';
 import { RequireOperation } from '../common/decorators/operation-permission.decorator.js';
 import {
@@ -292,6 +296,57 @@ export class ClinicalController {
   @RequireOperation('document.delete')
   restoreDocument(@CurrentUser() user: AuthenticatedUser, @Param('patientId') patientId: string, @Param('docId') docId: string) {
     return this.clinicalService.setDocumentArchived(user.clinicId!, patientId, docId, false, user);
+  }
+
+  @Patch('patients/:patientId/documents/:docId/legal-hold')
+  @RequireOperation('document.delete')
+  setDocumentLegalHold(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('patientId') patientId: string,
+    @Param('docId') docId: string,
+    @Body() dto: DocumentLegalHoldDto,
+  ) {
+    return this.clinicalService.setDocumentLegalHold(
+      user.clinicId!,
+      patientId,
+      docId,
+      dto,
+      user,
+    );
+  }
+
+  @Post('patients/:patientId/documents/:docId/legal-hold')
+  @RequireOperation('document.delete')
+  enableDocumentLegalHold(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('patientId') patientId: string,
+    @Param('docId') docId: string,
+    @Body() dto: DocumentLegalHoldReasonDto,
+  ) {
+    return this.clinicalService.setDocumentLegalHold(
+      user.clinicId!,
+      patientId,
+      docId,
+      { legalHold: true, reason: dto?.reason },
+      user,
+    );
+  }
+
+  @Post('patients/:patientId/documents/:docId/legal-hold/release')
+  @RequireOperation('document.delete')
+  releaseDocumentLegalHold(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('patientId') patientId: string,
+    @Param('docId') docId: string,
+    @Body() dto?: DocumentLegalHoldReasonDto,
+  ) {
+    return this.clinicalService.setDocumentLegalHold(
+      user.clinicId!,
+      patientId,
+      docId,
+      { legalHold: false, reason: dto?.reason },
+      user,
+    );
   }
 
   @Post('patients/:patientId/documents')

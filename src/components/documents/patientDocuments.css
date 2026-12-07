@@ -353,6 +353,18 @@
   background: #e8f6f5;
   color: #0b8185;
 }
+.dm-doc-badge.is-hold {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+.dm-doc-hold-reason {
+  color: #92400e;
+  font-weight: 500;
+}
 .dm-documents .dm-doc-file-info {
   font-size: 11px;
   display: flex;
@@ -403,6 +415,19 @@
 }
 .dm-doc-actions .dm-doc-archive {
   color: var(--doc-muted);
+}
+.dm-doc-actions .dm-doc-archive.is-blocked {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.dm-doc-actions .dm-doc-legal-hold {
+  color: #92400e;
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
+.dm-doc-actions .dm-doc-legal-hold.is-active {
+  background: #fef3c7;
+  font-weight: 600;
 }
 .dm-doc-empty {
   padding: 44px 20px;

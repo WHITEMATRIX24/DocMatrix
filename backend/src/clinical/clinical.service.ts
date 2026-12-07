@@ -15,6 +15,7 @@ import {
   BatchSaveToothConditionsDto,
 } from './dto/save-tooth-condition.dto.js';
 import { ADULT_TEETH, DOCUMENT_CATEGORIES, CreateDocumentDto } from './dto/create-document.dto.js';
+import { DocumentLegalHoldDto } from './dto/document-legal-hold.dto.js';
 import { CreateConsentDto } from './dto/create-consent.dto.js';
 import { UpdateConsentDto } from './dto/update-consent.dto.js';
 import {
@@ -235,6 +236,12 @@ export class ClinicalService {
       documentDate: doc.documentDate, uploadedById: doc.uploadedById,
       uploadedByName: doc.uploadedByName || doc.doctorName, sizeBytes: doc.sizeBytes,
       archivedAt: doc.archivedAt,
+      legalHold: Boolean(doc.legalHold),
+      legalHoldReason: doc.legalHoldReason || null,
+      legalHoldById: doc.legalHoldById || null,
+      legalHoldAt: doc.legalHoldAt
+        ? (doc.legalHoldAt instanceof Date ? doc.legalHoldAt : new Date(doc.legalHoldAt)).toISOString()
+        : null,
       createdAt: doc.createdAt instanceof Date ? doc.createdAt.toISOString() : new Date(doc.createdAt).toISOString(),
       updatedAt: doc.updatedAt instanceof Date ? doc.updatedAt.toISOString() : new Date(doc.updatedAt).toISOString(),
     };
@@ -333,10 +340,19 @@ export class ClinicalService {
     return this.serializeDocument(doc, patient.patientCode);
   }
 
-  private async documentAudit(tx: any, clinicId: string, documentId: string, patientId: string, action: string, actor?: AuthenticatedUser) {
+  private async documentAudit(
+    tx: any,
+    clinicId: string,
+    documentId: string,
+    patientId: string,
+    action: string,
+    actor?: AuthenticatedUser,
+    extraMetadata?: Record<string, any>,
+    description = 'Patient document record action.',
+  ) {
     await tx.auditEvent.create({ data: { id: crypto.randomUUID(), clinicId, module: 'Clinical', action,
       actorId: actor?.id, actorName: actor?.fullName || 'System', actorRole: actor?.role || 'SYSTEM',
-      description: 'Patient document record action.', severity: 'info', outcome: 'SUCCESS', metadata: { documentId, patientId } } });
+      description, severity: 'info', outcome: 'SUCCESS', metadata: { documentId, patientId, ...(extraMetadata || {}) } } });
   }
 
   async getDocument(clinicId: string, patientIdOrCode: string, docId: string, actor?: AuthenticatedUser) {
@@ -367,11 +383,78 @@ export class ClinicalService {
     if (!actor || !['ORGANIZATION_ADMIN', 'BRANCH_ADMIN'].includes(actor.role) && !actor.isPlatformAdmin) throw new ForbiddenException('Document retention management requires an administrator.');
     const patient = await this.resolvePatient(clinicId, patientRef);
     return this.prisma.$transaction(async tx => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await (tx as any).$queryRaw`SELECT "id" FROM "PatientDocument" WHERE "id" = ${docId} AND "clinicId" = ${clinicId} AND "patientId" = ${patient.id} FOR UPDATE`;
+      }
       const existing = await tx.patientDocument.findFirst({ where: { id: docId, clinicId, patientId: patient.id } });
       if (!existing) throw new NotFoundException('Document not found.');
+      if (archived && existing.legalHold) {
+        throw new BadRequestException('Cannot archive document while Legal Hold is active. Release the legal hold first.');
+      }
       await tx.patientDocument.update({ where: { id: docId }, data: { archivedAt: archived ? new Date() : null } });
       await this.documentAudit(tx, clinicId, docId, patient.id, archived ? 'DOCUMENT_ARCHIVED' : 'DOCUMENT_RESTORED', actor);
       return { success: true, message: archived ? 'Document archived; file and audit history retained.' : 'Document restored.' };
+    });
+  }
+
+  async setDocumentLegalHold(
+    clinicId: string,
+    patientRef: string,
+    docId: string,
+    dto: DocumentLegalHoldDto,
+    actor?: AuthenticatedUser,
+  ) {
+    if (!actor || (!['ORGANIZATION_ADMIN', 'BRANCH_ADMIN'].includes(actor.role) && !actor.isPlatformAdmin)) {
+      throw new ForbiddenException('Document legal hold management requires an administrator.');
+    }
+    const cleanReason = typeof dto.reason === 'string' ? dto.reason.trim() : '';
+    if (dto.legalHold && !cleanReason) {
+      throw new BadRequestException('A reason is required when enabling legal hold.');
+    }
+    const patient = await this.resolvePatient(clinicId, patientRef);
+    return this.prisma.$transaction(async (tx) => {
+      if (typeof (tx as any).$queryRaw === 'function') {
+        await (tx as any).$queryRaw`SELECT "id" FROM "PatientDocument" WHERE "id" = ${docId} AND "clinicId" = ${clinicId} AND "patientId" = ${patient.id} FOR UPDATE`;
+      }
+      const existing = await tx.patientDocument.findFirst({
+        where: { id: docId, clinicId, patientId: patient.id },
+      });
+      if (!existing) {
+        throw new NotFoundException('Document not found.');
+      }
+      const now = new Date();
+      const updated = await tx.patientDocument.update({
+        where: { id: docId },
+        data: dto.legalHold
+          ? {
+              legalHold: true,
+              legalHoldReason: cleanReason,
+              legalHoldById: actor.id,
+              legalHoldAt: now,
+            }
+          : {
+              legalHold: false,
+              legalHoldReason: null,
+              legalHoldById: null,
+              legalHoldAt: null,
+            },
+      });
+      await this.documentAudit(
+        tx,
+        clinicId,
+        docId,
+        patient.id,
+        dto.legalHold ? 'DOCUMENT_LEGAL_HOLD_ENABLED' : 'DOCUMENT_LEGAL_HOLD_RELEASED',
+        actor,
+        {
+          legalHold: dto.legalHold,
+          ...(cleanReason ? { reason: cleanReason } : {}),
+        },
+        dto.legalHold
+          ? 'Legal hold enabled on patient document.'
+          : 'Legal hold released on patient document.',
+      );
+      return this.serializeDocument(updated, patient.patientCode);
     });
   }
 
@@ -1748,11 +1831,11 @@ export class ClinicalService {
       if (existing.status === 'Revoked') throw new BadRequestException('Revoked consent is immutable. Create a new consent.');
       if (existing.status === 'Signed' && (dto.status !== 'Revoked' || dto.signatureData !== undefined || dto.notes !== undefined || dto.witnessName !== undefined)) throw new BadRequestException('Signed consent is immutable. Revoke it and record a new consent.');
       if (dto.status === 'Signed' && (!(dto.signatureData || existing.signatureData) || !existing.consentText)) throw new BadRequestException('Signed consent requires exact wording and signature evidence.');
-      const evidence = { ...existing, ...dto };
+      const evidence = Object.assign({}, existing, dto);
       const evidenceHash = crypto.createHash('sha256').update(JSON.stringify(evidence)).digest('hex');
       // Preserve an existing legacy record before its first managed update.
       await tx.consentRevision.create({ data: { consentId, clinicId, actorId: actor?.id || 'unknown', action: 'BEFORE_CHANGE', snapshot: JSON.parse(JSON.stringify(existing)), evidenceHash: existing.evidenceHash || crypto.createHash('sha256').update(JSON.stringify(existing)).digest('hex') } });
-      const updated = await tx.patientConsent.update({ where: { id: consentId }, data: { ...dto, evidenceHash, ...(dto.status === 'Revoked' ? { revokedAt: new Date() } : {}) } });
+      const updated = await tx.patientConsent.update({ where: { id: consentId }, data: Object.assign({}, dto, { evidenceHash }, dto.status === 'Revoked' ? { revokedAt: new Date() } : {}) });
       await tx.consentRevision.create({ data: { consentId, clinicId, actorId: actor?.id || 'unknown', action: dto.status === 'Revoked' ? 'REVOKED' : 'UPDATED', snapshot: JSON.parse(JSON.stringify(updated)), evidenceHash } });
       return this.serializeConsent(updated, patient.patientCode);
     });

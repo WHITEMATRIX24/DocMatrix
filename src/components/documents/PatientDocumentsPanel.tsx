@@ -71,6 +71,10 @@ type Document = {
   notes?: string;
   appointment?: Appointment;
   archivedAt?: string;
+  legalHold?: boolean;
+  legalHoldReason?: string | null;
+  legalHoldById?: string | null;
+  legalHoldAt?: string | null;
 };
 type QueueItem = {
   requestId: string;
@@ -350,6 +354,12 @@ export function PatientDocumentsPanel({
     }
   }
   async function archive(doc: Document) {
+    if (!doc.archivedAt && doc.legalHold) {
+      setError(
+        "Cannot archive document while Legal Hold is active. Release the legal hold first.",
+      );
+      return;
+    }
     try {
       if (doc.archivedAt)
         await apiClient.post(`${base}/documents/${doc.id}/restore`);
@@ -360,6 +370,55 @@ export function PatientDocumentsPanel({
           doc.archivedAt
             ? "Document restored."
             : "Document archived. File and audit history retained.",
+        );
+      }
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
+  async function toggleLegalHold(doc: Document) {
+    if (doc.legalHold) {
+      if (
+        !window.confirm(
+          `Release Legal Hold on "${doc.title}"? Once released, administrators can archive this document.`,
+        )
+      ) {
+        return;
+      }
+      try {
+        await apiClient.patch(
+          `${base}/documents/${encodeURIComponent(doc.id)}/legal-hold`,
+          { legalHold: false },
+        );
+        if (!controller.current.signal.aborted) {
+          setError("");
+          setRevision((r) => r + 1);
+          setNotice("Legal Hold released.");
+        }
+      } catch (e: any) {
+        setError(e.message);
+      }
+      return;
+    }
+
+    const reason = window.prompt(
+      `Enter a reason for enabling Legal Hold on "${doc.title}":`,
+    );
+    if (reason === null) return;
+    if (!reason.trim()) {
+      setError("A reason is required to enable Legal Hold.");
+      return;
+    }
+    try {
+      await apiClient.patch(
+        `${base}/documents/${encodeURIComponent(doc.id)}/legal-hold`,
+        { legalHold: true, reason: reason.trim() },
+      );
+      if (!controller.current.signal.aborted) {
+        setError("");
+        setRevision((r) => r + 1);
+        setNotice(
+          "Legal Hold enabled. Document cannot be archived while held.",
         );
       }
     } catch (e: any) {
@@ -660,6 +719,14 @@ export function PatientDocumentsPanel({
                   {doc.archivedAt && (
                     <span className="dm-doc-badge">Archived</span>
                   )}
+                  {doc.legalHold && (
+                    <span
+                      className="dm-doc-badge is-hold"
+                      title={doc.legalHoldReason || "Legal Hold active"}
+                    >
+                      <ShieldCheck size={12} aria-hidden="true" /> Legal Hold
+                    </span>
+                  )}
                 </div>
                 <p className="dm-doc-file-info">
                   {doc.fileName} <span aria-hidden="true">&middot;</span>{" "}
@@ -679,6 +746,11 @@ export function PatientDocumentsPanel({
                   )}
                   {doc.treatmentContext && (
                     <span>Treatment: {doc.treatmentContext}</span>
+                  )}
+                  {doc.legalHold && doc.legalHoldReason && (
+                    <span className="dm-doc-hold-reason">
+                      Legal Hold: {doc.legalHoldReason}
+                    </span>
                   )}
                 </div>
                 {doc.appointment && (
@@ -706,9 +778,26 @@ export function PatientDocumentsPanel({
                         </button>
                       </>
                     )}
+                    {canArchive && !doc.archivedAt && (
+                      <button
+                        className={`dm-doc-legal-hold ${doc.legalHold ? "is-active" : ""}`}
+                        onClick={() => toggleLegalHold(doc)}
+                      >
+                        <ShieldCheck size={14} aria-hidden="true" />
+                        {doc.legalHold
+                          ? "Release Legal Hold"
+                          : "Enable Legal Hold"}
+                      </button>
+                    )}
                     {canArchive && (
                       <button
-                        className="dm-doc-archive"
+                        className={`dm-doc-archive ${!doc.archivedAt && doc.legalHold ? "is-blocked" : ""}`}
+                        aria-disabled={!doc.archivedAt && doc.legalHold ? true : undefined}
+                        title={
+                          !doc.archivedAt && doc.legalHold
+                            ? "Archive blocked while Legal Hold is active"
+                            : undefined
+                        }
                         onClick={() => archive(doc)}
                       >
                         <Archive size={14} aria-hidden="true" />

@@ -328,4 +328,127 @@ describe('Patient documents phases 1 and 2', () => {
       expect.arrayContaining(['toothNumbers', 'documentDate']),
     );
   });
+
+  describe('Document-level Legal Hold', () => {
+    it('allows admin to enable and release legal hold with audit events', async () => {
+      const now = new Date();
+      db.patient.findFirst.mockResolvedValue({
+        id: 'p',
+        patientCode: 'P-1',
+        clinicId: 'c',
+      });
+      db.patientDocument.findFirst.mockResolvedValue({
+        id: 'd',
+        clinicId: 'c',
+        patientId: 'p',
+        legalHold: false,
+      });
+      db.patientDocument.update.mockResolvedValue({
+        id: 'd',
+        clinicId: 'c',
+        patientId: 'p',
+        title: 'Scan',
+        category: 'Dental X-rays',
+        fileName: 'scan.pdf',
+        fileSize: '1 KB',
+        mimeType: 'application/pdf',
+        legalHold: true,
+        legalHoldReason: 'Litigation hold',
+        legalHoldById: 'admin-1',
+        legalHoldAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+      const admin = { ...actor, id: 'admin-1', role: 'ORGANIZATION_ADMIN' };
+      const held = await service.setDocumentLegalHold(
+        'c',
+        'P-1',
+        'd',
+        { legalHold: true, reason: 'Litigation hold' },
+        admin,
+      );
+      expect(held.legalHold).toBe(true);
+      expect(held.legalHoldReason).toBe('Litigation hold');
+      expect(held.legalHoldById).toBe('admin-1');
+      expect(db.auditEvent.create.mock.calls[0][0].data.action).toBe(
+        'DOCUMENT_LEGAL_HOLD_ENABLED',
+      );
+
+      db.patientDocument.findFirst.mockResolvedValue({
+        id: 'd',
+        clinicId: 'c',
+        patientId: 'p',
+        legalHold: true,
+      });
+      db.patientDocument.update.mockResolvedValue({
+        id: 'd',
+        clinicId: 'c',
+        patientId: 'p',
+        title: 'Scan',
+        category: 'Dental X-rays',
+        fileName: 'scan.pdf',
+        fileSize: '1 KB',
+        mimeType: 'application/pdf',
+        legalHold: false,
+        legalHoldReason: null,
+        legalHoldById: null,
+        legalHoldAt: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      const released = await service.setDocumentLegalHold(
+        'c',
+        'P-1',
+        'd',
+        { legalHold: false },
+        admin,
+      );
+      expect(released.legalHold).toBe(false);
+      expect(db.auditEvent.create.mock.calls[1][0].data.action).toBe(
+        'DOCUMENT_LEGAL_HOLD_RELEASED',
+      );
+    });
+
+    it('rejects non-admin legal hold actions and missing reason when enabling', async () => {
+      await expect(
+        service.setDocumentLegalHold(
+          'c',
+          'P-1',
+          'd',
+          { legalHold: true, reason: 'Hold' },
+          actor,
+        ),
+      ).rejects.toThrow('administrator');
+      await expect(
+        service.setDocumentLegalHold(
+          'c',
+          'P-1',
+          'd',
+          { legalHold: true, reason: '   ' },
+          { ...actor, role: 'BRANCH_ADMIN' },
+        ),
+      ).rejects.toThrow('reason is required');
+    });
+
+    it('blocks archiving while legal hold is active', async () => {
+      db.patient.findFirst.mockResolvedValue({
+        id: 'p',
+        patientCode: 'P-1',
+        clinicId: 'c',
+      });
+      db.patientDocument.findFirst.mockResolvedValue({
+        id: 'd',
+        clinicId: 'c',
+        patientId: 'p',
+        legalHold: true,
+      });
+      await expect(
+        service.deleteDocument('c', 'P-1', 'd', {
+          ...actor,
+          role: 'ORGANIZATION_ADMIN',
+        }),
+      ).rejects.toThrow('Legal Hold');
+      expect(db.patientDocument.update).not.toHaveBeenCalled();
+    });
+  });
 });

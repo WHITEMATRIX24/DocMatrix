@@ -406,6 +406,115 @@ describe.skipIf(!url)(
             .auth(reception, { type: 'bearer' })
         ).status,
       ).toBe(403);
+
+      // Document-level Legal Hold end-to-end verification
+      const adminUser = await makeUser('ORGANIZATION_ADMIN');
+      const adminToken = await tokenFor(adminUser);
+      const foreignAdminToken = await tokenFor(
+        await makeUser('ORGANIZATION_ADMIN', foreignClinic.id),
+      );
+      const docPath = `${path}/${id}`;
+
+      // Non-admin (doctor & receptionist) rejected
+      expect(
+        (
+          await request(app.getHttpServer())
+            .patch(`${docPath}/legal-hold`)
+            .auth(doctor, { type: 'bearer' })
+            .send({ legalHold: true, reason: 'Doctor attempt' })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .patch(`${docPath}/legal-hold`)
+            .auth(reception, { type: 'bearer' })
+            .send({ legalHold: true, reason: 'Reception attempt' })
+        ).status,
+      ).toBe(403);
+
+      // Missing reason rejected
+      expect(
+        (
+          await request(app.getHttpServer())
+            .patch(`${docPath}/legal-hold`)
+            .auth(adminToken, { type: 'bearer' })
+            .send({ legalHold: true, reason: '   ' })
+        ).status,
+      ).toBe(400);
+
+      // Tenant isolation: foreign clinic admin cannot toggle legal hold
+      expect(
+        (
+          await request(app.getHttpServer())
+            .patch(`${docPath}/legal-hold`)
+            .auth(foreignAdminToken, { type: 'bearer' })
+            .send({ legalHold: true, reason: 'Cross-clinic attempt' })
+        ).status,
+      ).toBe(404);
+
+      // Admin enables legal hold
+      const enabled = await request(app.getHttpServer())
+        .patch(`${docPath}/legal-hold`)
+        .auth(adminToken, { type: 'bearer' })
+        .send({ legalHold: true, reason: 'Audit preservation' });
+      expect(enabled.status).toBe(200);
+      expect(enabled.body).toMatchObject({
+        id,
+        legalHold: true,
+        legalHoldReason: 'Audit preservation',
+        legalHoldById: adminUser.id,
+      });
+
+      // Persists on GET refresh
+      const fetched = await request(app.getHttpServer())
+        .get(docPath)
+        .auth(doctor, { type: 'bearer' });
+      expect(fetched.status).toBe(200);
+      expect(fetched.body.legalHold).toBe(true);
+      expect(fetched.body.legalHoldReason).toBe('Audit preservation');
+
+      // Archive blocked while held
+      const blockedArchive = await request(app.getHttpServer())
+        .delete(docPath)
+        .auth(adminToken, { type: 'bearer' });
+      expect(blockedArchive.status).toBe(400);
+      expect(String(blockedArchive.body.message)).toContain('Legal Hold');
+
+      // Existing patient-level legalHold remains independent
+      const patientRow = await db.patient.findUniqueOrThrow({
+        where: { id: patient.id },
+      });
+      expect(patientRow.legalHold).toBe(false);
+
+      // Admin releases legal hold
+      const released = await request(app.getHttpServer())
+        .patch(`${docPath}/legal-hold`)
+        .auth(adminToken, { type: 'bearer' })
+        .send({ legalHold: false });
+      expect(released.status).toBe(200);
+      expect(released.body.legalHold).toBe(false);
+
+      // Audit events recorded for enable & release
+      expect(
+        await db.auditEvent.count({
+          where: {
+            clinicId: clinic.id,
+            action: {
+              in: [
+                'DOCUMENT_LEGAL_HOLD_ENABLED',
+                'DOCUMENT_LEGAL_HOLD_RELEASED',
+              ],
+            },
+          },
+        }),
+      ).toBe(2);
+
+      // Archive succeeds after release
+      const archived = await request(app.getHttpServer())
+        .delete(docPath)
+        .auth(adminToken, { type: 'bearer' });
+      expect(archived.status).toBe(200);
     });
   },
 );
