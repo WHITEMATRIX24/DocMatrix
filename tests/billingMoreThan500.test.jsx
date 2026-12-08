@@ -96,7 +96,7 @@ describe('Billing >500 invoices pagination & backend summary endpoints', () => {
         const slice = allInvoices.slice((page - 1) * limit, page * limit);
         return {
           data: slice,
-          meta: { total: allInvoices.length, page, limit, totalPages: 2 },
+          meta: { total: allInvoices.length, page, limit, totalPages: Math.ceil(allInvoices.length / limit) },
         };
       }
       if (path === '/billing/dashboard') {

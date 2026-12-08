@@ -227,7 +227,7 @@ class BillingApiService {
     return apiClient.get('/billing/invoices', queryParams)
   }
 
-  async getAllInvoices(pageSize = 500): Promise<{ data: BackendInvoice[]; meta?: any }> {
+  async getAllInvoices(pageSize = 100): Promise<{ data: BackendInvoice[]; meta?: any }> {
     const first = await this.getInvoices({ page: 1, limit: pageSize })
     const all = [...(first?.data || [])]
     const totalPages = Number(first?.meta?.totalPages || 0)

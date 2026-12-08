@@ -2301,7 +2301,7 @@ export const syncWithBackend = async (): Promise<void> => {
       allowed('clinical.read') ? apiClient.get<any[]>('/clinical-notes') : [],
       allowed('treatment.read') ? apiClient.get<any>('/treatment-plans')
         : allowed('billing.invoice.read') ? apiClient.get<any[]>('/billing/treatment-plans') : [],
-      allowed('billing.invoice.read') ? billingApi.getAllInvoices(500) : { data: [] },
+      allowed('billing.invoice.read') ? billingApi.getAllInvoices(100) : { data: [] },
       allowed('appointment.read') ? apiClient.get<any>('/appointments/scheduling-config') : {},
     ]);
 
