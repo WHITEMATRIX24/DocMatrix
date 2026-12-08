@@ -120,22 +120,9 @@ export class AuthController {
 
   @Public()
   @Post('register-clinic')
-  @HttpCode(HttpStatus.CREATED)
-  async registerClinic(
-    @Req() req: Request,
-    @Res({ passthrough: true }) res: Response,
-    @Body() dto: RegisterClinicDto,
-  ) {
-    const meta = {
-      userAgent: req.headers['user-agent'],
-      ipAddress: req.ip || req.socket.remoteAddress,
-    };
-    const result = await this.authService.registerClinic(dto, meta);
-    if (result.refreshToken) {
-      setRefreshCookie(res, result.refreshToken);
-    }
-    const { refreshToken, ...responseBody } = result;
-    return responseBody;
+  @HttpCode(HttpStatus.ACCEPTED)
+  registerClinic(@Body() dto: RegisterClinicDto) {
+    return this.authService.registerClinic(dto);
   }
 
   @Public()

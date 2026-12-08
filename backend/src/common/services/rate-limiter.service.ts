@@ -258,7 +258,7 @@ export class RateLimiterService implements OnModuleDestroy {
 
       if (ipResult.count >= this.bruteForceMaxFailures) {
         this.logger.warn(
-          `Security Notice: Brute-force threshold (${ipResult.count}) exceeded for IP ${ipPrefix} on account ${normalizedEmail}. Targeted lockout active for ${ipResult.ttlRemainingSeconds}s.`,
+          `Security Notice: Brute-force threshold (${ipResult.count}) exceeded for IP ${ipPrefix} on an account. Targeted lockout active for ${ipResult.ttlRemainingSeconds}s.`,
         );
         return {
           locked: true,
@@ -270,7 +270,7 @@ export class RateLimiterService implements OnModuleDestroy {
       const distributedThreshold = this.bruteForceMaxFailures * 4;
       if (accResult.count >= distributedThreshold) {
         this.logger.warn(
-          `Security Notice: Distributed credential attack detected on account ${normalizedEmail} (${accResult.count} failures). Temporary global protection active.`,
+          `Security Notice: Distributed credential attack detected on an account (${accResult.count} failures). Temporary global protection active.`,
         );
         return {
           locked: true,

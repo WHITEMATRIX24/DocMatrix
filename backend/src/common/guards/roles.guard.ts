@@ -49,7 +49,7 @@ export class RolesGuard implements CanActivate {
     }
 
     if (!requiredRoles || requiredRoles.length === 0) {
-      return true;
+      throw new ForbiddenException('Endpoint role policy is missing.');
     }
 
     const hasRole = requiredRoles.includes(user.role as StaffRole);

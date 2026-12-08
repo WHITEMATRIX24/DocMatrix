@@ -1,3 +1,4 @@
+import { getSafeNextPath } from '@/services/safeNavigation'
 // Hot reload trigger
 import React, { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
@@ -20,6 +21,7 @@ export default function Login({ onLoginSuccess }) {
   // Form input states
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [code, setCode] = useState('')
   const [rememberMe, setRememberMe] = useState(false)
 
   // Validation error states
@@ -64,9 +66,9 @@ export default function Login({ onLoginSuccess }) {
   useEffect(() => {
     const user = getCurrentUser()
     if (isAuthenticated() && !user?.isPlatformAdmin) {
-      navigate('/dashboard', { replace: true })
+      navigate(getSafeNextPath(new URLSearchParams(location.search).get('next')), { replace: true })
     }
-  }, [navigate])
+  }, [navigate, location.search])
 
   // Pre-fill remembered email (Requirement 6)
   useEffect(() => {
@@ -115,7 +117,7 @@ export default function Login({ onLoginSuccess }) {
     }
     if (user.accountSetupRequired) { navigate('/account-security', { replace: true }); return; }
     const params = new URLSearchParams(location.search)
-    const next = params.get('next') || '/dashboard'
+    const next = getSafeNextPath(params.get('next'))
     navigate(next, { replace: true })
   }
 
@@ -129,7 +131,7 @@ export default function Login({ onLoginSuccess }) {
     setLoading(true)
     try {
       // Requirement 4 & 5: Mock auth with demo account
-      const { user } = await login(email, password, rememberMe)
+      const { user } = await login(email, password, rememberMe, code)
       handleAuthSuccess(user)
     } catch (err) {
       setAuthError(err.message || 'Incorrect email or password')
@@ -144,6 +146,7 @@ export default function Login({ onLoginSuccess }) {
     <div className="login-page">
       {/* Top Navigation Bar */}
       <AuthNavbar currentView="login" showSiteNavigation={false} />
+      {location.state?.accountMessage && <p role="status">{location.state.accountMessage}</p>}
 
       {/* 3:2 Aspect Ratio Preserving Stage */}
       <div className="login-stage">
@@ -246,6 +249,11 @@ export default function Login({ onLoginSuccess }) {
                   {errors.password}
                 </p>
               )}
+            </div>
+
+            <div className="form-group">
+              <label className="input-field-label" htmlFor="login-code">Authenticator or recovery code (if enabled)</label>
+              <input id="login-code" name="code" className="form-input" autoComplete="one-time-code" maxLength={20} value={code} onChange={event => setCode(event.target.value.trim())} disabled={loading} />
             </div>
 
             {/* Remember Me & Forgot Password Row */}

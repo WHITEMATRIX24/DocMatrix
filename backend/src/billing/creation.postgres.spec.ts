@@ -11,7 +11,7 @@ if (url) {
 }
 describe.skipIf(!url)('Invoice creation integrity on PostgreSQL', () => {
   let db: PrismaClient, service: BillingService, clinic: any, patient: any, otherPatient: any;
-  const user = { id: 'synthetic-actor', role: 'RECEPTIONIST' } as any;
+  const user = { id: 'synthetic-actor', role: 'ACCOUNTANT' } as any;
   beforeAll(async () => {
     db = new PrismaClient({ datasources: { db: { url } } });
     clinic = await db.clinic.create({ data: { name: 'Synthetic billing clinic', slug: randomUUID(), email: 'test@example.test', phone: '000' } });

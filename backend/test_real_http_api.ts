@@ -1,11 +1,14 @@
+import { getJwtSecret } from './src/common/config/jwt.config.js';
+import { getCorsOptions } from './src/common/config/cors.config.js';
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { AppModule } from './src/app.module.js';
 import { PrismaClient, StaffRole } from '@prisma/client';
 import jwt from 'jsonwebtoken';
 
+if (process.env.NODE_ENV === 'production' || !['127.0.0.1', 'localhost'].includes(new URL(process.env.DATABASE_URL || '').hostname)) throw new Error('Disposable local database required.');
 const prisma = new PrismaClient();
-const JWT_SECRET = process.env.JWT_SECRET || 'docmatrix-dev-jwt-secret-replace-in-production';
+const JWT_SECRET = getJwtSecret();
 const TEST_PORT = 3099;
 const BASE_URL = `http://localhost:${TEST_PORT}`;
 
@@ -17,7 +20,7 @@ async function runRealHttpApiTests() {
   console.log('[1] Booting real NestJS Application with full HTTP pipeline...');
   const app = await NestFactory.create(AppModule, { logger: ['error', 'warn'] });
 
-  app.enableCors({ origin: true, credentials: true });
+  app.enableCors(getCorsOptions());
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,

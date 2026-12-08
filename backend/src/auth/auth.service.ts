@@ -1,20 +1,27 @@
+import { AccountRequestService } from './account-request.service.js';
+import { randomBytes } from 'node:crypto';
 import { MfaService, authScope } from './mfa.service.js';
 import { assertNewPassword } from './password.policy.js';
 import { isVerifiedPractitioner } from '../common/practitioner.policy.js';
 import { JWT_ALGORITHM } from '../common/config/jwt.config.js';
 import { assertClinicStatus } from '../common/clinic-status.policy.js';
-import { Injectable, UnauthorizedException, ForbiddenException, ConflictException, BadRequestException, Inject, Optional } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ForbiddenException, BadRequestException, Inject, Optional } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import bcrypt from 'bcryptjs';
 import fs from 'fs';
 import path from 'path';
-import { StaffRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { SessionService } from './session.service.js';
 import { RateLimiterService } from '../common/services/rate-limiter.service.js';
 import { AuditLogService } from '../common/services/audit-log.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterClinicDto } from './dto/register-clinic.dto.js';
+
+const dummyPasswordHashes = new Map(Array.from({ length: 9 }, (_, index) => {
+  const rounds = index + 4;
+  return [rounds, bcrypt.hashSync(randomBytes(32).toString('hex'), rounds)] as const;
+}));
+const dummyPasswordHash = dummyPasswordHashes.get(12)!;
 
 @Injectable()
 export class AuthService {
@@ -27,6 +34,7 @@ export class AuthService {
     @Optional() @Inject(RateLimiterService) private rateLimiter?: RateLimiterService,
     @Optional() @Inject(AuditLogService) private auditLog?: AuditLogService,
     @Optional() @Inject(MfaService) private mfa?: MfaService,
+    @Optional() @Inject(AccountRequestService) private requests?: AccountRequestService,
   ) {}
 
   private logSecurityEvent(
@@ -90,16 +98,19 @@ export class AuthService {
       },
     });
 
-    if (!user || !user.isActive) {
+    const hash = user?.passwordHash || dummyPasswordHash;
+    const isMatch = await bcrypt.compare(pass, hash);
+    // Legacy hashes have lower work factors. Compensate to the same total bcrypt
+    // work as cost 12, so unknown accounts cannot be distinguished from legacy ones.
+    const rounds = bcrypt.getRounds(hash);
+    for (let cost = rounds; cost >= 4 && cost < 12; cost++) {
+      await bcrypt.compare(pass, dummyPasswordHashes.get(cost)!);
+    }
+    if (!user || !user.isActive || !isMatch) {
       return null;
     }
 
-    const isMatch = await bcrypt.compare(pass, user.passwordHash);
-    if (!isMatch) {
-      return null;
-    }
-
-    const { passwordHash, ...result } = user;
+    const { passwordHash: _passwordHash, mfaSecret: _mfaSecret, mfaPendingSecret: _mfaPendingSecret, mfaRecoveryHashes: _mfaRecoveryHashes, ...result } = user;
     return result;
   }
 
@@ -110,20 +121,7 @@ export class AuthService {
         await this.rateLimiter.recordFailedLogin(meta?.ipAddress || '127.0.0.1', loginDto.email);
       }
 
-      const existingUser = await this.prisma.user.findUnique({
-        where: { email: loginDto.email.toLowerCase().trim() },
-        select: { clinicId: true, fullName: true, role: true },
-      });
-      if (existingUser?.clinicId) {
-        this.logSecurityEvent(
-          existingUser.clinicId,
-          'LOGIN_FAILED',
-          existingUser.fullName || loginDto.email,
-          existingUser.role || 'USER',
-          `Failed login attempt for ${loginDto.email}`,
-          'warn',
-        );
-      }
+      this.logSecurityEvent(null, 'LOGIN_FAILED', 'Unauthenticated', 'UNKNOWN', 'Failed authentication attempt', 'warn');
       throw new UnauthorizedException('Invalid email or password.');
     }
 
@@ -134,7 +132,10 @@ export class AuthService {
     }
 
     if (user.mfaEnabled) {
-      if (!loginDto.code || !this.mfa) throw new UnauthorizedException('Enter your authenticator or recovery code.');
+      if (!loginDto.code || !this.mfa) {
+        await this.rateLimiter?.recordFailedLogin(meta?.ipAddress || '127.0.0.1', loginDto.email);
+        throw new UnauthorizedException('Enter your authenticator or recovery code.');
+      }
       try { await this.mfa.verify(user.id, loginDto.code); } catch (error) {
         await this.rateLimiter?.recordFailedLogin(meta?.ipAddress || '127.0.0.1', loginDto.email);
         throw error;
@@ -196,102 +197,12 @@ export class AuthService {
     };
   }
 
-  async registerClinic(dto: RegisterClinicDto, meta?: { userAgent?: string; ipAddress?: string }) {
+  async registerClinic(dto: RegisterClinicDto, _meta?: { userAgent?: string; ipAddress?: string }) {
     assertNewPassword(dto.password);
-    const existing = await this.prisma.user.findUnique({
-      where: { email: dto.email.toLowerCase().trim() },
-    });
-
-    if (existing) {
-      throw new ConflictException('A user with this email address already exists.');
-    }
-
-    const salt = await bcrypt.genSalt(10);
-    const passwordHash = await bcrypt.hash(dto.password, salt);
-
-    const baseSlug = dto.clinicName
-      .toLowerCase()
-      .trim()
-      .replace(/[^a-z0-9]/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-|-$/g, '') || 'clinic';
-    const slug = `${baseSlug}-${Date.now().toString(36)}`;
-
-    const result = await this.prisma.$transaction(async (tx) => {
-      const clinic = await tx.clinic.create({
-        data: {
-          name: dto.clinicName.trim(),
-          slug,
-          phone: dto.mobile.trim(),
-          email: dto.email.toLowerCase().trim(),
-          city: dto.city?.trim() || null,
-          state: dto.state?.trim() || null,
-          country: dto.country?.trim() || 'India',
-          address: dto.address?.trim() || null,
-          practiceType: dto.practiceType || 'Solo',
-        },
-      });
-
-      const user = await tx.user.create({
-        data: {
-          clinicId: clinic.id,
-          email: dto.email.toLowerCase().trim(),
-          passwordHash,
-          fullName: dto.fullName.trim(),
-          phone: dto.mobile.trim(),
-          role: StaffRole.ORGANIZATION_ADMIN,
-          isPlatformAdmin: false,
-          isPrimaryContact: true,
-          isActive: true,
-        },
-      });
-
-      return { clinic, user };
-    });
-
-    // Create session for initial registration
-    const { session, refreshToken } = await this.sessionService.createSession(
-      result.user.id,
-      result.clinic.id,
-      meta,
-    );
-
-    const payload = {
-      scope: authScope(result.user),
-      sub: result.user.id,
-      sessionId: session.id,
-      email: result.user.email,
-      role: result.user.role,
-      clinicId: result.clinic.id,
-      isPlatformAdmin: false,
-    };
-
-    const token = this.jwtService.sign(payload);
-
-    this.logSecurityEvent(
-      result.clinic.id,
-      'CLINIC_REGISTERED',
-      result.user.fullName,
-      'ORGANIZATION_ADMIN',
-      `New clinic "${result.clinic.name}" registered by ${result.user.fullName}`,
-      'success',
-    );
-
-    return {
-      token,
-      refreshToken,
-      user: {
-        id: result.user.id,
-        email: result.user.email,
-        name: result.user.fullName,
-        fullName: result.user.fullName,
-        role: result.user.role,
-        clinicId: result.clinic.id,
-        clinicName: result.clinic.name,
-        isPlatformAdmin: false,
-        isPrimaryContact: true, accountSetupRequired: authScope(result.user) !== 'full', mfaEnabled: false, emailVerified: false,
-      },
-    };
+    const passwordHash = await bcrypt.hash(dto.password, 12);
+    if (!this.requests) throw new Error('Account request processor is unavailable.');
+    const { password: _password, ...details } = dto;
+    return this.requests.enqueue('REGISTER', dto.email, { ...details, passwordHash });
   }
 
   async refreshSession(rawRefreshToken: string, meta?: { userAgent?: string; ipAddress?: string }) {
@@ -445,7 +356,7 @@ export class AuthService {
 
     assertNewPassword(newPassword);
 
-    const salt = await bcrypt.genSalt(10);
+    const salt = await bcrypt.genSalt(12);
     const passwordHash = await bcrypt.hash(newPassword, salt);
 
     await this.prisma.user.update({

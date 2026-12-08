@@ -21,19 +21,8 @@ import { getCurrentUser, restoreSession, logout as authLogout, clearAllClinicSto
 import { syncWithBackend, clearClinicStore, initClinicSession, isAuthenticatedClinic } from './services/clinicStore'
 import { AUTH_SESSION_CHANGED, getAuthSessionContext } from './services/authSession'
 
-export function getSafeNextPath(rawNext) {
-  if (!rawNext) return '/dashboard'
-  try {
-    const decoded = decodeURIComponent(rawNext)
-    if (!decoded.startsWith('/') || /[\\\x00-\x20\x7f]/.test(decoded)) return '/dashboard'
-    const base = new URL('https://docmatrix.invalid')
-    const target = new URL(decoded, base)
-    if (target.origin === base.origin && !target.pathname.startsWith('//')) {
-      return `${target.pathname}${target.search}${target.hash}`
-    }
-  } catch { }
-  return '/dashboard'
-}
+import { getSafeNextPath } from './services/safeNavigation'
+export { getSafeNextPath } from './services/safeNavigation'
 
 // Authentic Clinical Healthcare Imagery (Zero Bank/ATM Reference)
 const clinicalImagery = {
@@ -847,9 +836,9 @@ export default function App() {
   // Logged-in clinic user opening /login or /signup goes to /dashboard (Problem P2)
   useEffect(() => {
     if (currentUser && !currentUser.isPlatformAdmin && (location.pathname === '/login' || location.pathname === '/signup')) {
-      navigate('/dashboard', { replace: true })
+      navigate(getSafeNextPath(new URLSearchParams(location.search).get('next')), { replace: true })
     }
-  }, [currentUser, location.pathname, navigate])
+  }, [currentUser, location.pathname, location.search, navigate])
 
   // Background sync clinic data with backend when session is authenticated
   useEffect(() => {

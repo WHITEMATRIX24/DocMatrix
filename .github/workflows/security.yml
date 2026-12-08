@@ -25,11 +25,22 @@ jobs:
         working-directory: backend
         env:
           DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
-      - run: npm run typecheck && npm run build && npm test
-      - run: npm run build && npm run test:unit
+      - run: npm run typecheck && npm run build && npm test -- --maxWorkers=2
+      - run: npm run lint && npm run build && npm run test:unit -- --maxWorkers=2
         working-directory: backend
       - run: npm run test:db
         working-directory: backend
+      - run: node scripts/isolated-db.mjs --documents
+        working-directory: backend
+      - run: node scripts/isolated-db.mjs --appointments
+        working-directory: backend
+      - run: npm run test:db:consent
+        working-directory: backend
+      - run: npx playwright install --with-deps chromium
+      - run: node scripts/isolated-db.mjs --browser-only
+        working-directory: backend
+      - name: Check backend artifact contents
+        run: node backend/scripts/check-production-artifacts.mjs
       - name: Scan committed credentials
         run: python scripts/check-secrets.py
       - name: Build backend container

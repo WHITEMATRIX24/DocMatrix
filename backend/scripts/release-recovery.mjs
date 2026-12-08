@@ -48,10 +48,7 @@ let server, original;
 const restoreDir = join(directory, 'restore-data');
 try {
   let keyHex = process.env.BACKUP_ENCRYPTION_KEY;
-  if (!keyHex) {
-    keyHex = randomBytes(32).toString('hex');
-    await appendFile(resolve('.env'), `\n# AES-256-GCM recovery archive key; escrow separately before relying on disaster recovery.\nBACKUP_ENCRYPTION_KEY="${keyHex}"\n`);
-  }
+  if (!keyHex) throw new Error('Provide BACKUP_ENCRYPTION_KEY from separate recovery key escrow.');
   if (!/^[a-f0-9]{64}$/i.test(keyHex)) throw new Error('BACKUP_ENCRYPTION_KEY must be 32 random bytes encoded as hex');
   const key = Buffer.from(keyHex, 'hex');
   const dumpFile = join(directory, 'database.dump');

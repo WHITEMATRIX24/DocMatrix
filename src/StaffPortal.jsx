@@ -792,7 +792,7 @@ export default function StaffPortal({
               <div className="dmx-forbidden-roles">Allowed roles: {activeFeature?.roles?.join(', ')}</div>
               <div className="dmx-forbidden-actions">
                 <button onClick={() => navigateTo('/dashboard')} className="dmx-btn dmx-btn-primary">Return to dashboard</button>
-                <button onClick={() => handleRoleSelect(DEMO_STAFF_ROLES[1])} className="dmx-btn dmx-btn-ghost">Switch to Org Admin</button>
+                {isDemo && <button onClick={() => handleRoleSelect(DEMO_STAFF_ROLES[1])} className="dmx-btn dmx-btn-ghost">Switch to Org Admin</button>}
               </div>
             </div>
           ) : isDashboard ? (

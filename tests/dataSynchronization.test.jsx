@@ -92,7 +92,7 @@ describe('DocMatrix — Frontend-to-Neon Data Synchronization', () => {
     await syncWithBackend();
 
     expect(getSpy).toHaveBeenCalledWith('/patients?includeArchived=true');
-    expect(getSpy).toHaveBeenCalledWith('/treatment-plans');
+    expect(getSpy).toHaveBeenCalledWith('/treatment-plans', { limit: 100, offset: 0 });
 
     const snapshot = getClinicSnapshot();
     expect(snapshot.syncStatus).toBe('SYNCHRONIZED');

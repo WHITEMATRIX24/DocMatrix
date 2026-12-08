@@ -8,7 +8,7 @@ export function validateProductionSecurity(env = process.env) {
     if (url.protocol !== 'https:' || url.username || url.password) throw new Error(`${key} must use HTTPS without URL credentials.`);
   }
   const database = new URL(env.DATABASE_URL!);
-  if (!['require', 'verify-ca', 'verify-full'].includes(database.searchParams.get('sslmode') || '')) throw new Error('Production database TLS is required.');
+  if (database.searchParams.get('sslmode') !== 'require' || database.searchParams.get('sslaccept') !== 'strict') throw new Error('Production Prisma database TLS requires sslmode=require and sslaccept=strict.');
   if (!/^[a-f0-9]{64}$/i.test(env.AUTH_ENCRYPTION_KEY!)) throw new Error('AUTH_ENCRYPTION_KEY must be 32 random bytes encoded as hex.');
   if (env.RATE_LIMIT_STORE !== 'redis') throw new Error('Production requires a shared Redis rate-limit store.');
   if (!env.CORS_ALLOWED_ORIGINS || env.CORS_ALLOWED_ORIGINS.split(',').some(origin => new URL(origin.trim()).protocol !== 'https:')) throw new Error('Production requires explicit HTTPS frontend origins.');

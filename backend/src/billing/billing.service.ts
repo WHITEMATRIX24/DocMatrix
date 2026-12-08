@@ -277,6 +277,22 @@ export class BillingService {
   /**
    * Create a new draft invoice.
    */
+  private async assertPricingPermission(user: AuthenticatedUser, clinicId: string, items: Array<{ serviceTariffId?: string; treatmentPlanItemId?: string; unitPrice: number; discount?: number }> | undefined) {
+    if (!items || hasBillingPermission(user.role, BillingPermission.TARIFF_MANAGE)) return;
+    for (const item of items) {
+      if (Number(item.discount || 0) !== 0) throw new ForbiddenException('Price adjustments require tariff management permission.');
+      let price: number | undefined;
+      if (item.serviceTariffId) {
+        const tariff = await this.prisma.serviceTariff.findFirst({ where: { id: item.serviceTariffId, clinicId }, select: { standardFee: true, offerPrice: true, isActive: true } });
+        if (tariff?.isActive) price = Number(tariff.offerPrice ?? tariff.standardFee);
+      } else if (item.treatmentPlanItemId) {
+        const planItem = await this.prisma.treatmentPlanItem.findFirst({ where: { id: item.treatmentPlanItemId, stage: { treatmentPlan: { clinicId } } }, select: { unitFee: true } });
+        if (planItem) price = Number(planItem.unitFee);
+      }
+      if (price === undefined || Number(item.unitPrice) !== price) throw new ForbiddenException('Use an approved tariff or treatment item price. Manual prices require tariff management permission.');
+    }
+  }
+
   private creationFingerprint(dto: CreateDraftInvoiceDto | CreateAndIssueInvoiceDto, patientId: string, kind: string): string {
     const canonical = (value: any): any => Array.isArray(value) ? value.map(canonical)
       : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
@@ -313,6 +329,7 @@ export class BillingService {
     user: AuthenticatedUser,
     dto: CreateDraftInvoiceDto,
   ) {
+    await this.assertPricingPermission(user, clinicId, dto.items);
     const patient = await this.resolvePatient(clinicId, dto.patientId);
 
     // Compute line items
@@ -400,6 +417,7 @@ export class BillingService {
     id: string,
     dto: UpdateDraftInvoiceDto,
   ) {
+    await this.assertPricingPermission(user, clinicId, dto.items);
     return this.prisma.$transaction(async (tx) => {
       await lockTenantRecord(tx, 'Invoice', clinicId, id);
 
@@ -572,6 +590,7 @@ export class BillingService {
     dto: CreateAndIssueInvoiceDto,
   ) {
     this.assertPaymentPermission(user, dto.upfrontPayment);
+    await this.assertPricingPermission(user, clinicId, dto.items);
     const patient = await this.resolvePatient(clinicId, dto.patientId);
 
     if (!dto.items || dto.items.length === 0) {

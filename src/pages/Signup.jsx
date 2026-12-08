@@ -134,12 +134,9 @@ export default function Signup({ onLoginSuccess }) {
 
     setLoading(true)
     try {
-      const { user } = await registerClinic(form)
-
-      if (onLoginSuccess) {
-        onLoginSuccess(user)
-      }
-      navigate('/dashboard', { replace: true })
+      const result = await registerClinic(form)
+      if (result.user && onLoginSuccess) onLoginSuccess(result.user)
+      navigate('/login', { replace: true, state: { accountMessage: result.message || 'Request received. Please sign in.' } })
     } catch (err) {
       setAuthError(err.message || 'Signup failed. Please try again.')
     } finally {

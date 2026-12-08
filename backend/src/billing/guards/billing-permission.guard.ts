@@ -23,9 +23,9 @@ export class BillingPermissionGuard implements CanActivate {
       [context.getHandler(), context.getClass()],
     );
 
-    // If endpoint has no specific billing permissions attached, permit execution
+    // Missing permission metadata is a configuration error, not an authorization grant.
     if (!requiredPermissions || requiredPermissions.length === 0) {
-      return true;
+      throw new ForbiddenException('Endpoint billing permission policy is missing.');
     }
 
     const request = context.switchToHttp().getRequest();

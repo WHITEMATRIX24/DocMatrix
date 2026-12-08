@@ -1,3 +1,4 @@
+const reportUserSelect = { id: true, fullName: true } as const;
 import {
   BadRequestException,
   ForbiddenException,
@@ -62,8 +63,8 @@ export class DentalReportsService {
         clinic: true,
         clinicalNotes: {
           include: {
-            doctor: true,
-            finalizedBy: true,
+            doctor: { select: reportUserSelect },
+            finalizedBy: { select: reportUserSelect },
             appointment: true,
             addenda: true,
           },
@@ -85,13 +86,13 @@ export class DentalReportsService {
         prescriptions: {
           include: {
             items: true,
-            doctor: true,
+            doctor: { select: reportUserSelect },
           },
           orderBy: { prescribedAt: 'desc' },
         },
         appointments: {
           include: {
-            doctor: true,
+            doctor: { select: reportUserSelect },
           },
           orderBy: { startTime: 'desc' },
         },

@@ -24,6 +24,11 @@ jobs:
       BACKUP_S3_BUCKET: ${{ secrets.BACKUP_S3_BUCKET }}
       BACKUP_ENDPOINT_URL: ${{ secrets.BACKUP_ENDPOINT_URL }}
       BACKUP_AWS_REGION: ${{ secrets.BACKUP_AWS_REGION }}
+      S3_BUCKET: ${{ secrets.S3_BUCKET }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.DOCUMENT_READ_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.DOCUMENT_READ_SECRET_ACCESS_KEY }}
+      AWS_ENDPOINT_URL_S3: ${{ secrets.AWS_ENDPOINT_URL_S3 }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
       POSTGRES_BIN: /usr/lib/postgresql/18/bin
     steps:
       - uses: actions/checkout@v4
@@ -38,4 +43,5 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run prisma:generate
       - run: node scripts/scheduled-recovery.mjs
+      - run: node scripts/verify-document-recovery.mjs
       # Database archives and recovery keys must never be uploaded as CI artifacts.

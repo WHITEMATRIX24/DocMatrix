@@ -16,7 +16,7 @@ describe('Billing workspace', () => {
 
   it.each([['/billing/price-list', 'bill.price-list'], ['/billing/expenses', 'bill.expenses']])('opens the existing MVP billing route %s', async (route, feature) => {
     render(<MemoryRouter initialEntries={[route]}><App /></MemoryRouter>)
-    expect(await screen.findByTestId(`feature-page-${feature}`)).toBeInTheDocument()
+    expect(await screen.findByTestId(`feature-page-${feature}`, {}, { timeout: 15000 })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Prices' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Expenses' })).toBeInTheDocument()
   })

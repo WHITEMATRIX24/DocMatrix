@@ -1,3 +1,4 @@
+import { getSafeNextPath } from '@/services/safeNavigation'
 import AccountSecurity from '@/pages/AccountSecurity'
 import VerifyEmail from '@/pages/VerifyEmail'
 import ResetPassword from '@/pages/ResetPassword'
@@ -76,6 +77,8 @@ export function AppRoutes({
   onLogout,
   renderLandingPage
 }) {
+  const location = useLocation()
+  const signedInDestination = getSafeNextPath(new URLSearchParams(location.search).get('next'))
   return (
     <Routes>
       <Route path="/account-security" element={currentUser ? <AccountSecurity /> : <Navigate to="/login" replace />} />
@@ -89,7 +92,7 @@ export function AppRoutes({
       {/* 2. Public Authentication Views (Logged-in clinic users redirect to /dashboard) */}
       <Route
         path="/login"
-        element={currentUser && !currentUser.isPlatformAdmin ? <Navigate to="/dashboard" replace /> : renderLandingPage('login')}
+        element={currentUser && !currentUser.isPlatformAdmin ? <Navigate to={signedInDestination} replace /> : renderLandingPage('login')}
       />
       <Route
         path="/signup"

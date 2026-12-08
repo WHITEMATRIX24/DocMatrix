@@ -17,7 +17,7 @@ export class SecurityAuditInterceptor implements NestInterceptor {
         metadata: { method: req.method, route: req.route?.path, resourceIds: req.params } });
     };
     const complete = async (outcome: 'SUCCESS' | 'FAILURE') => {
-      try { await record(outcome); }
+      try { await record(outcome, `${req.method}_${String(req.route?.path || 'protected').replace(/:[^/]+/g, 'resource').replace(/[^a-zA-Z0-9]+/g, '_').toUpperCase()}`); }
       catch { this.logger.error('Completion audit could not be persisted; the action outcome is preserved.'); }
     };
     // Keep the initial durable audit fail-closed, without replacing the outcome

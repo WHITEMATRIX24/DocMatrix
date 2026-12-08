@@ -23,6 +23,7 @@ export default function PlatformAdminPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const requestVersion = useRef(0);
@@ -96,8 +97,8 @@ export default function PlatformAdminPage() {
     setBusy(true);
     setError('');
     try {
-      const user = await loginPlatformAdmin(email, password);
-      setPassword('');
+      const user = await loginPlatformAdmin(email, password, code);
+      setPassword(''); setCode('');
       if (user.accountSetupRequired) {
         window.location.assign('/account-security');
         return;
@@ -121,7 +122,7 @@ export default function PlatformAdminPage() {
     setData(null);
     setBusy(true);
     setError('');
-    setPassword('');
+    setPassword(''); setCode('');
     try {
       await logout();
     } finally {
@@ -198,6 +199,8 @@ export default function PlatformAdminPage() {
                   onChange={e => setPassword(e.target.value)}
                   disabled={busy}
                 />
+                <label htmlFor="platform-code">Authenticator or recovery code (if enabled)</label>
+                <input id="platform-code" name="code" autoComplete="one-time-code" maxLength={20} value={code} onChange={event => setCode(event.target.value.trim())} disabled={busy} />
                 {error && <p role="alert">{error}</p>}
                 <button type="submit" disabled={busy}>
                   {busy ? 'Signing in…' : 'Sign in to platform'}

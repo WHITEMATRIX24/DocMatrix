@@ -59,6 +59,18 @@ $ npm run test:cov
 
 ## Deployment
 
+Odontogram treatment links are checked against both patient and clinic. Normal
+treatment edits cannot clear or replace an existing invoice link. Omitting a
+reference preserves it; `appointmentId: null` explicitly clears an optional
+appointment, while blank identifiers are rejected.
+
+Deploy the `20261202120000_odontogram_reference_ownership` migration before
+promoting the backend. It stops and reports treatment IDs if existing links are
+inconsistent; investigate and correct those through an authorized audited process
+before retrying. It does not delete or silently repair existing records. Run
+`npm run test:db -- --odontogram` to verify the migration and authenticated HTTP
+workflow against a disposable local PostgreSQL database.
+
 Build the release from a fresh checkout with the deployment environment configured:
 
 ```bash

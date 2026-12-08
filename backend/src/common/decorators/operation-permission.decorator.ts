@@ -73,7 +73,8 @@ export function canPerform(
   user: AuthenticatedUser,
   operation: Operation,
 ): boolean {
-  if (['clinical.write', 'appointment.consult'].includes(operation) && isVerifiedPractitioner(user)) return !!user.clinicId;
+  if (['clinical.write', 'appointment.consult', 'treatment.write', 'consent.verify'].includes(operation) && isVerifiedPractitioner(user)) return !!user.clinicId;
+  if (['clinical.write', 'appointment.consult', 'treatment.write', 'consent.verify'].includes(operation)) return false;
   return (
     !!user && user.isPlatformAdmin !== true && !!user.clinicId &&
     OPERATION_ROLES[operation].includes(user.role as StaffRole)

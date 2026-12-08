@@ -70,7 +70,7 @@ describe('Automated Procedure-Specific Consent Forms & E-Signature Workflow', ()
         })),
       },
       appointment: {
-        findFirst: vi.fn(async () => null),
+        findFirst: vi.fn(async ({ where }: any) => where.patientId === 'pat-uuid-1' && where.clinicId === 'clinic-1' ? { id: where.id, clinicId: 'clinic-1', patientId: 'pat-uuid-1', doctorId: 'doc-1', doctor: { id: 'doc-1', fullName: 'Dr. Anjali Sharma' } } : null),
         findMany: vi.fn(async () => []),
         create: vi.fn(async ({ data }: any) => ({
           id: 'appt-uuid-1',

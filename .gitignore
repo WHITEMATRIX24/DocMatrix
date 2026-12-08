@@ -11,3 +11,9 @@ audit-*/
 
 .verification/
 backend/.verification/
+
+# Private key material
+*.pem
+*.key
+*.p12
+*.pfx

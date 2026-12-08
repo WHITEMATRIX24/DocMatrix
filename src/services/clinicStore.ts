@@ -1,3 +1,4 @@
+import { collectPages } from './pagedRecords';
 import { browserLocalStorage, browserSessionStorage } from '@/services/browserStorage';
 import { verifiedBirthDate } from './patientImport'
 import { getAuthSessionContext } from './authSession'
@@ -2054,6 +2055,17 @@ export const syncWithBackend = async (): Promise<void> => {
 
   const user = getPermissionUser();
   const allowed = (operation: Parameters<typeof canClinic>[1]) => canClinic(user, operation);
+  const isCurrentSync = () => syncVersion === currentSyncVersion;
+  const allInvoices = async () => ({ data: await collectPages(async page => {
+    const response = await billingApi.getInvoices({ limit: 100, page });
+    return { items: response.data || [], totalPages: response.meta?.totalPages ?? 1 };
+  }, isCurrentSync) });
+  const allTreatmentPlans = async () => ({ items: await collectPages<any>(async page => {
+    const response = await apiClient.get<any>('/treatment-plans', { limit: 100, offset: (page - 1) * 100 });
+    if (Array.isArray(response)) return { items: response, totalPages: 1 };
+    return { items: response.items || [], totalPages: response.total === undefined ? 1 : Math.ceil(response.total / 100) };
+  }, isCurrentSync) });
+
 
   try {
     const [
@@ -2077,9 +2089,9 @@ export const syncWithBackend = async (): Promise<void> => {
       allowed('appointment.schedule') ? apiClient.get<any[]>('/enquiries') : [],
       allowed('clinical.read') ? apiClient.get<any[]>('/prescriptions') : [],
       allowed('clinical.read') ? apiClient.get<any[]>('/clinical-notes') : [],
-      allowed('treatment.read') ? apiClient.get<any>('/treatment-plans')
+      allowed('treatment.read') ? allTreatmentPlans()
         : allowed('billing.invoice.read') ? apiClient.get<any[]>('/billing/treatment-plans') : [],
-      allowed('billing.invoice.read') ? billingApi.getInvoices({ limit: 500 }) : { data: [] },
+      allowed('billing.invoice.read') ? allInvoices() : { data: [] },
       allowed('appointment.read') ? apiClient.get<any>('/appointments/scheduling-config') : {},
     ]);
 
@@ -5572,8 +5584,8 @@ export const finalizeClinicalNote = async (id: string): Promise<ClinicalNoteReco
 
   let authUser: any = null;
   try {
-    const raw = (typeof sessionStorage !== 'undefined' && (sessionStorage.getItem('docmatrix_auth_user') || sessionStorage.getItem('docmatrix_current_user'))) ||
-      (typeof localStorage !== 'undefined' && (localStorage.getItem('docmatrix_auth_user') || localStorage.getItem('docmatrix_current_user')));
+    const raw = (typeof sessionStorage !== 'undefined' && (browserSessionStorage.getItem('docmatrix_auth_user') || browserSessionStorage.getItem('docmatrix_current_user'))) ||
+      (typeof localStorage !== 'undefined' && (browserLocalStorage.getItem('docmatrix_auth_user') || browserLocalStorage.getItem('docmatrix_current_user')));
     authUser = raw ? JSON.parse(raw) : null;
   } catch {
     authUser = null;

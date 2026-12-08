@@ -1,3 +1,4 @@
+import { securityPost } from '../common/security-http.js';
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -19,7 +20,7 @@ export class EmailVerificationService {
     await this.db.emailVerification.create({ data: { userId, tokenHash, expiresAt: new Date(Date.now() + 30 * 60000) } });
     const link = new URL('/verify-email', origin); link.hash = new URLSearchParams({ token }).toString();
     try {
-      const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'Idempotency-Key': tokenHash },
+      const response = await securityPost(url, { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'Idempotency-Key': tokenHash },
         body: JSON.stringify({ to: user.email, template: 'verify-email', verificationUrl: link.href, expiresInMinutes: 30 }), signal: AbortSignal.timeout(10000) });
       if (!response.ok) throw new Error('Delivery failed');
     } catch { throw new ServiceUnavailableException('Account email delivery is unavailable. Try again later.'); }

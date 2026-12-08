@@ -32,13 +32,13 @@ export class MfaService {
     const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', this.key(), iv);
     return Buffer.concat([iv, cipher.update(secret), cipher.final(), cipher.getAuthTag()]).toString('base64');
   }
-  private decrypt(encoded: string) {
+  decryptPayload(encoded: string) {
     const data = Buffer.from(encoded, 'base64'), cipher = createDecipheriv('aes-256-gcm', this.key(), data.subarray(0, 12));
     cipher.setAuthTag(data.subarray(-16)); return Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]);
   }
   private validStep(encoded: string, code: string, previous: bigint): bigint {
     if (!/^\d{6}$/.test(code)) throw new UnauthorizedException('Invalid verification code.');
-    const secret = this.decrypt(encoded), now = Math.floor(Date.now() / 30000);
+    const secret = this.decryptPayload(encoded), now = Math.floor(Date.now() / 30000);
     for (const step of [now, now - 1, now + 1]) if (BigInt(step) > previous && timingSafeEqual(Buffer.from(totp(secret, step)), Buffer.from(code))) return BigInt(step);
     throw new UnauthorizedException('Invalid or already used verification code.');
   }
@@ -70,7 +70,7 @@ export class MfaService {
     const isRecovery = /^[a-f0-9]{20}$/.test(code) && user.mfaRecoveryHashes.includes(recoveryHash);
     const step = isRecovery ? user.mfaLastStep : this.validStep(user.mfaSecret, code, user.mfaLastStep);
     const result = await this.db.user.updateMany({ where: { id: userId, mfaEnabled: true, mfaLastStep: user.mfaLastStep,
-      ...(isRecovery ? { mfaRecoveryHashes: { has: recoveryHash } } : {}) },
+      ...(isRecovery ? { mfaRecoveryHashes: { equals: user.mfaRecoveryHashes } } : {}) },
       data: isRecovery ? { mfaRecoveryHashes: user.mfaRecoveryHashes.filter(hash => hash !== recoveryHash) } : { mfaLastStep: step } });
     if (result.count !== 1) throw new UnauthorizedException('Code already used. Try a new code.');
   }

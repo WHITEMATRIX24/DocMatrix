@@ -1,3 +1,4 @@
+import { Max, MaxLength } from 'class-validator';
 import {
   IsEnum,
   IsInt,
@@ -23,6 +24,7 @@ export class InvoiceQueryDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(200)
   search?: string;
 
   @IsOptional()
@@ -43,6 +45,7 @@ export class InvoiceQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100)
   limit?: number = 50;
 }
 

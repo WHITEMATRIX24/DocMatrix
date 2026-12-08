@@ -26,6 +26,34 @@ import {
 export class OdontogramService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private referenceId(value: unknown, field: string): string | null | undefined {
+    if (value === undefined || value === null) return value;
+    if (typeof value !== 'string' || !value.trim()) {
+      throw new BadRequestException(`${field} must be a nonempty identifier.`);
+    }
+    return value.trim();
+  }
+
+  private async validateTreatmentReferences(
+    tx: Prisma.TransactionClient,
+    clinicId: string,
+    patientId: string,
+    references: { appointmentId?: string | null; invoiceId?: string | null; treatmentPlanId?: string | null },
+  ) {
+    const owner = { clinicId, patientId };
+    for (const [field, lookup] of [
+      ['appointmentId', (id: string) => tx.appointment.findFirst({ where: { id, ...owner }, select: { id: true } })],
+      ['invoiceId', (id: string) => tx.invoice.findFirst({ where: { id, ...owner }, select: { id: true } })],
+      ['treatmentPlanId', (id: string) => tx.treatmentPlan.findFirst({ where: { id, ...owner }, select: { id: true } })],
+    ] as const) {
+      const id = references[field];
+      if (id && !await lookup(id)) {
+        // Do not reveal whether an identifier exists in another tenant.
+        throw new BadRequestException(`${field} is not valid for this patient and clinic.`);
+      }
+    }
+  }
+
   private async resolvePatient(clinicId: string, patientIdOrCode: string) {
     if (!patientIdOrCode) {
       throw new BadRequestException('Patient identifier is required.');
@@ -425,6 +453,9 @@ export class OdontogramService {
 
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw(Prisma.sql`SELECT id FROM "Patient" WHERE id=${patient.id} AND "clinicId"=${clinicId} FOR UPDATE`);
+      const appointmentId = this.referenceId(dto.appointmentId, 'appointmentId') ?? null;
+      const treatmentPlanId = this.referenceId(dto.treatmentPlanId, 'treatmentPlanId') ?? null;
+      await this.validateTreatmentReferences(tx, clinicId, patient.id, { appointmentId, treatmentPlanId });
       const odontogram = await this.ensureOdontogram(tx, clinicId, patient.id, actor);
 
       const created = await tx.odontogramTreatment.create({
@@ -434,8 +465,8 @@ export class OdontogramService {
           patientId: patient.id,
           toothNumber: dto.toothNumber,
           surfaces,
-          treatmentPlanId: dto.treatmentPlanId || null,
-          appointmentId: dto.appointmentId || null,
+          treatmentPlanId,
+          appointmentId,
           procedureCode: dto.procedureCode?.trim() || null,
           procedureName: dto.procedureName.trim(),
           category: dto.category?.trim() || null,
@@ -463,7 +494,7 @@ export class OdontogramService {
             estimatedCost: Number(created.estimatedCost),
             treatmentStatus: 'PLANNED',
           },
-          appointmentId: dto.appointmentId || null,
+          appointmentId,
           treatmentId: created.id,
           changedById: actor?.id || null,
           changedByName: actor?.fullName || 'Dentist',
@@ -484,6 +515,8 @@ export class OdontogramService {
   ) {
     const patient = await this.resolvePatient(clinicId, patientIdOrCode);
     return this.prisma.$transaction(async (tx) => {
+      // Serialize treatment changes for this patient, including simultaneous billing links.
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM "Patient" WHERE id=${patient.id} AND "clinicId"=${clinicId} FOR UPDATE`);
       const existing = await tx.odontogramTreatment.findFirst({
         where: { id: treatmentId, clinicId, patientId: patient.id },
       });
@@ -491,13 +524,20 @@ export class OdontogramService {
         throw new NotFoundException(`Odontogram treatment "${treatmentId}" not found.`);
       }
 
-      // Prevent duplicate billing for the same completed procedure
-      if (dto.invoiceId && existing.invoiceId && dto.invoiceId !== existing.invoiceId) {
-        throw new BadRequestException('This completed procedure is already linked to an invoice.');
+      const requestedAppointment = this.referenceId(dto.appointmentId, 'appointmentId');
+      const requestedInvoice = this.referenceId(dto.invoiceId, 'invoiceId');
+      const appointmentId = requestedAppointment === undefined ? existing.appointmentId : requestedAppointment;
+      const invoiceId = requestedInvoice === undefined ? existing.invoiceId : requestedInvoice;
+      // Normal clinical edits cannot detach or replace an established financial link.
+      if (existing.invoiceId && invoiceId !== existing.invoiceId) {
+        throw new BadRequestException('An existing invoice link cannot be removed or replaced. Use an authorized billing correction workflow.');
       }
-      if (dto.invoiceId && existing.treatmentStatus !== 'COMPLETED' && dto.treatmentStatus !== 'COMPLETED') {
+      if (invoiceId && (dto.treatmentStatus || existing.treatmentStatus) !== 'COMPLETED') {
         throw new BadRequestException('Only completed procedures can be linked to an invoice.');
       }
+      await this.validateTreatmentReferences(tx, clinicId, patient.id, {
+        appointmentId, invoiceId, treatmentPlanId: existing.treatmentPlanId,
+      });
 
       // Clinical data safety: never silently delete/overwrite completed history
       if (existing.treatmentStatus === 'COMPLETED' && dto.treatmentStatus === 'CANCELLED') {
@@ -522,8 +562,8 @@ export class OdontogramService {
           ...(dto.priority ? { priority: dto.priority } : {}),
           ...(dto.estimatedCost !== undefined ? { estimatedCost: new Prisma.Decimal(dto.estimatedCost) } : {}),
           ...(dto.plannedDate !== undefined ? { plannedDate: dto.plannedDate ? new Date(dto.plannedDate) : null } : {}),
-          ...(dto.appointmentId !== undefined ? { appointmentId: dto.appointmentId } : {}),
-          ...(dto.invoiceId !== undefined ? { invoiceId: dto.invoiceId } : {}),
+          appointmentId,
+          invoiceId,
           ...(dto.notes !== undefined ? { notes: dto.notes.trim() || null } : {}),
           ...(isTransitioningToCompleted
             ? {
@@ -556,7 +596,7 @@ export class OdontogramService {
               status: 'ACTIVE',
               colorHex: def?.colorHex || '#2563eb',
               notes: `Completed: ${existing.procedureName}${dto.notes ? ` — ${dto.notes}` : ''}`,
-              appointmentId: dto.appointmentId || existing.appointmentId || null,
+              appointmentId: appointmentId ?? null,
               diagnosedById: actor?.id || null,
               diagnosedByName: actor?.fullName || 'Dentist',
               diagnosedAt: completedDate || new Date(),
@@ -581,11 +621,13 @@ export class OdontogramService {
           action,
           previousValue: {
             treatmentStatus: existing.treatmentStatus,
+            appointmentId: existing.appointmentId ?? null,
             invoiceId: existing.invoiceId,
             notes: existing.notes,
           },
           newValue: {
             treatmentStatus: updated.treatmentStatus,
+            appointmentId: updated.appointmentId ?? null,
             completedDate: updated.completedDate ? updated.completedDate.toISOString() : null,
             invoiceId: updated.invoiceId,
             notes: updated.notes,

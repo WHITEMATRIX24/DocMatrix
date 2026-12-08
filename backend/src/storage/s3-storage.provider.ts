@@ -29,7 +29,7 @@ export class S3StorageProvider implements StorageProvider {
     const region = process.env.AWS_REGION || 'ap-southeast-1';
     this.bucket = process.env.S3_BUCKET || 'uploads';
 
-    if (process.env.NODE_ENV === 'production' && (!process.env.S3_BUCKET || (endpoint && new URL(endpoint).protocol !== 'https:'))) throw new Error('Production S3 requires an explicit bucket and HTTPS endpoint.');
+    if (process.env.NODE_ENV === 'production' && (!process.env.S3_BUCKET || (endpoint && (new URL(endpoint).protocol !== 'https:' || new URL(endpoint).username || new URL(endpoint).password)))) throw new Error('Production S3 requires an explicit bucket and HTTPS endpoint.');
     if (accessKeyId && secretAccessKey) {
       this.client = new S3Client({
         endpoint: endpoint || undefined,
@@ -40,7 +40,7 @@ export class S3StorageProvider implements StorageProvider {
         },
         forcePathStyle: true,
       });
-      this.logger.log(`S3StorageProvider initialized (Bucket: ${this.bucket}, Endpoint: ${endpoint || 'AWS Standard'})`);
+      this.logger.log('S3 storage provider initialized.');
     } else {
       this.logger.warn('S3StorageProvider: Missing AWS credentials. Cloud storage disabled.');
     }

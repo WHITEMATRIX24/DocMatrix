@@ -1,3 +1,4 @@
+import { practitionerWhere } from '../common/practitioner.policy.js';
 import { DocumentQueryDto } from './dto/document-query.dto.js';
 import { Prisma } from '@prisma/client';
 import { VALID_TEETH, TOOTH_CONDITIONS } from './dto/save-tooth-condition.dto.js';
@@ -921,6 +922,16 @@ export class ClinicalService {
       throw new NotFoundException(`Patient "${patientIdOrCode}" not found in this clinic.`);
     }
 
+    for (const [field, model] of [['appointmentId', 'appointment'], ['treatmentPlanId', 'treatmentPlan'], ['consultationId', 'clinicalNote']] as const) {
+      const id = dto[field];
+      if (id && !await db[model].findFirst({ where: { id, clinicId, patientId: patient.id }, select: { id: true } })) {
+        throw new BadRequestException(`${field} is not valid for this patient and clinic.`);
+      }
+    }
+    if (dto.doctorId && !await db.user.findFirst({ where: { id: dto.doctorId, clinicId, ...practitionerWhere }, select: { id: true } })) {
+      throw new BadRequestException('Doctor must be an active practitioner in this clinic.');
+    }
+
     const procedureName = dto.procedureName.trim();
     const template = await this.resolveTemplateForProcedure(clinicId, procedureName, dto.templateId, db);
     if (!template) {
@@ -946,12 +957,12 @@ export class ClinicalService {
     const clinic = await db.clinic?.findUnique?.({ where: { id: clinicId } });
     const appointment = dto.appointmentId
       ? await db.appointment?.findFirst?.({
-          where: { id: dto.appointmentId, clinicId },
+          where: { id: dto.appointmentId, clinicId, patientId: patient.id },
           include: { doctor: { select: { id: true, fullName: true } } },
         })
       : null;
     const treatmentPlan = dto.treatmentPlanId
-      ? await db.treatmentPlan?.findFirst?.({ where: { id: dto.treatmentPlanId, clinicId } })
+      ? await db.treatmentPlan?.findFirst?.({ where: { id: dto.treatmentPlanId, clinicId, patientId: patient.id } })
       : null;
 
     const snapshot = this.buildConsentSnapshot({
@@ -1736,7 +1747,7 @@ export class ClinicalService {
       const existing = await tx.patientConsent.findFirst({ where: { id: consentId, clinicId, patientId: patient.id } });
       if (!existing) throw new NotFoundException('Consent not found.');
       if (existing.status === 'Revoked') throw new BadRequestException('Revoked consent is immutable. Create a new consent.');
-      if (existing.status === 'Signed' && (dto.status !== 'Revoked' || dto.signatureData !== undefined || dto.notes !== undefined || dto.witnessName !== undefined)) throw new BadRequestException('Signed consent is immutable. Revoke it and record a new consent.');
+      if (this.immutableSignedStatuses.has(existing.status) && (dto.status !== 'Revoked' || dto.signatureData !== undefined || dto.notes !== undefined || dto.witnessName !== undefined)) throw new BadRequestException('Signed consent is immutable. Revoke it and record a new consent.');
       if (dto.status === 'Signed' && (!(dto.signatureData || existing.signatureData) || !existing.consentText)) throw new BadRequestException('Signed consent requires exact wording and signature evidence.');
       const evidence = { ...existing, ...dto };
       const evidenceHash = crypto.createHash('sha256').update(JSON.stringify(evidence)).digest('hex');

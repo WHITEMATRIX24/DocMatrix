@@ -202,15 +202,15 @@ try {
       } else {
         await run([prisma, 'db', 'execute', '--schema', 'prisma/schema.prisma', '--file',
           'prisma/migrations/20261119101000_reconcile_existing_integration_schema/migration.sql'], database);
-        await run(['scripts/reconcile-existing-consent.mjs'], database);
-        await run(['scripts/reconcile-existing-consent.mjs', '--apply'], database);
-        // Deployment to an already-created layout is also safe, including retries.
-        for (const name of [migration, '20261202090000_consent_provenance']) {
-          await existing.query(await readFile(join('prisma/migrations',name,'migration.sql'),'utf8'));
-        }
-        await run(['scripts/reconcile-existing-consent.mjs', '--apply'], database);
+        // History-only reconciliation must refuse unrelated pending security migrations.
+        // Deploy normally: each additive migration validates existing structures before adoption.
+        await run(['scripts/reconcile-existing-consent.mjs'], database, true);
+        await run(['scripts/reconcile-existing-consent.mjs', '--apply'], database, true);
+        await run([prisma, 'migrate', 'deploy'], database);
+        // Retrying the deployment must not replay old SQL over newer ownership constraints.
+        await run([prisma, 'migrate', 'deploy'], database);
         assert.deepEqual(await snapshot(), before);
-        console.log('EXISTING PASS: history-only reconciliation and repeated adoption preserve approved templates, signatures, evidence and provenance.');
+        console.log('EXISTING PASS: unsafe history-only reconciliation refused; normal deployment and retry preserve approved templates, signatures, evidence and provenance.');
       }
     } finally { await existing.end(); }
     if (database === 'consent_existing') await verify(database);

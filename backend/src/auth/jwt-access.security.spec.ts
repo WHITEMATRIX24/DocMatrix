@@ -249,23 +249,6 @@ describe('Finding #1: protected JWT access and issuance', () => {
     await expect(auth.refreshSession(refresh.refreshToken)).rejects.toThrow();
   });
 
-  it('registration issues an access token bound to its new user session', async () => {
-    const result = await auth.registerClinic({
-      email: 'new@example.test',
-      password: 'SyntheticRegistration!',
-      fullName: 'New Owner',
-      clinicName: 'New Clinic',
-      mobile: '9999999999',
-    });
-    const payload = jwt.verify(result.token);
-    const session = rows.get(payload.sessionId);
-    expect(payload.sub).toBe('registered-user');
-    expect(session.userId).toBe(payload.sub);
-    expect(await sessions.isSessionValid(payload.sessionId, payload.sub)).toBe(
-      true,
-    );
-  });
-
   it('refresh cookie responses preserve the API contract without exposing the refresh token', async () => {
     const login = await auth.login({
       email: user.email,

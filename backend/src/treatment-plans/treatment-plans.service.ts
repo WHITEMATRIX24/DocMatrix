@@ -236,6 +236,10 @@ export class TreatmentPlansService {
       }
     }
 
+    if (dto.clinicalNoteId && !await this.prisma.clinicalNote.findFirst({ where: { id: dto.clinicalNoteId, clinicId, patientId: patient.id }, select: { id: true } })) {
+      throw new BadRequestException('Linked clinical note is not valid for this patient and clinic.');
+    }
+
     // Determine treating doctor
     let doctorId = currentUser.id;
     let doctorName =
@@ -388,7 +392,9 @@ export class TreatmentPlansService {
   ) {
     this.assertAuthorizedPractitioner(currentUser);
 
-    const existing = await this.prisma.treatmentPlan.findFirst({
+    return this.prisma.$transaction(async (tx) => {
+      await lockTenantRecord(tx, 'TreatmentPlan', clinicId, id);
+      const existing = await tx.treatmentPlan.findFirst({
       where: { id, clinicId },
       include: { stages: { include: { items: true } } },
     });
@@ -403,7 +409,7 @@ export class TreatmentPlansService {
       );
     }
 
-    return this.prisma.$transaction(async (tx) => {
+
       let subtotal = existing.subtotal;
       let discount = existing.discount;
       let tax = existing.tax;
@@ -423,6 +429,9 @@ export class TreatmentPlansService {
         }
       }
 
+      if (dto.stages !== undefined && (existing.status !== TreatmentPlanStatus.PROPOSED || !dto.stages.length)) {
+        throw new BadRequestException('Only proposed plans may replace stages, and at least one stage is required.');
+      }
       // If stages are provided, calculate new totals and create a new estimate revision
       if (dto.stages && dto.stages.length > 0) {
         const totals = this.calculateStageAndPlanTotals(dto.stages, dto.taxRate);

@@ -360,6 +360,7 @@ model Appointment {
   treatmentPlans TreatmentPlan[]
   invoices       Invoice[]
   consents       PatientConsent[]
+  odontogramTreatments OdontogramTreatment[]
 
   @@index([clinicId, startTime, endTime])
   @@index([doctorId, startTime])
@@ -415,6 +416,7 @@ model PatientOdontogram {
 
   @@unique([clinicId, patientId])
   @@unique([id, clinicId])
+  @@unique([id, patientId, clinicId])
   @@index([clinicId, updatedAt])
 }
 
@@ -472,7 +474,10 @@ model OdontogramTreatment {
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
-  odontogram PatientOdontogram @relation(fields: [odontogramId], references: [id], onDelete: Cascade)
+  odontogram PatientOdontogram @relation(fields: [odontogramId, patientId, clinicId], references: [id, patientId, clinicId], onDelete: Cascade)
+  appointment Appointment? @relation(fields: [appointmentId, patientId, clinicId], references: [id, patientId, clinicId], onDelete: Restrict)
+  invoice Invoice? @relation(fields: [invoiceId, patientId, clinicId], references: [id, patientId, clinicId], onDelete: Restrict)
+  treatmentPlan TreatmentPlan? @relation(fields: [treatmentPlanId, patientId, clinicId], references: [id, patientId, clinicId], onDelete: Restrict)
 
   @@unique([id, clinicId])
   @@index([clinicId, odontogramId, toothNumber])
@@ -672,8 +677,8 @@ model PatientConsent {
 
   clinic        Clinic           @relation(fields: [clinicId], references: [id], onDelete: Restrict)
   patient       Patient          @relation(fields: [patientId, clinicId], references: [id, clinicId], onDelete: Restrict)
-  appointment   Appointment?     @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
-  treatmentPlan TreatmentPlan?   @relation(fields: [treatmentPlanId], references: [id], onDelete: SetNull)
+  appointment   Appointment?     @relation(fields: [appointmentId, patientId, clinicId], references: [id, patientId, clinicId], onDelete: Restrict)
+  treatmentPlan TreatmentPlan?   @relation(fields: [treatmentPlanId, patientId, clinicId], references: [id, patientId, clinicId], onDelete: Restrict)
   template      ConsentTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
 
   @@unique([id, clinicId])
@@ -681,6 +686,8 @@ model PatientConsent {
   @@index([clinicId, status])
   @@index([clinicId, appointmentId])
   @@index([clinicId, procedureName])
+  consultation ClinicalNote? @relation(fields: [consultationId, patientId, clinicId], references: [id, patientId, clinicId], onDelete: Restrict)
+
 }
 
 // ------------------------------------------
@@ -799,7 +806,7 @@ model Prescription {
   prescriptionNumber String             // e.g. 'RX-1001', strictly unique per clinic
   diagnosis          String
   clinicalNoteId     String?
-  clinicalNote       ClinicalNote?      @relation(fields: [clinicalNoteId, clinicId], references: [id, clinicId], onDelete: Restrict)
+  clinicalNote       ClinicalNote?      @relation(fields: [clinicalNoteId, patientId, clinicId], references: [id, patientId, clinicId], onDelete: Restrict)
   clinicalNotes      String?
   status             PrescriptionStatus @default(DRAFT)
   prescribedAt       DateTime           @default(now())
@@ -947,6 +954,10 @@ model ClinicalNote {
   @@index([clinicId, status])
   @@index([clinicId, consultationDate])
   @@index([clinicId, appointmentId])
+  consents PatientConsent[]
+  treatmentPlans TreatmentPlan[]
+  @@unique([id, patientId, clinicId])
+
 }
 
 model ClinicalNoteAddendum {
@@ -1045,20 +1056,24 @@ model TreatmentPlan {
   clinic                   Clinic               @relation(fields: [clinicId], references: [id], onDelete: Restrict)
   patient                  Patient              @relation(fields: [patientId, clinicId], references: [id, clinicId], onDelete: Restrict)
   doctor                   User                 @relation("DoctorTreatmentPlans", fields: [doctorId, clinicId], references: [id, clinicId], onDelete: Restrict)
-  appointment              Appointment?         @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  appointment              Appointment?         @relation(fields: [appointmentId, patientId, clinicId], references: [id, patientId, clinicId], onDelete: Restrict)
 
   stages                   TreatmentPlanStage[]
   estimateRevisions        TreatmentEstimateRevision[]
   histories                TreatmentPlanHistory[]
   invoices                 Invoice[]
   consents                 PatientConsent[]
+  odontogramTreatments     OdontogramTreatment[]
 
   @@unique([clinicId, planNumber])
   @@unique([id, clinicId])
+  @@unique([id, patientId, clinicId])
   @@index([clinicId, patientId])
   @@index([clinicId, doctorId])
   @@index([clinicId, status])
   @@index([clinicId, createdAt])
+  clinicalNote ClinicalNote? @relation(fields: [clinicalNoteId, patientId, clinicId], references: [id, patientId, clinicId], onDelete: Restrict)
+
 }
 
 model TreatmentPlanStage {
@@ -1225,10 +1240,12 @@ model Invoice {
 
   items           InvoiceLineItem[]
   payments        InvoicePayment[]
+  odontogramTreatments OdontogramTreatment[]
 
   @@unique([clinicId, invoiceNumber])
   @@unique([clinicId, creationKey])
   @@unique([id, clinicId])
+  @@unique([id, patientId, clinicId])
   @@index([clinicId, status])
   @@index([clinicId, patientId])
   @@index([clinicId, createdAt])
@@ -1455,4 +1472,15 @@ model AccountingOutbox {
   @@index([clinicId, status])
   @@index([clinicId, eventType])
   @@index([clinicId, createdAt])
+}
+
+// Encrypted, short-lived public account requests processed outside the HTTP response.
+model AccountRequest {
+  id String @id @default(uuid())
+  kind String
+  encryptedPayload String
+  attempts Int @default(0)
+  availableAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  @@index([availableAt, createdAt])
 }

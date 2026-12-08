@@ -12,9 +12,10 @@ const db = new PrismaClient({ datasources: { db: { url: url.href } } });
 const children = [];
 let browser, page, frontend;
 const errors = [];
+const httpFailures = [];
 const password = randomBytes(18).toString('hex');
 const email = `browser-${randomUUID()}@example.test`;
-const env = { ...process.env, PORT: '3008', CORS_ALLOWED_ORIGINS: 'http://127.0.0.1:5188', REDIS_URL: '', RATE_LIMIT_STORE: 'memory', THROTTLE_LIMIT: '1000', THROTTLE_AUTH_LIMIT: '100', STORAGE_PROVIDER: 'local', S3_ACCESS_KEY_ID: '', S3_SECRET_ACCESS_KEY: '', S3_BUCKET_NAME: '', S3_ENDPOINT: '', S3_REGION: '', AWS_ACCESS_KEY_ID: '', AWS_SECRET_ACCESS_KEY: '', S3_BUCKET: '', PASSWORD_RESET_DELIVERY_URL: '', PASSWORD_RESET_DELIVERY_KEY: '', AUDIT_LOG_WEBHOOK_URL: '', CLAMAV_HOST: '', MALWARE_SCANNER: '', SCANNER_REQUIRED: 'false' };
+const env = { ...process.env, AUTH_ENCRYPTION_KEY: randomBytes(32).toString('hex'), PORT: '3008', CORS_ALLOWED_ORIGINS: 'http://127.0.0.1:5188', REDIS_URL: '', RATE_LIMIT_STORE: 'memory', THROTTLE_LIMIT: '1000', THROTTLE_AUTH_LIMIT: '100', STORAGE_PROVIDER: 'local', S3_ACCESS_KEY_ID: '', S3_SECRET_ACCESS_KEY: '', S3_BUCKET_NAME: '', S3_ENDPOINT: '', S3_REGION: '', AWS_ACCESS_KEY_ID: '', AWS_SECRET_ACCESS_KEY: '', S3_BUCKET: '', PASSWORD_RESET_DELIVERY_URL: '', PASSWORD_RESET_DELIVERY_KEY: '', AUDIT_LOG_WEBHOOK_URL: '', CLAMAV_HOST: '', MALWARE_SCANNER: '', SCANNER_REQUIRED: 'false' };
 async function start(args, cwd) {
   const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   children.push(child);
@@ -23,9 +24,9 @@ async function start(args, cwd) {
   return { child, output: () => output };
 }
 async function ready(endpoint, process) {
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 360; i++) {
     if (process.child.exitCode !== null) throw new Error(`Verification server failed: ${process.output()}`);
-    try { const response = await fetch(endpoint); if (response.status < 500) return; } catch {}
+    try { const response = await fetch(endpoint, { signal: AbortSignal.timeout(1000) }); if (response.status < 500) return; } catch {}
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   throw new Error(`Verification server timeout: ${process.output()}`);
@@ -45,6 +46,7 @@ try {
   page.setDefaultTimeout(30000);
   page.setDefaultNavigationTimeout(60000);
   page.on('pageerror', error => errors.push(error.message));
+  page.on('response', response => { if (response.url().startsWith('http://127.0.0.1:3008/') && response.status() >= 400) httpFailures.push({ path: new URL(response.url()).pathname, status: response.status() }); });
   await page.route(/\.(mp4|webm)(\?.*)?$/, route => route.abort());
   await page.goto('http://127.0.0.1:5188/login', { waitUntil: 'domcontentloaded' });
   await page.locator('input[type=email]').fill(email); await page.locator('input[type=password]').fill(password);
@@ -119,7 +121,7 @@ try {
   console.error('Verification failure:', error.message);
   const dir = resolve('.verification/browser'); await mkdir(dir, { recursive: true });
   if (page) { await page.screenshot({ path: resolve(dir, 'failure.png'), fullPage: true }).catch(() => {}); console.error('Browser page:', (await page.locator('body').innerText().catch(() => '')).slice(0, 3000)); }
-  console.error('Browser errors:', errors); console.error('Frontend output:', frontend?.output().slice(-5000));
+  console.error('API failures:', httpFailures); console.error('Browser errors:', errors); console.error('Frontend output:', frontend?.output().slice(-5000));
   throw error;
 } finally {
   await browser?.close();

@@ -9,3 +9,9 @@ storage
 coverage
 *.log
 test-result.json
+
+# Private key material
+*.pem
+*.key
+*.p12
+*.pfx

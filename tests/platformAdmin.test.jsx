@@ -67,6 +67,15 @@ describe('Dedicated /admin platform entry',()=> {
     expect(await screen.findByRole('alert')).toHaveTextContent('Incorrect email or password.');
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
   });
+  it('submits the authenticator or recovery code during platform login', async () => {
+    renderPage();
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: admin.email } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Synthetic-Password!' } });
+    fireEvent.change(screen.getByLabelText(/Authenticator or recovery code/), { target: { value: '123456' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in to platform' }));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith('/auth/platform-login', expect.objectContaining({ code: '123456' })));
+    expect(await screen.findByRole('heading', { name: 'Platform Admin Dashboard' })).toBeInTheDocument();
+  });
   it('returns revoked sessions to login and hides statistics on permission loss',async()=> {
     authenticate(admin);renderPage();await screen.findByRole('heading',{name:'Platform Admin Dashboard'});
     browserSessionStorage.removeItem(STORAGE_KEYS.TOKEN);browserSessionStorage.removeItem(STORAGE_KEYS.USER);

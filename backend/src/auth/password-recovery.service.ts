@@ -1,11 +1,12 @@
+import { AccountRequestService } from './account-request.service.js';
 import { assertNewPassword } from './password.policy.js';
-import { Injectable, Inject, BadRequestException, ServiceUnavailableException } from '@nestjs/common';
-import { createHash, randomBytes } from 'node:crypto';
+import { Injectable, Inject, BadRequestException, ServiceUnavailableException, Optional } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service.js';
 @Injectable()
 export class PasswordRecoveryService {
-  constructor(@Inject(PrismaService) private readonly db: PrismaService) {}
+  constructor(@Inject(PrismaService) private readonly db: PrismaService, @Optional() @Inject(AccountRequestService) private readonly requests?: AccountRequestService) {}
   async request(email: string) {
     const endpoint = process.env.PASSWORD_RESET_DELIVERY_URL;
     const key = process.env.PASSWORD_RESET_DELIVERY_KEY;
@@ -14,23 +15,10 @@ export class PasswordRecoveryService {
     let delivery: URL, origin: URL;
     try { delivery = new URL(endpoint); origin = new URL(appUrl); } catch { throw new ServiceUnavailableException('Password recovery configuration is invalid.'); }
     if (process.env.NODE_ENV === 'production' && (delivery.protocol !== 'https:' || origin.protocol !== 'https:')) throw new ServiceUnavailableException('Secure password recovery delivery is required.');
-    const message = 'If this address has an active account, a password recovery link will be sent.';
-    const user = await this.db.user.findUnique({ where: { email: email.trim().toLowerCase() } });
-    if (!user?.isActive) return { success: true, message };
-    const token = randomBytes(32).toString('hex');
-    const row = await this.db.passwordReset.create({ data: { userId: user.id, tokenHash: createHash('sha256').update(token).digest('hex'), expiresAt: new Date(Date.now() + 30 * 60000) } });
-    const link = new URL('/reset-password', origin); link.hash = new URLSearchParams({ token }).toString();
-    try {
-      const response = await fetch(delivery, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-        body: JSON.stringify({ to: user.email, template: 'password-reset', resetUrl: link.href, expiresInMinutes: 30 }), signal: AbortSignal.timeout(10000) });
-      if (!response.ok) throw new Error('Delivery rejected');
-    } catch {
-      await this.db.passwordReset.update({ where: { id: row.id }, data: { consumedAt: new Date() } });
-      // Keep the public response identical for unknown accounts and delivery failures.
-      console.error('Password recovery delivery failed; token invalidated.');
-    }
-    return { success: true, message };
+    if (!this.requests) throw new ServiceUnavailableException('Account request processor is unavailable.');
+    return this.requests.enqueue('RESET', email);
   }
+
   async complete(token: string, password: string) {
     assertNewPassword(password);
     if (!/^[a-f0-9]{64}$/.test(token)) throw new BadRequestException('Invalid password recovery request.');

@@ -25,7 +25,7 @@ const client = new S3Client({
 const Bucket = process.env.S3_BUCKET || 'uploads';
 const Key = `operations/backups/${proof.createdAt.replace(/[:.]/g, '-')}/database.dump.aesgcm`;
 try {
-  await client.send(new PutObjectCommand({ Bucket, Key, Body: data, ContentType: 'application/octet-stream', Metadata: { sha256: proof.encryptedSha256 } }));
+  await client.send(new PutObjectCommand({ Bucket, Key, Body: data, ContentType: 'application/octet-stream', ServerSideEncryption: 'AES256', Metadata: { sha256: proof.encryptedSha256 } }));
   const response = await client.send(new GetObjectCommand({ Bucket, Key }));
   const recovered = Buffer.from(await response.Body.transformToByteArray());
   if (hash(recovered) !== proof.encryptedSha256) throw new Error('Offsite archive checksum mismatch.');

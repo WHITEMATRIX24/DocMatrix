@@ -31,6 +31,13 @@ describe('Patient-Specific Dental Tooth Chart (OdontogramService)', () => {
     periodontals = [];
 
     mockPrisma = {
+      appointment: {
+        findFirst: vi.fn(async ({ where }: any) => where.id === 'appt-1' && where.clinicId === 'clinic-1' && where.patientId === 'pat-a-uuid' ? { id: where.id } : null),
+      },
+      invoice: {
+        findFirst: vi.fn(async ({ where }: any) => ['INV-101', 'INV-102'].includes(where.id) && where.clinicId === 'clinic-1' && where.patientId === 'pat-a-uuid' ? { id: where.id } : null),
+      },
+      treatmentPlan: { findFirst: vi.fn(async () => null) },
       patient: {
         findFirst: vi.fn(async ({ where }: any) => {
           return (
