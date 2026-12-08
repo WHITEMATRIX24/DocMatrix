@@ -41,6 +41,7 @@ import {
   findAppointment,
   fetchAppointmentById,
   fetchAppointmentClinicalNotes,
+  finalizeClinicalNote,
   isAuthenticatedClinic,
   updateAppointmentStatus,
   rescheduleAppointment,
@@ -208,6 +209,11 @@ export const AppointmentDetailPage: React.FC = () => {
       (cn) => cn.appointmentId && ids.has(cn.appointmentId)
     )
   }, [clinicalNotes, appointment])
+
+  const activeViewingNote = useMemo(() => {
+    if (!viewingNote) return null
+    return (clinicalNotes as ClinicalNoteRecord[]).find((cn) => cn.id === viewingNote.id) || viewingNote
+  }, [clinicalNotes, viewingNote])
 
   useEffect(() => {
     let active = true
@@ -988,13 +994,24 @@ export const AppointmentDetailPage: React.FC = () => {
       )}
 
       {/* Clinical Note Details Modal */}
-      {viewingNote && (
+      {activeViewingNote && (
         <ClinicalNoteDetailsModal
-          note={viewingNote}
+          note={activeViewingNote}
           onClose={() => setViewingNote(null)}
           onEdit={(n) => {
             setViewingNote(null)
             setEditingNote(n)
+          }}
+          onFinalize={async (n) => {
+            try {
+              const fin = await finalizeClinicalNote(n.id)
+              setViewingNote(fin)
+              if (canonicalAppointmentId) {
+                fetchAppointmentClinicalNotes(canonicalAppointmentId).catch(() => null)
+              }
+            } catch (err: any) {
+              setActionError(err?.message || 'Failed to finalize clinical note.')
+            }
           }}
           onPrint={() => {
             navigate(`/clinical/notes?patientId=${patient.id}&appointmentId=${encodeURIComponent(canonicalAppointmentId)}`)

@@ -1,8 +1,14 @@
 import { PrismaService } from '../../prisma/prisma.service.js';
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import fs from 'fs';
 import path from 'path';
+import { AlertingService } from './alerting.service.js';
+import {
+  sanitizeEndpointForDisplay,
+  sanitizeMetadataValue,
+  sanitizeSecretString,
+} from '../security/log-sanitizer.js';
 
 export interface AuditEventParams {
   clinicId?: string | null;
@@ -40,10 +46,28 @@ export interface StoredAuditEvent {
 export class AuditLogService {
   private readonly logger = new Logger(AuditLogService.name);
   private pendingWrites = new Set<Promise<unknown>>();
-  async onModuleDestroy() { clearInterval(this.deliveryTimer); await Promise.allSettled([...this.pendingWrites]); }
+  async onModuleDestroy() { clearInterval(this.deliveryTimer); await Promise.allSettled(this.pendingWrites); }
   private storageDir = path.resolve(process.cwd(), 'storage');
+  private consecutiveDeliveryFailures = 0;
+  private totalDeliveryFailures = 0;
+  private lastDeliveryError?: string;
+  private lastDeliveredAt?: string;
 
-  constructor(@Optional() private readonly prisma?: PrismaService) {}
+  constructor(
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() @Inject(AlertingService) private readonly alerting?: AlertingService,
+  ) {}
+
+  getOutboxStats() {
+    return {
+      webhookConfigured: Boolean(process.env.AUDIT_LOG_WEBHOOK_URL?.trim()),
+      endpoint: sanitizeEndpointForDisplay(process.env.AUDIT_LOG_WEBHOOK_URL),
+      consecutiveDeliveryFailures: this.consecutiveDeliveryFailures,
+      totalDeliveryFailures: this.totalDeliveryFailures,
+      lastDeliveredAt: this.lastDeliveredAt,
+      lastDeliveryError: this.lastDeliveryError,
+    };
+  }
 
   /**
    * Deep recursive sanitization to strip credentials, secrets, tokens,
@@ -51,37 +75,7 @@ export class AuditLogService {
    */
   sanitizeMetadata(data?: Record<string, any>): Record<string, any> | undefined {
     if (!data || typeof data !== 'object') return undefined;
-    const sanitized: Record<string, any> = {};
-
-    const sensitiveKeyPatterns = [
-      'password',
-      'token',
-      'refreshtoken',
-      'secret',
-      'authorization',
-      'creditcard',
-      'cvv',
-      'ssn',
-      'aadhaar',
-      'nationalid',
-      'pan',
-      'apikey',
-    ];
-
-    for (const [key, value] of Object.entries(data)) {
-      const lowerKey = key.toLowerCase();
-      if (typeof value === 'string' && value.startsWith('eyJ') && value.length > 30) {
-        // Redact bare JWT strings in values
-        sanitized[key] = '[REDACTED_JWT]';
-      } else if (sensitiveKeyPatterns.some((pattern) => lowerKey.includes(pattern))) {
-        sanitized[key] = '[REDACTED]';
-      } else if (typeof value === 'object' && value !== null) {
-        sanitized[key] = this.sanitizeMetadata(value);
-      } else {
-        sanitized[key] = value;
-      }
-    }
-    return sanitized;
+    return sanitizeMetadataValue(data) as Record<string, any>;
   }
 
   /**
@@ -230,10 +224,60 @@ export class AuditLogService {
       ipAddress: event.ipAddress, userAgent: event.userAgent, metadata: event.metadata as any,
     } });
   }
+  private validateWebhookUrl(rawUrl: string): URL {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.username || parsed.password) {
+      throw new Error('Audit webhook URL must not contain embedded credentials.');
+    }
+    if (process.env.NODE_ENV === 'production' && parsed.protocol !== 'https:') {
+      throw new Error('Production audit webhook URL must use HTTPS.');
+    }
+    if (!['http:', 'https:'].includes(parsed.protocol)) {
+      throw new Error('Audit webhook URL must use HTTP or HTTPS.');
+    }
+    return parsed;
+  }
+
+  private recordDeliverySuccess(): void {
+    const hadFailures = this.consecutiveDeliveryFailures >= this.failureAlertThreshold;
+    this.consecutiveDeliveryFailures = 0;
+    this.lastDeliveryError = undefined;
+    this.lastDeliveredAt = new Date().toISOString();
+    if (hadFailures) {
+      this.alerting?.notifyDependencyState('audit_collector', true);
+    }
+  }
+
+  private recordDeliveryFailure(reason: string): void {
+    this.consecutiveDeliveryFailures += 1;
+    this.totalDeliveryFailures += 1;
+    this.lastDeliveryError = sanitizeSecretString(reason);
+    if (this.consecutiveDeliveryFailures >= this.failureAlertThreshold) {
+      this.alerting?.emit({
+        rule: 'AUDIT_COLLECTOR_FAILURE',
+        severity: 'warning',
+        title: 'Centralized security audit delivery failing repeatedly',
+        summary: `Failed ${this.consecutiveDeliveryFailures} consecutive audit collector deliveries (${sanitizeEndpointForDisplay(process.env.AUDIT_LOG_WEBHOOK_URL)}): ${this.lastDeliveryError}`,
+        fingerprint: 'audit_collector_failure',
+        metadata: {
+          consecutiveFailures: this.consecutiveDeliveryFailures,
+          totalFailures: this.totalDeliveryFailures,
+          endpoint: sanitizeEndpointForDisplay(process.env.AUDIT_LOG_WEBHOOK_URL),
+        },
+      });
+    }
+  }
+
+  private get failureAlertThreshold(): number {
+    const val = parseInt(process.env.ALERT_AUDIT_FAILURE_THRESHOLD || '3', 10);
+    return Number.isFinite(val) && val > 0 ? val : 3;
+  }
+
   async deliverPending() {
     if (this.delivering || !this.prisma || !process.env.AUDIT_LOG_WEBHOOK_URL) return;
     this.delivering = true;
     try {
+      const targetUrl = this.validateWebhookUrl(process.env.AUDIT_LOG_WEBHOOK_URL);
       const now = new Date();
       const entries = await this.prisma.auditEvent.findMany({ where: { forwardedAt: null, nextForwardAt: { lte: now } }, orderBy: { createdAt: 'asc' }, take: 50 });
       for (const entry of entries) {
@@ -241,33 +285,46 @@ export class AuditLogService {
           data: { nextForwardAt: new Date(Date.now() + Math.min(3600000, 30000 * 2 ** Math.min(entry.forwardAttempts, 7))), forwardAttempts: { increment: 1 } } });
         if (claimed.count !== 1) continue;
         try {
-          const response = await fetch(process.env.AUDIT_LOG_WEBHOOK_URL, { method: 'POST', signal: AbortSignal.timeout(10000),
+          const response = await fetch(targetUrl, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
             headers: { 'Content-Type': 'application/json', 'Idempotency-Key': entry.id,
               ...(process.env.AUDIT_LOG_API_KEY ? { Authorization: `Bearer ${process.env.AUDIT_LOG_API_KEY}` } : {}) }, body: JSON.stringify(entry) });
-          if (!response.ok) throw new Error('Audit collector rejected event.');
+          if (!response.ok) throw new Error(`Audit collector rejected event (HTTP ${response.status}).`);
           await this.prisma.auditEvent.update({ where: { id: entry.id }, data: { forwardedAt: new Date() } });
-        } catch { this.logger.error('Security audit delivery failed; event retained for retry.'); }
+          this.recordDeliverySuccess();
+        } catch (err: any) {
+          this.logger.error('Security audit delivery failed; event retained for retry.');
+          this.recordDeliveryFailure(err?.message || 'Audit collector unreachable');
+        }
       }
-    } catch { this.logger.error('Security audit outbox unavailable.'); }
+    } catch (err: any) {
+      this.logger.error('Security audit outbox unavailable.');
+      this.recordDeliveryFailure(err?.message || 'Audit outbox unavailable');
+    }
     finally { this.delivering = false; }
   }
 
   private async forwardToCentralizedSink(webhookUrl: string, entry: StoredAuditEvent): Promise<void> {
     try {
       if (typeof fetch === 'function') {
-        const response = await fetch(webhookUrl, {
+        const targetUrl = this.validateWebhookUrl(webhookUrl);
+        const response = await fetch(targetUrl, {
           signal: AbortSignal.timeout(10000),
+          redirect: 'error',
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            'Idempotency-Key': entry.id,
             ...(process.env.AUDIT_LOG_API_KEY ? { 'Authorization': `Bearer ${process.env.AUDIT_LOG_API_KEY}` } : {}),
           },
           body: JSON.stringify(entry),
         });
-        if (!response.ok) throw new Error('Audit collector rejected event.');
+        if (!response.ok) throw new Error(`Audit collector rejected event (HTTP ${response.status}).`);
+        this.recordDeliverySuccess();
       }
     } catch (err: any) {
-      this.logger.warn(`Failed to dispatch audit log to external webhook: ${err.message}`);
+      const safeErr = sanitizeSecretString(err?.message || 'unknown error');
+      this.logger.warn(`Failed to dispatch audit log to external webhook: ${safeErr}`);
+      this.recordDeliveryFailure(safeErr);
     }
   }
 }

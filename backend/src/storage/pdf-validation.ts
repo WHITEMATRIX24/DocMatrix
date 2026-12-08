@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import {
+  decodePDFRawStream,
   PDFArray,
   PDFDict,
   PDFDocument,
@@ -9,10 +10,22 @@ import {
   PDFNull,
   PDFNumber,
   PDFObject,
+  PDFRawStream,
   PDFRef,
   PDFStream,
   PDFString,
 } from 'pdf-lib';
+
+const MAX_DECODED_STREAM_BYTES = 4 * 1024 * 1024;
+const MAX_TOTAL_DECODED_BYTES = 16 * 1024 * 1024;
+
+function decodePdfName(object: PDFName): string {
+  return object
+    .decodeText()
+    .replace(/#([0-9a-fA-F]{2})/g, (_, hex) =>
+      String.fromCharCode(parseInt(hex, 16)),
+    );
+}
 
 /** Inspect parsed PDF objects, never byte patterns in compressed page/font streams. */
 export async function assertSafePdf(buffer: Buffer): Promise<Buffer> {
@@ -23,10 +36,22 @@ export async function assertSafePdf(buffer: Buffer): Promise<Buffer> {
     'AA',
     'EmbeddedFile',
     'EmbeddedFiles',
+    'Filespec',
+    'EF',
     'RichMedia',
     'RichMediaContent',
     'RichMediaSettings',
+    'RichMediaExecute',
     'XFA',
+    'SubmitForm',
+    'ImportData',
+    'ResetForm',
+    'GoToR',
+    'GoToE',
+    'Movie',
+    'Sound',
+    '3D',
+    'Rendition',
   ]);
   const rejectActive = () => {
     throw new BadRequestException(
@@ -38,10 +63,13 @@ export async function assertSafePdf(buffer: Buffer): Promise<Buffer> {
       updateMetadata: false,
       throwOnInvalidObject: true,
     });
+    if (pdf.isEncrypted || pdf.context.trailerInfo.Encrypt) {
+      throw new Error('Encrypted PDFs are not supported.');
+    }
     const pages = new Set(pdf.getPages().map((page) => page.ref.toString()));
     if (!pages.size) throw new Error('PDF has no pages.');
     const name = (object: PDFObject | undefined) =>
-      object instanceof PDFName ? object.decodeText() : undefined;
+      object instanceof PDFName ? decodePdfName(object) : undefined;
     const destination = (value: PDFObject | undefined): boolean => {
       if (!(value instanceof PDFArray) || value.size() < 2) return false;
       const page = value.get(0),
@@ -127,27 +155,36 @@ export async function assertSafePdf(buffer: Buffer): Promise<Buffer> {
     // Raw stream contents are byte views into the original Buffer in pdf-lib.
     // Verify those bounds before excluding non-executable data from text heuristics.
     const scriptSample = Buffer.from(buffer.subarray(0, 65536));
-    const pending: PDFObject[] = pdf.context
-      .enumerateIndirectObjects()
-      .map(([, object]) => object);
+    const pending: PDFObject[] = [
+      pdf.catalog,
+      ...pdf.context.enumerateIndirectObjects().map(([, object]) => object),
+    ];
     const visited = new Set<PDFObject>();
+    const rawStreamsToInspect: PDFRawStream[] = [];
     while (pending.length) {
       const object = pending.pop()!;
       if (visited.has(object)) continue;
       visited.add(object);
       if (object instanceof PDFInvalidObject)
         throw new Error('Invalid PDF object.');
-      if (object instanceof PDFName && blocked.has(object.decodeText())) {
-        if (object.decodeText() === 'XFA')
-          throw new BadRequestException(
-            'XFA PDF forms are not supported. Export a standard or flattened PDF and upload again.',
-          );
-        if (['EmbeddedFile', 'EmbeddedFiles'].includes(object.decodeText())) {
-          throw new BadRequestException(
-            'PDFs with embedded attachments are not supported. Remove the attachments and upload again.',
-          );
+      if (object instanceof PDFName) {
+        const decodedName = decodePdfName(object);
+        if (blocked.has(decodedName)) {
+          if (decodedName === 'XFA')
+            throw new BadRequestException(
+              'XFA PDF forms are not supported. Export a standard or flattened PDF and upload again.',
+            );
+          if (
+            ['EmbeddedFile', 'EmbeddedFiles', 'Filespec', 'EF'].includes(
+              decodedName,
+            )
+          ) {
+            throw new BadRequestException(
+              'PDFs with embedded attachments are not supported. Remove the attachments and upload again.',
+            );
+          }
+          rejectActive();
         }
-        rejectActive();
       }
       if (object instanceof PDFStream) {
         const contents = object.getContents();
@@ -164,6 +201,9 @@ export async function assertSafePdf(buffer: Buffer): Promise<Buffer> {
           Math.min(start, scriptSample.length),
           Math.min(start + contents.byteLength, scriptSample.length),
         );
+        if (object instanceof PDFRawStream) {
+          rawStreamsToInspect.push(object);
+        }
         pending.push(object.dict);
       }
       if (object instanceof PDFArray)
@@ -177,13 +217,64 @@ export async function assertSafePdf(buffer: Buffer): Promise<Buffer> {
           checkAction(object);
         for (const [key, value] of object.entries()) {
           pending.push(key, value);
-          if (key.decodeText() === 'OpenAction') checkOpeningView(value);
-          if (key.decodeText() === 'A') {
+          const keyName = decodePdfName(key);
+          if (keyName === 'OpenAction') checkOpeningView(value);
+          if (keyName === 'A') {
             const action = pdf.context.lookup(value);
             if (action instanceof PDFDict && action.has(PDFName.of('S')))
               checkAction(action);
           }
         }
+      }
+    }
+    let totalDecodedBytes = 0;
+    for (const rawStream of rawStreamsToInspect) {
+      const subtype = name(rawStream.dict.lookup(PDFName.of('Subtype')));
+      if (subtype === 'Image') continue;
+      let decodedBytes: Uint8Array;
+      try {
+        decodedBytes = decodePDFRawStream(rawStream).decode();
+      } catch {
+        throw new BadRequestException(
+          'This PDF contains corrupted or unsupported compressed streams.',
+        );
+      }
+      if (decodedBytes.byteLength > MAX_DECODED_STREAM_BYTES) {
+        throw new BadRequestException(
+          'PDF compressed stream exceeds maximum safe inspected size.',
+        );
+      }
+      totalDecodedBytes += decodedBytes.byteLength;
+      if (totalDecodedBytes > MAX_TOTAL_DECODED_BYTES) {
+        throw new BadRequestException(
+          'PDF cumulative compressed stream payload exceeds safe inspection limits.',
+        );
+      }
+      const streamText = Buffer.from(decodedBytes).toString('latin1');
+      if (/<xdp:xdp\b|xmlns:xfa\b|<xfa:/i.test(streamText)) {
+        throw new BadRequestException(
+          'XFA PDF forms are not supported. Export a standard or flattened PDF and upload again.',
+        );
+      }
+      if (
+        /<(?:script|iframe)\b/i.test(streamText) ||
+        /\b(?:app\.alert|app\.launchURL|xfa\.host|this\.exportDataObject|this\.submitForm|this\.importTextData)\s*\(/i.test(
+          streamText,
+        )
+      ) {
+        rejectActive();
+      }
+      const structuralText = streamText.replace(
+        /\((?:\\.|[^\\()])*\)/g,
+        ' ',
+      );
+      if (
+        /%PDF-\d\.\d/i.test(structuralText) ||
+        /\/(?:JavaScript|JS|Launch|EmbeddedFiles?|Filespec|EF|SubmitForm|ImportData|ResetForm|RichMedia|XFA|AA|OpenAction)\b/.test(
+          structuralText,
+        )
+      ) {
+        rejectActive();
       }
     }
     // Literal and hexadecimal strings are PDF data, not server-side programs.

@@ -1,4 +1,5 @@
-import { surgeryConsentPolicy } from '../common/clinical-governance.js';
+import { isSurgicalProcedure, surgeryConsentPolicy } from '../common/clinical-governance.js';
+import { AuditLogService } from '../common/services/audit-log.service.js';
 import { practitionerWhere } from '../common/practitioner.policy.js';
 import { lockTenantRecord } from '../common/transaction-locks.js';
 import {
@@ -7,6 +8,7 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
@@ -48,7 +50,140 @@ const TX_OPTIONS = { maxWait: 10000, timeout: 20000 };
 
 @Injectable()
 export class TreatmentPlansService {
-  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+  constructor(
+    @Inject(PrismaService) private readonly prisma: PrismaService,
+    @Optional() @Inject(AuditLogService) private readonly auditLogService?: AuditLogService,
+  ) {}
+
+  private recordPlanAudit(
+    clinicId: string,
+    currentUser: AuthenticatedUser,
+    action: string,
+    description: string,
+    outcome: 'SUCCESS' | 'BLOCKED' | 'FAILURE' = 'SUCCESS',
+    metadata?: Record<string, any>,
+  ): void {
+    try {
+      this.auditLogService?.recordEvent({
+        clinicId,
+        module: 'Clinical',
+        action,
+        actorId: currentUser.id,
+        actorName:
+          currentUser.fullName ||
+          (currentUser as any).name ||
+          currentUser.email ||
+          'Authorized Staff',
+        actorRole: currentUser.role,
+        description,
+        severity: outcome === 'BLOCKED' ? 'warn' : 'info',
+        outcome,
+        metadata,
+      });
+    } catch {
+      /* non-fatal audit logging failure */
+    }
+  }
+
+  private validateStagesAndProcedures(stages?: CreateTreatmentPlanStageDto[]): void {
+    if (!stages || stages.length === 0) {
+      throw new BadRequestException(
+        'A treatment plan must contain at least one clinical stage.',
+      );
+    }
+
+    const seenStageNumbers = new Set<number>();
+    for (const stage of stages) {
+      if (seenStageNumbers.has(stage.stageNumber)) {
+        throw new BadRequestException(
+          `Duplicate stage number '${stage.stageNumber}' in treatment plan.`,
+        );
+      }
+      seenStageNumbers.add(stage.stageNumber);
+
+      if (!stage.name || !stage.name.trim()) {
+        throw new BadRequestException(
+          `Stage #${stage.stageNumber} must have a valid stage name.`,
+        );
+      }
+      if (!Array.isArray(stage.items) || stage.items.length === 0) {
+        throw new BadRequestException(
+          `Stage #${stage.stageNumber} (${stage.name.trim()}) must include at least one procedure.`,
+        );
+      }
+
+      const seenProcedures = new Set<string>();
+      for (const item of stage.items) {
+        if (!item.procedureName || !item.procedureName.trim()) {
+          throw new BadRequestException(
+            `Each procedure in Stage #${stage.stageNumber} must specify a procedure name.`,
+          );
+        }
+        if (!item.category || !item.category.trim()) {
+          throw new BadRequestException(
+            `Procedure '${item.procedureName.trim()}' in Stage #${stage.stageNumber} must specify a category.`,
+          );
+        }
+
+        const dupKey = [
+          item.procedureName.trim().toLowerCase(),
+          (item.toothNumber || '').trim().toLowerCase(),
+          (item.surface || '').trim().toUpperCase(),
+        ].join('|');
+
+        if (seenProcedures.has(dupKey)) {
+          throw new BadRequestException(
+            `Duplicate procedure '${item.procedureName.trim()}' in Stage #${stage.stageNumber}. Increase quantity or differentiate tooth/surface.`,
+          );
+        }
+        seenProcedures.add(dupKey);
+      }
+    }
+  }
+
+  private async assertSurgicalPlanConsent(
+    tx: Prisma.TransactionClient,
+    clinicId: string,
+    currentUser: AuthenticatedUser,
+    plan: { id: string; planNumber?: string; patientId: string },
+    items: Array<{
+      procedureCode?: string | null;
+      procedureName?: string | null;
+      category?: string | null;
+      status?: string | null;
+    }>,
+    phase: 'IN_PROGRESS' | 'COMPLETED',
+  ): Promise<void> {
+    const activeItems = items.filter((i) => i.status !== TreatmentPlanItemStatus.CANCELLED);
+    for (const item of activeItems) {
+      if (!isSurgicalProcedure(item)) continue;
+      try {
+        await surgeryConsentPolicy(
+          tx,
+          clinicId,
+          plan.patientId,
+          { ...item, treatmentPlanId: plan.id },
+          phase,
+        );
+      } catch (err) {
+        this.recordPlanAudit(
+          clinicId,
+          currentUser,
+          'TREATMENT_PLAN_SURGICAL_CONSENT_BLOCKED',
+          `Blocked ${phase} on surgical treatment plan ${plan.planNumber || plan.id} (${item.procedureName || 'surgery'}): signed consent missing or invalid`,
+          'BLOCKED',
+          {
+            treatmentPlanId: plan.id,
+            planNumber: plan.planNumber,
+            patientId: plan.patientId,
+            procedureName: item.procedureName,
+            phase,
+          },
+        );
+        throw err;
+      }
+    }
+  }
 
   /**
    * Practitioner permission guard: DOCTOR, ADMIN, ORGANIZATION_ADMIN, or BRANCH_ADMIN required for clinical planning.
@@ -163,7 +298,12 @@ export class TreatmentPlansService {
         planTotalDiscount = planTotalDiscount.add(itemDiscount);
 
         return {
-          ...item,
+          procedureCode: item.procedureCode,
+          procedureName: item.procedureName,
+          category: item.category,
+          toothNumber: item.toothNumber,
+          surface: item.surface,
+          notes: item.notes,
           quantity: qty,
           unitFee,
           discount: itemDiscount,
@@ -174,7 +314,9 @@ export class TreatmentPlansService {
       planSubtotal = planSubtotal.add(stageCost);
 
       return {
-        ...stage,
+        stageNumber: stage.stageNumber,
+        name: stage.name,
+        targetDate: stage.targetDate,
         estimatedCost: stageCost,
         items,
       };
@@ -222,6 +364,10 @@ export class TreatmentPlansService {
   ) {
     this.assertAuthorizedPractitioner(currentUser);
 
+    if (!dto.title || !dto.title.trim()) {
+      throw new BadRequestException('Treatment plan title is required.');
+    }
+
     const patient = await this.resolvePatient(clinicId, dto.patientId);
 
     // Validate optional appointment
@@ -254,11 +400,7 @@ export class TreatmentPlansService {
       }
     }
 
-    if (!dto.stages || dto.stages.length === 0) {
-      throw new BadRequestException(
-        'A treatment plan must contain at least one clinical stage.',
-      );
-    }
+    this.validateStagesAndProcedures(dto.stages);
 
     const totals = this.calculateStageAndPlanTotals(dto.stages, dto.taxRate);
 
@@ -372,7 +514,16 @@ export class TreatmentPlansService {
         },
       });
 
-      return this.fetchPlanWithRelations(tx, clinicId, plan.id);
+      const createdPlan = await this.fetchPlanWithRelations(tx, clinicId, plan.id);
+      this.recordPlanAudit(
+        clinicId,
+        currentUser,
+        'TREATMENT_PLAN_CREATED',
+        `Created treatment plan ${planNumber} (${dto.stages.length} stage(s))`,
+        'SUCCESS',
+        { treatmentPlanId: plan.id, planNumber, patientId: patient.id },
+      );
+      return createdPlan;
     }, TX_OPTIONS);
   }
 
@@ -403,7 +554,42 @@ export class TreatmentPlansService {
       );
     }
 
+    if (dto.title !== undefined && !dto.title.trim()) {
+      throw new BadRequestException('Treatment plan title cannot be blank.');
+    }
+
+    if (dto.stages !== undefined) {
+      this.validateStagesAndProcedures(dto.stages);
+    }
+
+    const willReviseStages = Boolean(dto.stages && dto.stages.length > 0);
+    const allowedStatusOnEdit =
+      !dto.status ||
+      dto.status === existing.status ||
+      (willReviseStages &&
+        existing.status === TreatmentPlanStatus.ACCEPTED &&
+        dto.status === TreatmentPlanStatus.PROPOSED) ||
+      (existing.status === TreatmentPlanStatus.REJECTED &&
+        dto.status === TreatmentPlanStatus.PROPOSED);
+    if (!allowedStatusOnEdit) {
+      throw new BadRequestException(
+        'Lifecycle status changes must use the acceptance, rejection, or status transition workflow endpoint.',
+      );
+    }
+
     return this.prisma.$transaction(async (tx) => {
+      await lockTenantRecord(tx, 'TreatmentPlan', clinicId, existing.id);
+
+      if (willReviseStages) {
+        const hasCompletedItem = (existing.stages || []).some((st: any) =>
+          (st.items || []).some((it: any) => it.status === TreatmentPlanItemStatus.COMPLETED),
+        );
+        if (existing.status === TreatmentPlanStatus.IN_PROGRESS && hasCompletedItem) {
+          throw new BadRequestException(
+            'Cannot replace treatment stages after procedures in this active plan have already been completed.',
+          );
+        }
+      }
       let subtotal = existing.subtotal;
       let discount = existing.discount;
       let tax = existing.tax;
@@ -549,7 +735,16 @@ export class TreatmentPlansService {
         },
       });
 
-      return this.fetchPlanWithRelations(tx, clinicId, existing.id);
+      const updatedPlan = await this.fetchPlanWithRelations(tx, clinicId, existing.id);
+      this.recordPlanAudit(
+        clinicId,
+        currentUser,
+        'TREATMENT_PLAN_UPDATED',
+        `Updated treatment plan ${existing.planNumber} (v${newVersion})`,
+        'SUCCESS',
+        { treatmentPlanId: existing.id, planNumber: existing.planNumber, version: newVersion },
+      );
+      return updatedPlan;
     }, TX_OPTIONS);
   }
 
@@ -661,7 +856,16 @@ export class TreatmentPlansService {
         },
       });
 
-      return this.fetchPlanWithRelations(tx, clinicId, updatedPlan.id);
+      const hydratedPlan = await this.fetchPlanWithRelations(tx, clinicId, updatedPlan.id);
+      this.recordPlanAudit(
+        clinicId,
+        currentUser,
+        'TREATMENT_PLAN_ACCEPTED',
+        `Accepted treatment plan ${plan.planNumber} (v${dto.versionNumber})`,
+        'SUCCESS',
+        { treatmentPlanId: plan.id, planNumber: plan.planNumber, version: dto.versionNumber },
+      );
+      return hydratedPlan;
     }, TX_OPTIONS);
   }
 
@@ -719,7 +923,16 @@ export class TreatmentPlansService {
         },
       });
 
-      return this.fetchPlanWithRelations(tx, clinicId, updatedPlan.id);
+      const hydratedPlan = await this.fetchPlanWithRelations(tx, clinicId, updatedPlan.id);
+      this.recordPlanAudit(
+        clinicId,
+        currentUser,
+        'TREATMENT_PLAN_REJECTED',
+        `Rejected treatment plan ${plan.planNumber}`,
+        'SUCCESS',
+        { treatmentPlanId: plan.id, planNumber: plan.planNumber },
+      );
+      return hydratedPlan;
     }, TX_OPTIONS);
   }
 
@@ -759,6 +972,53 @@ export class TreatmentPlansService {
       const current = await tx.treatmentPlan.findFirst({ where: { id: plan.id, clinicId } });
       if (!current || current.status !== plan.status || current.currentVersion !== plan.currentVersion) throw new BadRequestException('Treatment plan changed; reload before retrying.');
 
+      if (
+        dto.status === TreatmentPlanStatus.IN_PROGRESS ||
+        dto.status === TreatmentPlanStatus.COMPLETED
+      ) {
+        const stages =
+          (await tx.treatmentPlanStage?.findMany?.({
+            where: { treatmentPlanId: plan.id },
+            include: { items: true },
+          })) ?? [];
+        const allItems = stages.flatMap((s: any) => s.items || []);
+        await this.assertSurgicalPlanConsent(
+          tx,
+          clinicId,
+          currentUser,
+          plan,
+          allItems,
+          dto.status === TreatmentPlanStatus.COMPLETED ? 'COMPLETED' : 'IN_PROGRESS',
+        );
+
+        if (dto.status === TreatmentPlanStatus.COMPLETED) {
+          const activeItems = allItems.filter(
+            (i: any) => i.status !== TreatmentPlanItemStatus.CANCELLED,
+          );
+          if (stages.length === 0 || activeItems.length === 0) {
+            throw new BadRequestException(
+              'Cannot complete treatment plan until all required procedures and stages are completed.',
+            );
+          }
+          const hasIncompleteItems = activeItems.some(
+            (i: any) => i.status !== TreatmentPlanItemStatus.COMPLETED,
+          );
+          if (hasIncompleteItems) {
+            throw new BadRequestException(
+              'Cannot complete treatment plan until all required procedures and stages are completed.',
+            );
+          }
+          for (const st of stages) {
+            if (st.status !== TreatmentStageStatus.COMPLETED) {
+              await tx.treatmentPlanStage.update({
+                where: { id: st.id },
+                data: { status: TreatmentStageStatus.COMPLETED },
+              });
+            }
+          }
+        }
+      }
+
       const updatedPlan = await tx.treatmentPlan.update({
         where: { id: plan.id, clinicId, status: plan.status, currentVersion: plan.currentVersion },
         data: {
@@ -782,7 +1042,16 @@ export class TreatmentPlansService {
         },
       });
 
-      return this.fetchPlanWithRelations(tx, clinicId, updatedPlan.id);
+      const hydratedPlan = await this.fetchPlanWithRelations(tx, clinicId, updatedPlan.id);
+      this.recordPlanAudit(
+        clinicId,
+        currentUser,
+        'TREATMENT_PLAN_STATUS_CHANGED',
+        `Treatment plan ${plan.planNumber} transitioned ${plan.status} -> ${dto.status}`,
+        'SUCCESS',
+        { treatmentPlanId: plan.id, planNumber: plan.planNumber, from: plan.status, to: dto.status },
+      );
+      return hydratedPlan;
     }, TX_OPTIONS);
   }
 
@@ -829,8 +1098,51 @@ export class TreatmentPlansService {
       const current = await tx.treatmentPlan.findFirst({ where: { id: plan.id, clinicId } });
       if (!current || current.status !== plan.status || current.currentVersion !== plan.currentVersion) throw new BadRequestException('Treatment plan changed; reload before retrying.');
 
-      if (['IN_PROGRESS', 'COMPLETED'].includes(dto.status)) await surgeryConsentPolicy(tx, clinicId, plan.patientId, item);
-      const updatedItem = await tx.treatmentPlanItem.update({
+      const allPlanItems = await tx.treatmentPlanItem.findMany({
+        where: { stage: { treatmentPlanId: plan.id } },
+      });
+      const effectivePlanItems = allPlanItems.map((i) => ({
+        ...i,
+        status: i.id === item.id ? dto.status : i.status,
+      }));
+      const activePlanItems = effectivePlanItems.filter(
+        (i) => i.status !== TreatmentPlanItemStatus.CANCELLED,
+      );
+      const willCompletePlan =
+        activePlanItems.length > 0 &&
+        activePlanItems.every((i) => i.status === TreatmentPlanItemStatus.COMPLETED);
+      const willStartPlan =
+        plan.status === TreatmentPlanStatus.ACCEPTED &&
+        (dto.status === TreatmentPlanItemStatus.IN_PROGRESS ||
+          dto.status === TreatmentPlanItemStatus.COMPLETED);
+
+      if (dto.status === TreatmentPlanItemStatus.IN_PROGRESS || dto.status === TreatmentPlanItemStatus.COMPLETED) {
+        const consentPhase =
+          willCompletePlan || dto.status === TreatmentPlanItemStatus.COMPLETED
+            ? 'COMPLETED'
+            : 'IN_PROGRESS';
+        if (willStartPlan || willCompletePlan) {
+          await this.assertSurgicalPlanConsent(
+            tx,
+            clinicId,
+            currentUser,
+            plan,
+            effectivePlanItems,
+            consentPhase,
+          );
+        } else {
+          await this.assertSurgicalPlanConsent(
+            tx,
+            clinicId,
+            currentUser,
+            plan,
+            [{ ...item, status: dto.status }],
+            consentPhase,
+          );
+        }
+      }
+
+      await tx.treatmentPlanItem.update({
         where: { id: item.id, status: item.status, stage: { treatmentPlan: { clinicId, status: plan.status } } },
         data: {
           status: dto.status,
@@ -879,11 +1191,7 @@ export class TreatmentPlansService {
 
       // Automatically transition plan lifecycle:
       // If plan is ACCEPTED and procedure begins/completes -> IN_PROGRESS
-      if (
-        plan.status === TreatmentPlanStatus.ACCEPTED &&
-        (dto.status === TreatmentPlanItemStatus.IN_PROGRESS ||
-          dto.status === TreatmentPlanItemStatus.COMPLETED)
-      ) {
+      if (willStartPlan) {
         await tx.treatmentPlan.update({
           where: { id: plan.id },
           data: { status: TreatmentPlanStatus.IN_PROGRESS },
@@ -891,22 +1199,7 @@ export class TreatmentPlansService {
       }
 
       // Check if ALL non-cancelled items across all stages in the plan are completed
-      const allPlanItems = await tx.treatmentPlanItem.findMany({
-        where: { stage: { treatmentPlanId: plan.id } },
-      });
-      const effectivePlanItems = allPlanItems.map((i) => ({
-        ...i,
-        status: i.id === item.id ? dto.status : i.status,
-      }));
-      const activePlanItems = effectivePlanItems.filter(
-        (i) => i.status !== TreatmentPlanItemStatus.CANCELLED,
-      );
-      if (
-        activePlanItems.length > 0 &&
-        activePlanItems.every(
-          (i) => i.status === TreatmentPlanItemStatus.COMPLETED,
-        )
-      ) {
+      if (willCompletePlan) {
         await tx.treatmentPlan.update({
           where: { id: plan.id },
           data: { status: TreatmentPlanStatus.COMPLETED },
@@ -931,7 +1224,16 @@ export class TreatmentPlansService {
         },
       });
 
-      return this.fetchPlanWithRelations(tx, clinicId, plan.id);
+      const hydratedPlan = await this.fetchPlanWithRelations(tx, clinicId, plan.id);
+      this.recordPlanAudit(
+        clinicId,
+        currentUser,
+        'TREATMENT_PLAN_ITEM_UPDATED',
+        `Updated procedure '${item.procedureName}' (${item.status} -> ${dto.status}) on ${plan.planNumber}`,
+        'SUCCESS',
+        { treatmentPlanId: plan.id, planNumber: plan.planNumber, itemId: item.id, to: dto.status },
+      );
+      return hydratedPlan;
     }, TX_OPTIONS);
   }
 

@@ -5,7 +5,7 @@ import {
   IsString,
   Min,
 } from 'class-validator';
-import { ExpenseCategory, PaymentMode } from '@prisma/client';
+import { PaymentMode } from '@prisma/client';
 
 export class CreateExpenseDto {
   @IsString()

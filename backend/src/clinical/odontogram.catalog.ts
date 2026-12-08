@@ -84,6 +84,9 @@ export function getValidSurfacesForTooth(toothNumber: number): ToothSurfaceCode[
 
 export function findConditionDefinition(codeOrName: string): DentalConditionDef | undefined {
   const norm = (codeOrName || '').trim().toUpperCase();
+  if (norm === 'RESTORATION' || norm === 'RESTORED') {
+    return DENTAL_CONDITION_CATALOG.find((c) => c.code === 'FILLING');
+  }
   return DENTAL_CONDITION_CATALOG.find(
     (c) => c.code === norm || c.name.toUpperCase() === norm,
   );

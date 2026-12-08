@@ -24,7 +24,6 @@ describe('BillingService & BillingCalculationService', () => {
   let prisma: any;
 
   const mockClinicId = 'clinic-alpha-101';
-  const mockOtherClinicId = 'clinic-beta-202';
 
   const mockStaffUser: AuthenticatedUser = {
     id: 'staff-user-1',
@@ -541,10 +540,12 @@ describe('BillingService & BillingCalculationService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('returns existing payment record when duplicate idempotencyKey is supplied', async () => {
+    it('returns existing payment record when duplicate idempotencyKey matches (invoiceId, amount, mode)', async () => {
       prisma.invoicePayment.findUnique.mockResolvedValue({
         id: 'pay-already-processed',
+        invoiceId: 'inv-101',
         amount: 500,
+        mode: PaymentMode.UPI,
         idempotencyKey: 'idem-uuid-12345',
       });
 
@@ -557,6 +558,42 @@ describe('BillingService & BillingCalculationService', () => {
       expect(payment.id).toBe('pay-already-processed');
       // Should not attempt to query or lock the invoice
       expect(prisma.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('A16: rejects mismatched idempotencyKey replay with HTTP 409 ConflictException', async () => {
+      prisma.invoicePayment.findUnique.mockResolvedValue({
+        id: 'pay-already-processed',
+        invoiceId: 'inv-101',
+        amount: 500,
+        mode: PaymentMode.UPI,
+        idempotencyKey: 'idem-uuid-mismatch',
+        invoice: { id: 'inv-101', invoiceNumber: 'INV-101' },
+      });
+
+      await expect(
+        billingService.recordPayment(mockClinicId, mockStaffUser, 'inv-101', {
+          amount: 750,
+          mode: PaymentMode.UPI,
+          idempotencyKey: 'idem-uuid-mismatch',
+        }),
+      ).rejects.toThrow(ConflictException);
+
+      await expect(
+        billingService.recordPayment(mockClinicId, mockStaffUser, 'inv-101', {
+          amount: 500,
+          mode: PaymentMode.CASH,
+          idempotencyKey: 'idem-uuid-mismatch',
+        }),
+      ).rejects.toThrow(ConflictException);
+
+      prisma.invoice.findFirst.mockResolvedValue({ id: 'inv-other' });
+      await expect(
+        billingService.recordPayment(mockClinicId, mockStaffUser, 'inv-other', {
+          amount: 500,
+          mode: PaymentMode.UPI,
+          idempotencyKey: 'idem-uuid-mismatch',
+        }),
+      ).rejects.toThrow(ConflictException);
     });
 
     it('refunds an eligible payment and restores invoice balance', async () => {

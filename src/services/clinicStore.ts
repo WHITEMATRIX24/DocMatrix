@@ -1,19 +1,21 @@
 import { browserLocalStorage, browserSessionStorage } from '@/services/browserStorage';
 import { verifiedBirthDate } from './patientImport'
-import { getAuthSessionContext } from './authSession'
-import { medicalHistoryPayload, mapMedicalHistory } from './medicalHistory'
 import { isClinicalStaffMember, subscribeStaff } from './clinicStaffStore'
 import { canClinic, getPermissionUser } from './permissions'
 import { useSyncExternalStore } from 'react'
 import { loadFromStorage, saveToStorage, removeFromStorage, STORAGE_KEYS } from './storageService'
 import { apiClient } from './apiClient'
 import { billingApi, toFrontendStatus, toFrontendMode, toBackendMode, type BackendInvoice } from './billingApi'
+import { getAuthSessionVersion } from './authSession'
 import { canRescheduleAppointment, canTransitionAppointment, clinicHours, getClinicNow, setAppointmentScheduleConfig } from './appointmentPolicy'
 import {
+  inspectSurgicalConsentForProcedure,
+  isSurgicalProcedureClient,
   matchFrontendConsentTemplate,
   type ConsentSnapshot,
   type ConsentWorkflowStatus,
 } from './consentService'
+import { DENTAL_TREATMENTS, type PaymentMode, type TreatmentType } from './clinicCatalog'
 
 export type MedicalAnswer = 'yes' | 'no' | 'unknown'
 
@@ -110,7 +112,10 @@ export interface AppointmentRecord {
 export interface ClinicalNoteAddendumRecord {
   id: string
   noteId: string
+  clinicalNoteId?: string
   content: string
+  authorId?: string
+  authorName?: string
   doctorId?: string
   doctorName?: string
   createdAt: string
@@ -216,7 +221,7 @@ export interface ClinicalNoteRecord {
   }
 }
 
-export type PaymentMode = 'Cash' | 'Card' | 'UPI' | 'Net Banking' | 'Cheque'
+export type { PaymentMode } from './clinicCatalog'
 
 export interface InvoiceLineItem {
   id: string
@@ -341,6 +346,7 @@ export interface TreatmentPlanRecord {
   clinicId?: string
   planNumber?: string
   patientId: string
+  patientUuid?: string
   title?: string
   procedure: string
   category: string
@@ -460,13 +466,7 @@ export interface DentistSchedule {
   leaveDates: string[] // "YYYY-MM-DD"
 }
 
-export interface TreatmentType {
-  id: string
-  name: string
-  category: string
-  defaultDurationMinutes: number
-  standardFee: number
-}
+export type { TreatmentType } from './clinicCatalog'
 
 export const getTodayDateStr = (): string => {
   return getClinicNow().date
@@ -558,20 +558,7 @@ export const DENTISTS: DentistSchedule[] = new Proxy([] as DentistSchedule[], {
 });
 
 // Predefined Treatments
-export const DENTAL_TREATMENTS: TreatmentType[] = [
-  { id: 'trt-1', name: 'Comprehensive Dental Examination', category: 'Preventive', defaultDurationMinutes: 30, standardFee: 500 },
-  { id: 'trt-2', name: 'Ultrasonic Scaling & Polishing', category: 'Preventive', defaultDurationMinutes: 45, standardFee: 1200 },
-  { id: 'trt-3', name: 'Composite Dental Restoration (Filling)', category: 'Restorative', defaultDurationMinutes: 45, standardFee: 1800 },
-  { id: 'trt-4', name: 'Root Canal Treatment (Single Sitting)', category: 'Endodontics', defaultDurationMinutes: 60, standardFee: 4500 },
-  { id: 'trt-5', name: 'Crown & Bridge Preparation', category: 'Prosthodontics', defaultDurationMinutes: 60, standardFee: 6500 },
-  { id: 'trt-6', name: 'Tooth Extraction (Simple)', category: 'Oral Surgery', defaultDurationMinutes: 30, standardFee: 1200 },
-  { id: 'trt-7', name: 'Surgical Wisdom Tooth Removal', category: 'Oral Surgery', defaultDurationMinutes: 60, standardFee: 5000 },
-  { id: 'trt-8', name: 'Orthodontic Bracket Adjustment', category: 'Orthodontics', defaultDurationMinutes: 30, standardFee: 1500 },
-  { id: 'trt-9', name: 'Clear Aligner Scan & Assessment', category: 'Orthodontics', defaultDurationMinutes: 45, standardFee: 3000 },
-  { id: 'trt-10', name: 'Laser Teeth Whitening', category: 'Cosmetic', defaultDurationMinutes: 60, standardFee: 8000 },
-  { id: 'trt-11', name: 'Pediatric Fluoride & Sealant', category: 'Pediatric', defaultDurationMinutes: 30, standardFee: 1500 },
-  { id: 'trt-12', name: 'Emergency Pain Relief Consultation', category: 'Emergency', defaultDurationMinutes: 30, standardFee: 800 }
-]
+export { DENTAL_TREATMENTS } from './clinicCatalog'
 
 export const CLINIC_CONFIG = {
   openingTime: '09:00',
@@ -1395,12 +1382,43 @@ let syncErrorState: string | null = null;
 let lastSyncTimeState: string | null = null;
 let currentSyncVersion = 0;
 let mutationContextVersion = 0;
-export const getClinicMutationVersion = () => JSON.stringify([mutationContextVersion, getAuthSessionContext()]);
-const assertMutationSession = (session: string) => {
-  if (getClinicMutationVersion() !== session) throw new Error('Session changed.');
+let localSequence = 0;
+const nextLocalId = (prefix: string): string => {
+  localSequence = (localSequence + 1) % 100000;
+  return `${prefix}-${Date.now().toString().slice(-6)}-${localSequence.toString(36)}`;
 };
-type InvoiceSave = InvoiceRecord & Promise<InvoiceRecord>;
-const pendingInvoiceSaves = new Map<string, InvoiceSave>();
+const inFlightAppointmentInvoiceCreates = new Map<string, InvoiceRecord & Promise<InvoiceRecord>>();
+export const getClinicMutationVersion = () => mutationContextVersion;
+
+interface ClinicMutationContext {
+  mutationVersion: number;
+  authVersion: number;
+  identity: string;
+}
+
+const getActiveAuthIdentity = (): string => {
+  try {
+    const rawUser =
+      (typeof browserSessionStorage !== 'undefined' && browserSessionStorage.getItem('docmatrix_auth_user')) ||
+      (typeof browserLocalStorage !== 'undefined' && browserLocalStorage.getItem('docmatrix_auth_user'));
+    if (!rawUser) return 'anon';
+    const u = JSON.parse(rawUser);
+    return `${u?.clinicId || ''}:${u?.id || u?.email || ''}`;
+  } catch {
+    return 'unknown';
+  }
+};
+
+const captureClinicMutationContext = (): ClinicMutationContext => ({
+  mutationVersion: mutationContextVersion,
+  authVersion: getAuthSessionVersion(),
+  identity: getActiveAuthIdentity(),
+});
+
+const isClinicMutationContextValid = (ctx: ClinicMutationContext): boolean =>
+  ctx.mutationVersion === mutationContextVersion &&
+  ctx.authVersion === getAuthSessionVersion() &&
+  ctx.identity === getActiveAuthIdentity();
 
 const initialIsAuth = isAuthenticatedClinic();
 const activeKey = getStorageKey();
@@ -1674,9 +1692,9 @@ export const initClinicSession = (clinicId?: string) => {
  * Clear clinic-scoped store completely on logout or account switch
  */
 export const clearClinicStore = () => {
-  pendingInvoiceSaves.clear();
   mutationContextVersion++;
   currentSyncVersion++;
+  inFlightAppointmentInvoiceCreates.clear();
   const currentKey = getStorageKey();
   removeFromStorage(currentKey);
   removeFromStorage(STORAGE_KEYS.DATA);
@@ -1956,7 +1974,6 @@ export const mapRemoteAppointment = (a: any): AppointmentRecord => {
 };
 
 export const fetchAppointmentById = async (id: string): Promise<AppointmentRecord | null> => {
-  const session = getClinicMutationVersion();
   if (!id) return null;
   const existing = findAppointment(appointmentsState, id);
   if (existing) return existing;
@@ -1964,11 +1981,12 @@ export const fetchAppointmentById = async (id: string): Promise<AppointmentRecor
   const token = getAuthToken();
   if (!token || isDemoSession()) return null;
 
+  const ctx = captureClinicMutationContext();
   const resolvedId = resolveAppointmentId(id);
   try {
     if (resolvedId && !resolvedId.startsWith('APT-')) {
       const remote = await apiClient.get<any>(`/appointments/${resolvedId}`);
-      if (session !== getClinicMutationVersion()) return null;
+      if (!isClinicMutationContextValid(ctx)) return null;
       if (remote && remote.id) {
         if (id.startsWith('APT-')) {
           registerBookingRef(id, remote.id);
@@ -1988,13 +2006,14 @@ export const fetchAppointmentById = async (id: string): Promise<AppointmentRecor
       }
     }
   } catch {
-    if (session !== getClinicMutationVersion()) return null;
-    // Fall through to full appointments sync if direct fetch fails.
+    if (!isClinicMutationContextValid(ctx)) return null;
+    // Fall through to full appointments sync if direct fetch fails
   }
 
   try {
+    if (!isClinicMutationContextValid(ctx)) return null;
     await syncWithBackend();
-    if (session !== getClinicMutationVersion()) return null;
+    if (!isClinicMutationContextValid(ctx)) return null;
     const afterSync = findAppointment(appointmentsState, id);
     if (afterSync) return afterSync;
   } catch { /* ignore */ }
@@ -2024,6 +2043,209 @@ export const fetchPatientAppointments = async (patientId: string): Promise<Appoi
   return appointmentsState.filter(
     (a) => a.patientId === normalizedId || a.patientId?.toLowerCase() === normalizedId.toLowerCase()
   );
+};
+
+const sanitizeTreatmentStagesForDto = (
+  stages: {
+    stageNumber: number;
+    name: string;
+    targetDate?: string;
+    items: {
+      procedureCode?: string;
+      procedureName: string;
+      category: string;
+      toothNumber?: string;
+      surface?: string;
+      quantity?: number;
+      unitFee: number;
+      discount?: number;
+      notes?: string;
+    }[];
+  }[] = [],
+) =>
+  stages.map((st, idx) => ({
+    stageNumber: Number(st.stageNumber) > 0 ? Number(st.stageNumber) : idx + 1,
+    name: String(st.name || '').trim(),
+    ...(st.targetDate ? { targetDate: String(st.targetDate).slice(0, 10) } : {}),
+    items: (Array.isArray(st.items) ? st.items : []).map((it) => ({
+      ...(it.procedureCode ? { procedureCode: String(it.procedureCode).trim() } : {}),
+      procedureName: String(it.procedureName || '').trim(),
+      category: String(it.category || 'General').trim(),
+      ...(it.toothNumber ? { toothNumber: String(it.toothNumber).trim() } : {}),
+      ...(it.surface ? { surface: String(it.surface).trim() } : {}),
+      quantity: Number(it.quantity) > 0 ? Number(it.quantity) : 1,
+      unitFee: Number(it.unitFee) >= 0 ? Number(it.unitFee) : 0,
+      ...(it.discount !== undefined && it.discount !== null ? { discount: Math.max(0, Number(it.discount) || 0) } : {}),
+      ...(it.notes ? { notes: String(it.notes).trim() } : {}),
+    })),
+  }));
+
+const validateTreatmentPlanClientStages = (
+  title: string | undefined,
+  stages: { stageNumber?: number; name?: string; items?: any[] }[] | undefined,
+  requireTitle = true,
+) => {
+  if (requireTitle && (!title || !title.trim())) {
+    throw new Error('Treatment plan title is required.');
+  }
+  if (!Array.isArray(stages) || stages.length === 0) {
+    throw new Error('At least one stage with one procedure is required.');
+  }
+  const seenStageNumbers = new Set<number>();
+  for (const [idx, st] of stages.entries()) {
+    const stageNum =
+      st.stageNumber !== undefined && st.stageNumber !== null
+        ? Number(st.stageNumber)
+        : idx + 1;
+    if (!Number.isFinite(stageNum) || stageNum < 1) {
+      throw new Error('Stage number must be a positive integer.');
+    }
+    if (seenStageNumbers.has(stageNum)) {
+      throw new Error(`Duplicate stage number (${stageNum}) is not allowed in the same treatment plan.`);
+    }
+    seenStageNumbers.add(stageNum);
+    if (!st.name || !String(st.name).trim()) {
+      throw new Error(`Stage ${stageNum} must have a valid name.`);
+    }
+    if (!Array.isArray(st.items) || st.items.length === 0) {
+      throw new Error(`Stage "${String(st.name).trim()}" must contain at least one procedure.`);
+    }
+    const seenProcedures = new Set<string>();
+    for (const it of st.items) {
+      const procName = String(it.procedureName || '').trim();
+      if (!procName) {
+        throw new Error(`Every procedure in stage "${String(st.name).trim()}" must have a procedure name.`);
+      }
+      if (it.category !== undefined && it.category !== null && !String(it.category).trim()) {
+        throw new Error(`Procedure "${procName}" must have a clinical category.`);
+      }
+      const tooth = String(it.toothNumber || '').trim().toLowerCase();
+      const surface = String(it.surface || '').trim().toLowerCase();
+      const dupKey = `${procName.toLowerCase()}::${tooth}::${surface}`;
+      if (seenProcedures.has(dupKey)) {
+        throw new Error(
+          `Duplicate procedure "${procName}"${tooth ? ` on tooth #${it.toothNumber}` : ''} in stage "${String(st.name).trim()}".`,
+        );
+      }
+      seenProcedures.add(dupKey);
+    }
+  }
+};
+
+export const mapRemoteTreatmentPlan = (
+  tp: any,
+  mappedAppts: AppointmentRecord[] = appointmentsState,
+): TreatmentPlanRecord => {
+  let s: TreatmentPlanRecord['status'] = 'Proposed';
+  if (tp.status === 'ACCEPTED') s = 'Accepted';
+  else if (tp.status === 'IN_PROGRESS') s = 'In Progress';
+  else if (tp.status === 'COMPLETED') s = 'Completed';
+  else if (tp.status === 'PENDING') s = 'Pending';
+  else if (tp.status === 'REJECTED') s = 'Rejected';
+  else if (tp.status === 'CANCELLED') s = 'Cancelled';
+
+  const stages: TreatmentPlanStageRecord[] = Array.isArray(tp.stages)
+    ? tp.stages.map((st: any) => ({
+      id: st.id,
+      treatmentPlanId: st.treatmentPlanId || tp.id,
+      stageNumber: st.stageNumber,
+      name: st.name,
+      status: st.status || 'PLANNED',
+      targetDate: st.targetDate ? String(st.targetDate).slice(0, 10) : undefined,
+      estimatedCost: Number(st.estimatedCost) || 0,
+      items: Array.isArray(st.items)
+        ? st.items.map((it: any) => ({
+          id: it.id,
+          stageId: it.stageId || st.id,
+          procedureCode: it.procedureCode,
+          procedureName: it.procedureName,
+          category: it.category,
+          toothNumber: it.toothNumber,
+          surface: it.surface,
+          quantity: it.quantity || 1,
+          unitFee: Number(it.unitFee) || 0,
+          discount: Number(it.discount) || 0,
+          netFee: Number(it.netFee) || 0,
+          status: it.status || 'PENDING',
+          notes: it.notes,
+        }))
+        : [],
+    }))
+    : [];
+
+  const estimateRevisions: TreatmentEstimateRevisionRecord[] = Array.isArray(tp.estimateRevisions)
+    ? tp.estimateRevisions.map((rev: any) => ({
+      id: rev.id,
+      treatmentPlanId: rev.treatmentPlanId,
+      versionNumber: rev.versionNumber,
+      revisionReason: rev.revisionReason,
+      subtotal: Number(rev.subtotal) || 0,
+      discount: Number(rev.discount) || 0,
+      tax: Number(rev.tax) || 0,
+      totalEstimatedCost: Number(rev.totalEstimatedCost) || 0,
+      status: rev.status,
+      acceptedAt: rev.acceptedAt,
+      acceptedByName: rev.acceptedByName,
+      acceptanceMethod: rev.acceptanceMethod,
+      isStaffRecorded: rev.isStaffRecorded,
+      createdByName: rev.createdByName,
+      createdAt: rev.createdAt,
+      itemsSnapshot: rev.itemsSnapshot,
+    }))
+    : [];
+
+  const primaryItem = stages[0]?.items[0];
+  const cost = Number(tp.totalEstimatedCost) || Number(tp.subtotal) || 0;
+  const linkedAppt = tp.appointmentId
+    ? mappedAppts.find((a) => a.id === tp.appointmentId || a.backendId === tp.appointmentId)
+    : undefined;
+  const resolvedDoctorName = isClinicalDoctorName(tp.doctorName)
+    ? tp.doctorName.trim()
+    : (linkedAppt && isClinicalDoctorName(linkedAppt.doctor))
+      ? linkedAppt.doctor
+      : resolvePlanDoctor(
+          tp.doctorName,
+          tp.patientId,
+          tp.patient?.patientCode,
+          `${primaryItem?.category || ''} ${primaryItem?.procedureName || ''} ${tp.title || ''}`,
+          mappedAppts
+        );
+
+  return {
+    id: tp.id,
+    billingContextOnly: tp.billingContextOnly === true,
+    backendId: tp.id,
+    clinicId: tp.clinicId,
+    planNumber: tp.planNumber || tp.id,
+    patientId: tp.patient?.patientCode || tp.patientId,
+    patientUuid: tp.patientId,
+    title: tp.title || primaryItem?.procedureName || 'Dental Care Plan',
+    procedure: tp.title || primaryItem?.procedureName || 'Comprehensive Care Plan',
+    category: primaryItem?.category || 'General',
+    toothNumber: primaryItem?.toothNumber || '',
+    status: s,
+    cost,
+    doctor: resolvedDoctorName,
+    doctorId: tp.doctorId,
+    notes: tp.notes || '',
+    date: tp.createdAt ? String(tp.createdAt).slice(0, 10) : getTodayDateStr(),
+    subtotal: Number(tp.subtotal) || cost,
+    discount: Number(tp.discount) || 0,
+    tax: Number(tp.tax) || 0,
+    totalEstimatedCost: cost,
+    currentVersion: tp.currentVersion || 1,
+    acceptedVersion: tp.acceptedVersion,
+    patientAcceptedAt: tp.patientAcceptedAt,
+    patientAcceptedByName: tp.patientAcceptedByName,
+    acceptanceMethod: tp.acceptanceMethod,
+    isStaffRecorded: tp.isStaffRecorded,
+    rejectionReason: tp.rejectionReason,
+    origin: tp.origin,
+    stages,
+    estimateRevisions,
+    history: Array.isArray(tp.histories) ? tp.histories : (Array.isArray(tp.history) ? tp.history : []),
+    patient: tp.patient,
+  };
 };
 
 /**
@@ -2079,7 +2301,7 @@ export const syncWithBackend = async (): Promise<void> => {
       allowed('clinical.read') ? apiClient.get<any[]>('/clinical-notes') : [],
       allowed('treatment.read') ? apiClient.get<any>('/treatment-plans')
         : allowed('billing.invoice.read') ? apiClient.get<any[]>('/billing/treatment-plans') : [],
-      allowed('billing.invoice.read') ? billingApi.getInvoices({ limit: 500 }) : { data: [] },
+      allowed('billing.invoice.read') ? billingApi.getAllInvoices(500) : { data: [] },
       allowed('appointment.read') ? apiClient.get<any>('/appointments/scheduling-config') : {},
     ]);
 
@@ -2097,7 +2319,7 @@ export const syncWithBackend = async (): Promise<void> => {
           backendId: p.id,
           firstName: p.firstName,
           lastName: p.lastName,
-          age: computeAgeFromDob(p.dateOfBirth, p.age),
+          age: computeAgeFromDob(p.dateOfBirth, p.age) || '30',
           dateOfBirth: p.dateOfBirth || '',
           gender: (p.gender || 'other').toLowerCase(),
           mobile: p.mobile,
@@ -2111,7 +2333,12 @@ export const syncWithBackend = async (): Promise<void> => {
           emergencyName: p.emergencyName || '',
           emergencyPhone: p.emergencyPhone || '',
           relationship: p.relationship || '',
-          ...mapMedicalHistory(p.medicalSafetyAlerts),
+          allergies: p.medicalSafetyAlerts?.allergies ? 'yes' : 'no',
+          allergiesDetails: p.medicalSafetyAlerts?.allergies || '',
+          medications: p.medicalSafetyAlerts?.medications ? 'yes' : 'no',
+          medicationsDetails: p.medicalSafetyAlerts?.medications || '',
+          conditions: p.medicalSafetyAlerts?.conditions ? 'yes' : 'no',
+          conditionsDetails: p.medicalSafetyAlerts?.conditions || '',
           createdAt: p.createdAt || new Date().toISOString(),
         }))
       : [];
@@ -2214,192 +2441,16 @@ export const syncWithBackend = async (): Promise<void> => {
       : [];
 
     const mappedClinicalNotes: ClinicalNoteRecord[] = Array.isArray(remoteClinicalNotes)
-      ? remoteClinicalNotes.map((n: any) => ({
-        id: n.id,
-        clinicId: n.clinicId,
-        patientId: n.patient?.patientCode || n.patientId,
-        appointmentId: n.appointmentId,
-        doctorId: n.doctorId,
-        noteNumber: n.noteNumber,
-        consultationDate: n.consultationDate,
-        consultationType: n.consultationType,
-        status: n.status,
-        finalizedAt: n.finalizedAt,
-        finalizedById: n.finalizedById,
-        finalizedByName: n.finalizedByName,
-        doctorName: n.doctor?.fullName || n.finalizedByName || 'Attending Doctor',
-        chiefComplaint: n.chiefComplaint,
-        symptoms: n.symptoms,
-        symptomDuration: n.symptomDuration,
-        painSeverity: n.painSeverity,
-        historyNotes: n.historyNotes,
-        extraoralFindings: n.extraoralFindings,
-        intraoralFindings: n.intraoralFindings,
-        toothSpecificFindings: n.toothSpecificFindings,
-        periodontalFindings: n.periodontalFindings,
-        examinationNotes: n.examinationNotes,
-        primaryDiagnosis: n.primaryDiagnosis,
-        additionalDiagnoses: n.additionalDiagnoses,
-        diagnosisNotes: n.diagnosisNotes,
-        treatmentPerformed: n.treatmentPerformed,
-        treatmentToothNumber: n.treatmentToothNumber,
-        treatmentDescription: n.treatmentDescription,
-        materialsUsed: n.materialsUsed,
-        treatmentOutcome: n.treatmentOutcome,
-        treatmentRecommendations: n.treatmentRecommendations,
-        referralNotes: n.referralNotes,
-        followUpRequired: n.followUpRequired,
-        followUpDate: n.followUpDate,
-        followUpInstructions: n.followUpInstructions,
-        patientAdvice: n.patientAdvice,
-        addenda: Array.isArray(n.addenda) ? n.addenda : [],
-        visitDate: n.consultationDate ? n.consultationDate.slice(0, 10) : (n.createdAt ? n.createdAt.slice(0, 10) : getTodayDateStr()),
-        complaint: n.chiefComplaint || '',
-        findings: n.examinationNotes || n.intraoralFindings || '',
-        plan: n.treatmentRecommendations || n.treatmentPerformed || '',
-        patient: n.patient
-          ? {
-            id: n.patient.id,
-            patientCode: n.patient.patientCode,
-            firstName: n.patient.firstName,
-            lastName: n.patient.lastName,
-            gender: n.patient.gender,
-            dateOfBirth: n.patient.dateOfBirth,
-            mobile: n.patient.mobile,
-            medicalSafetyAlerts: Array.isArray(n.patient.medicalSafetyAlerts)
-              ? n.patient.medicalSafetyAlerts
-              : [],
-          }
-          : undefined,
-        doctor: n.doctor
-          ? {
-            id: n.doctor.id,
-            fullName: n.doctor.fullName,
-            email: n.doctor.email,
-            role: n.doctor.role,
-          }
-          : undefined,
-        appointment: n.appointment || undefined,
-        createdAt: n.createdAt || new Date().toISOString(),
-        updatedAt: n.updatedAt,
-      }))
+      ? remoteClinicalNotes.map(mapRemoteClinicalNote)
       : [];
 
     const rawPlansList = Array.isArray(remoteTreatmentPlans)
       ? remoteTreatmentPlans
       : (Array.isArray(remoteTreatmentPlans?.items) ? remoteTreatmentPlans.items : []);
 
-    const mappedTreatmentPlans: TreatmentPlanRecord[] = rawPlansList.map((tp: any) => {
-      let s: TreatmentPlanRecord['status'] = 'Proposed';
-      if (tp.status === 'ACCEPTED') s = 'Accepted';
-      else if (tp.status === 'IN_PROGRESS') s = 'In Progress';
-      else if (tp.status === 'COMPLETED') s = 'Completed';
-      else if (tp.status === 'PENDING') s = 'Pending';
-      else if (tp.status === 'REJECTED') s = 'Rejected';
-      else if (tp.status === 'CANCELLED') s = 'Cancelled';
-
-      const stages: TreatmentPlanStageRecord[] = Array.isArray(tp.stages)
-        ? tp.stages.map((st: any) => ({
-          id: st.id,
-          treatmentPlanId: st.treatmentPlanId,
-          stageNumber: st.stageNumber,
-          name: st.name,
-          status: st.status,
-          targetDate: st.targetDate ? st.targetDate.slice(0, 10) : undefined,
-          estimatedCost: Number(st.estimatedCost) || 0,
-          items: Array.isArray(st.items)
-            ? st.items.map((it: any) => ({
-              id: it.id,
-              stageId: it.stageId,
-              procedureCode: it.procedureCode,
-              procedureName: it.procedureName,
-              category: it.category,
-              toothNumber: it.toothNumber,
-              surface: it.surface,
-              quantity: it.quantity || 1,
-              unitFee: Number(it.unitFee) || 0,
-              discount: Number(it.discount) || 0,
-              netFee: Number(it.netFee) || 0,
-              status: it.status,
-              notes: it.notes,
-            }))
-            : [],
-        }))
-        : [];
-
-      const estimateRevisions: TreatmentEstimateRevisionRecord[] = Array.isArray(tp.estimateRevisions)
-        ? tp.estimateRevisions.map((rev: any) => ({
-          id: rev.id,
-          treatmentPlanId: rev.treatmentPlanId,
-          versionNumber: rev.versionNumber,
-          revisionReason: rev.revisionReason,
-          subtotal: Number(rev.subtotal) || 0,
-          discount: Number(rev.discount) || 0,
-          tax: Number(rev.tax) || 0,
-          totalEstimatedCost: Number(rev.totalEstimatedCost) || 0,
-          status: rev.status,
-          acceptedAt: rev.acceptedAt,
-          acceptedByName: rev.acceptedByName,
-          acceptanceMethod: rev.acceptanceMethod,
-          isStaffRecorded: rev.isStaffRecorded,
-          createdByName: rev.createdByName,
-          createdAt: rev.createdAt,
-          itemsSnapshot: rev.itemsSnapshot,
-        }))
-        : [];
-
-      const primaryItem = stages[0]?.items[0];
-      const cost = Number(tp.totalEstimatedCost) || Number(tp.subtotal) || 0;
-      const linkedAppt = tp.appointmentId
-        ? mappedAppts.find((a) => a.id === tp.appointmentId || a.backendId === tp.appointmentId)
-        : undefined;
-      const resolvedDoctorName = isClinicalDoctorName(tp.doctorName)
-        ? tp.doctorName.trim()
-        : (linkedAppt && isClinicalDoctorName(linkedAppt.doctor))
-          ? linkedAppt.doctor
-          : resolvePlanDoctor(
-              tp.doctorName,
-              tp.patientId,
-              tp.patient?.patientCode,
-               `${primaryItem?.category || ''} ${primaryItem?.procedureName || ''} ${tp.title || ''}`,
-              mappedAppts
-            );
-
-      return {
-        id: tp.id,
-        billingContextOnly: tp.billingContextOnly === true,
-        backendId: tp.id,
-        clinicId: tp.clinicId,
-        planNumber: tp.planNumber || tp.id,
-        patientId: tp.patient?.patientCode || tp.patientId,
-        title: tp.title || primaryItem?.procedureName || 'Dental Care Plan',
-        procedure: tp.title || primaryItem?.procedureName || 'Comprehensive Care Plan',
-        category: primaryItem?.category || 'General',
-        toothNumber: primaryItem?.toothNumber || '',
-        status: s,
-        cost,
-        doctor: resolvedDoctorName,
-        doctorId: tp.doctorId,
-        notes: tp.notes || '',
-        date: tp.createdAt ? tp.createdAt.slice(0, 10) : getTodayDateStr(),
-        subtotal: Number(tp.subtotal) || cost,
-        discount: Number(tp.discount) || 0,
-        tax: Number(tp.tax) || 0,
-        totalEstimatedCost: cost,
-        currentVersion: tp.currentVersion || 1,
-        acceptedVersion: tp.acceptedVersion,
-        patientAcceptedAt: tp.patientAcceptedAt,
-        patientAcceptedByName: tp.patientAcceptedByName,
-        acceptanceMethod: tp.acceptanceMethod,
-        isStaffRecorded: tp.isStaffRecorded,
-        rejectionReason: tp.rejectionReason,
-        origin: tp.origin,
-        stages,
-        estimateRevisions,
-        history: tp.history || [],
-        patient: tp.patient,
-      };
-    });
+    const mappedTreatmentPlans: TreatmentPlanRecord[] = rawPlansList.map((tp: any) =>
+      mapRemoteTreatmentPlan(tp, mappedAppts)
+    );
 
     const rawInvoicesList = Array.isArray(remoteInvoices?.data)
       ? remoteInvoices.data
@@ -2999,15 +3050,13 @@ export const sendAppointmentReminder = (
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const savePatient = (data: Omit<PatientRecord, 'id' | 'createdAt'>): PatientRecord => {
-  const mutationSession = getClinicMutationVersion();
-  const dob = verifiedBirthDate(data.dateOfBirth);
-  if (data.dateOfBirth?.trim() && !dob) throw new Error('Date of birth is invalid.');
-  const enteredAge = data.age === undefined || data.age === null ? '' : String(data.age).trim();
-  if (enteredAge && (!Number.isInteger(Number(enteredAge)) || Number(enteredAge) < 0 || Number(enteredAge) > 130)) throw new Error('Age must be between 0 and 130.');
-  const computedAge = dob ? computeAgeFromDob(dob) : enteredAge;
+  const ctx = captureClinicMutationContext();
+  const trimmedDob = data.dateOfBirth ? String(data.dateOfBirth).trim() : '';
+  const trimmedAge = data.age !== undefined && data.age !== null ? String(data.age).trim() : '';
+  const computedAge = (trimmedDob ? computeAgeFromDob(trimmedDob) : '') || trimmedAge;
   const newPatient: PatientRecord = {
     ...data,
-    dateOfBirth: dob || '',
+    dateOfBirth: trimmedDob,
     age: computedAge,
     id: generateNextPatientId(patientsState),
     createdAt: new Date().toISOString()
@@ -3021,12 +3070,14 @@ export const savePatient = (data: Omit<PatientRecord, 'id' | 'createdAt'>): Pati
       ? (browserSessionStorage.getItem('docmatrix_auth_token') || browserLocalStorage.getItem('docmatrix_auth_token'))
       : null;
     if (token) {
+      const parsedAgeNum = trimmedAge !== '' ? Number(trimmedAge) : NaN;
+      const numericAge = Number.isFinite(parsedAgeNum) ? Math.round(parsedAgeNum) : undefined;
       const syncPromise = apiClient.post('/patients', {
         patientCode: newPatient.id,
         firstName: data.firstName,
         lastName: data.lastName,
-        dateOfBirth: dob || undefined,
-        age: !dob && enteredAge !== '' ? Number(enteredAge) : undefined,
+        dateOfBirth: trimmedDob || undefined,
+        age: !trimmedDob ? numericAge : undefined,
         gender: (data.gender || 'undisclosed').toUpperCase(),
         mobile: data.mobile || '0000000000',
         countryCode: data.countryCode || '+91',
@@ -3038,9 +3089,16 @@ export const savePatient = (data: Omit<PatientRecord, 'id' | 'createdAt'>): Pati
         emergencyName: data.emergencyName || undefined,
         emergencyPhone: data.emergencyPhone || undefined,
         relationship: data.relationship || undefined,
-        medicalSafetyAlerts: medicalHistoryPayload(data),
+        medicalSafetyAlerts: {
+          allergiesAnswer: data.allergies || 'unknown',
+          ...(data.allergies === 'yes' && data.allergiesDetails ? { allergies: data.allergiesDetails } : {}),
+          conditionsAnswer: data.conditions || 'unknown',
+          ...(data.conditions === 'yes' && data.conditionsDetails ? { conditions: data.conditionsDetails } : {}),
+          medicationsAnswer: data.medications || 'unknown',
+          ...(data.medications === 'yes' && data.medicationsDetails ? { medications: data.medicationsDetails } : {}),
+        },
       }).then((created) => {
-        if (getClinicMutationVersion() !== mutationSession) return;
+        if (!isClinicMutationContextValid(ctx)) return;
         if (created?.id) {
           newPatient.backendId = created.id;
           if (created.patientCode && created.patientCode !== newPatient.id) {
@@ -3049,7 +3107,7 @@ export const savePatient = (data: Omit<PatientRecord, 'id' | 'createdAt'>): Pati
           emitChange();
         }
       }).catch((err) => {
-        if (getClinicMutationVersion() !== mutationSession) throw err;
+        if (!isClinicMutationContextValid(ctx)) throw err;
         patientsState = patientsState.filter(patient => patient !== newPatient);
         reportPersistenceFailure('Patient registration', err);
         throw err;
@@ -3160,36 +3218,66 @@ const sanitizeTariffId = (serviceId?: string): string | undefined => {
   return trimmed;
 };
 
+function invoiceItemsSignature(items: Array<{ name: string; qty?: number; unitPrice: number; discount?: number; gstRate?: number; toothNumber?: string }>): string {
+  return [...(items || [])]
+    .map((it) => `${it.name.trim().toLowerCase()}|${it.qty || 1}|${Number(it.unitPrice || 0)}|${Number(it.discount || 0)}|${Number(it.gstRate || 0)}|${it.toothNumber || ''}`)
+    .sort()
+    .join(';');
+}
+
 /** Create an itemised invoice; totals are computed from the line items. An optional upfront payment can be recorded. */
 export function createItemisedInvoice(details: {
-  creationKey?: string
   patientId: string
   items: InvoiceLineItem[]
   appointmentId?: string
   treatmentPlanId?: string
   notes?: string
   upfrontPayment?: Omit<InvoicePayment, 'id' | 'receivedAt'>
-}): InvoiceSave {
-  const session = getClinicMutationVersion();
-  const creationKey = details.creationKey || crypto.randomUUID();
-  const pendingKey = JSON.stringify([session, details.appointmentId || creationKey]);
-  const pending = pendingInvoiceSaves.get(pendingKey);
-  if (pending) return pending;
-  // Explicit appointment linkage is an identity; descriptions are not.
-  // Duplicate prevention check 1: Exact appointment match
+}): InvoiceRecord {
+  const isAuthMode = isAuthenticatedClinic() && !isDemoSession();
+  const itemsSig = invoiceItemsSignature(details.items);
+
+  // Duplicate prevention check 1: Match active invoice on same appointment only when line items represent the same procedure(s)
   if (details.appointmentId) {
     const targetApptId = details.appointmentId
     const existing = invoicesState.find(
       (inv) =>
-        inv.status !== 'Void' && inv.status !== 'Cancelled' &&
-        inv.appointmentId === targetApptId
+        inv.status !== 'Void' &&
+        inv.status !== 'Cancelled' &&
+        (inv.appointmentId === targetApptId ||
+          (inv.notes && inv.notes.includes(targetApptId))) &&
+        invoiceItemsSignature(inv.items || []) === itemsSig
     )
     if (existing) {
       return Object.assign(Promise.resolve(existing), existing) as InvoiceRecord & Promise<InvoiceRecord>
     }
+    if (isAuthMode) {
+      const inFlightKey = `${getActiveClinicId() || 'auth'}:${targetApptId}:${itemsSig}`;
+      const existingPending = inFlightAppointmentInvoiceCreates.get(inFlightKey);
+      if (existingPending) {
+        return existingPending;
+      }
+    }
   }
 
+  // Duplicate prevention check 2 (demo/offline unlinked calls only): Same patient + same treatment description today
   const treatmentDesc = details.items.map((i) => i.name).join(', ')
+  if (!isAuthMode) {
+    const todayStr = new Date().toISOString().slice(0, 10)
+    const existingSameConsultation = invoicesState.find((inv) => {
+      if (details.appointmentId || inv.appointmentId) return false
+      if (inv.status === 'Void' || inv.status === 'Cancelled') return false
+      if (inv.patientId !== details.patientId) return false
+      const invDate = (inv.createdAt || '').slice(0, 10)
+      if (invDate && invDate !== todayStr) return false
+      const d1 = (inv.description || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+      const d2 = treatmentDesc.toLowerCase().replace(/[^a-z0-9]/g, '')
+      return d1 && d2 && (d1 === d2 || d1.includes(d2) || d2.includes(d1))
+    })
+    if (existingSameConsultation) {
+      return Object.assign(Promise.resolve(existingSameConsultation), existingSameConsultation) as InvoiceRecord & Promise<InvoiceRecord>
+    }
+  }
 
   const totals = details.items.reduce(
     (acc, item) => {
@@ -3203,19 +3291,18 @@ export function createItemisedInvoice(details: {
   )
   const amount = Math.round((totals.subtotal - totals.discount + totals.tax) * 100) / 100
   const now = new Date().toISOString()
-  const stamp = crypto.randomUUID()
 
   const payments: InvoicePayment[] = []
   if (details.upfrontPayment && details.upfrontPayment.amount > 0) {
     payments.push({
       ...details.upfrontPayment,
       amount: Math.min(details.upfrontPayment.amount, amount),
-      id: `PAY-${crypto.randomUUID()}`,
+      id: nextLocalId('PAY'),
       receivedAt: now,
     })
   }
   const record: InvoiceRecord = {
-    id: `INV-${stamp}`,
+    id: nextLocalId('INV'),
     patientId: details.patientId,
     description: treatmentDesc,
     amount,
@@ -3232,11 +3319,8 @@ export function createItemisedInvoice(details: {
   }
   record.status = deriveInvoiceStatus(record)
 
-  if (isAuthenticatedClinic() && !isDemoSession()) {
-    // Optimistically store record synchronously so concurrent checks find it immediately
-    invoicesState = [record, ...invoicesState.filter((inv) => inv.id !== record.id)]
-    emitChange()
-
+  if (isAuthMode) {
+    const ctx = captureClinicMutationContext();
     const targetApptId = details.appointmentId
     const targetAppt = targetApptId ? findAppointment(appointmentsState, targetApptId) : undefined
     const safeApptId = targetAppt?.backendId || (targetApptId && !targetApptId.startsWith('APT-')
@@ -3249,11 +3333,17 @@ export function createItemisedInvoice(details: {
     const combinedNotes = details.notes
       ? (targetApptId && apptNoteTag && !details.notes.includes(targetApptId) ? `${details.notes} | ${apptNoteTag}` : details.notes)
       : (apptNoteTag || undefined)
+    const creationKey =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : nextLocalId('CRK');
+    const inFlightKey = targetApptId ? `${getActiveClinicId() || 'auth'}:${targetApptId}:${itemsSig}` : null;
+
     const payload = {
-      creationKey,
       patientId: details.patientId,
       appointmentId: safeApptId,
       treatmentPlanId: safePlanId,
+      creationKey,
       description: treatmentDesc || 'Dental Treatment',
       notes: combinedNotes,
       items: details.items.map((it) => ({
@@ -3276,7 +3366,9 @@ export function createItemisedInvoice(details: {
     }
 
     const promise = billingApi.createAndIssueInvoice(payload).then((created) => {
-      assertMutationSession(session);
+      if (!isClinicMutationContextValid(ctx)) {
+        throw new Error('Session changed.')
+      }
       const syncedRecord: InvoiceRecord = {
         ...record,
         id: created.invoiceNumber || created.id,
@@ -3303,19 +3395,23 @@ export function createItemisedInvoice(details: {
       emitChange()
       return syncedRecord
     }).catch((err) => {
-      // Revert optimistic insert on backend failure
-      // Remove only this operation's optimistic object, never another session's records.
-      const remaining = invoicesState.filter((inv) => inv !== record);
-      if (remaining.length !== invoicesState.length) { invoicesState = remaining; emitChange(); }
-      assertMutationSession(session);
+      if (!isClinicMutationContextValid(ctx)) {
+        throw new Error('Session changed.')
+      }
+      invoicesState = invoicesState.filter((inv) => inv.id !== record.id)
+      emitChange()
       throw err
+    }).finally(() => {
+      if (inFlightKey && inFlightAppointmentInvoiceCreates.get(inFlightKey) === assigned) {
+        inFlightAppointmentInvoiceCreates.delete(inFlightKey);
+      }
     })
 
-    const save = Object.assign(promise, record) as InvoiceSave;
-    pendingInvoiceSaves.set(pendingKey, save);
-    const release = () => { if (pendingInvoiceSaves.get(pendingKey) === save) pendingInvoiceSaves.delete(pendingKey); };
-    void promise.then(release, release);
-    return save
+    const assigned = Object.assign(promise, record) as InvoiceRecord & Promise<InvoiceRecord>
+    if (inFlightKey) {
+      inFlightAppointmentInvoiceCreates.set(inFlightKey, assigned);
+    }
+    return assigned
   }
 
   // Demo / offline unauthenticated session: commit locally
@@ -3325,65 +3421,10 @@ export function createItemisedInvoice(details: {
 }
 
 /** Record a part or full payment against an invoice. The amount is capped at the remaining balance. */
-function refreshedInvoice(base: InvoiceRecord, remote: BackendInvoice): InvoiceRecord {
-  return {
-    ...base,
-    id: remote.invoiceNumber || base.id,
-    backendId: remote.id || base.backendId,
-    amount: Number(remote.totalAmount ?? base.amount),
-    subtotal: Number(remote.subtotal ?? base.subtotal),
-    discountTotal: Number(remote.discountTotal ?? base.discountTotal),
-    taxTotal: Number(remote.taxTotal ?? base.taxTotal),
-    status: remote.status ? toFrontendStatus(remote.status) : base.status,
-    payments: Array.isArray(remote.payments) ? remote.payments.map(p => ({
-      id: p.id, amount: p.type === 'REFUND' ? -Math.abs(Number(p.amount)) : Number(p.amount),
-      mode: toFrontendMode(p.mode) as PaymentMode, reference: p.reference || undefined,
-      receivedAt: p.receivedAt || new Date().toISOString(), type: p.type || 'PAYMENT',
-    })) : base.payments,
-  };
-}
-
-function commitInvoicePayment(invoice: InvoiceRecord, saved: any, fallback: InvoicePayment): InvoiceRecord {
-  const latest = invoicesState.find(row => row.id === invoice.id || row.backendId === (invoice.backendId || invoice.id)) || invoice;
-  const entry: InvoicePayment = {
-    ...fallback, id: saved?.id || fallback.id,
-    amount: fallback.type === 'REFUND' ? -Math.abs(Number(saved?.amount ?? fallback.amount)) : Number(saved?.amount ?? fallback.amount),
-    mode: saved?.mode ? toFrontendMode(saved.mode) as PaymentMode : fallback.mode,
-    receivedAt: saved?.receivedAt || fallback.receivedAt,
-  };
-  const updated = { ...latest, payments: [...(latest.payments || []).filter(p => p.id !== entry.id), entry] };
-  updated.status = deriveInvoiceStatus(updated);
-  invoicesState = invoicesState.map(row => row === latest ? updated : row);
-  emitChange();
-  return updated;
-}
-
-async function refreshConfirmedInvoice(invoice: InvoiceRecord, session: string, operation: 'Payment' | 'Refund'): Promise<InvoiceRecord> {
-  assertMutationSession(session);
-  const expected = invoicesState.find(row => row.id === invoice.id || row.backendId === invoice.backendId);
-  try {
-    const remote = await billingApi.getInvoiceById(invoice.backendId || invoice.id);
-    assertMutationSession(session);
-    const latest = invoicesState.find(row => row.id === invoice.id || row.backendId === invoice.backendId);
-    if (latest !== expected) return latest || invoice;
-    const updated = refreshedInvoice(invoice, remote);
-    invoicesState = invoicesState.map(row => row.id === invoice.id || row.backendId === invoice.backendId ? updated : row);
-    emitChange();
-    return updated;
-  } catch (error) {
-    assertMutationSession(session);
-    syncStatusState = 'FAILED';
-    syncErrorState = `${operation} saved, but invoice refresh failed. Refresh the record before retrying the ${operation.toLowerCase()}.`;
-    emitChange();
-    return invoicesState.find(row => row.id === invoice.id || row.backendId === invoice.backendId) || invoice;
-  }
-}
-
 export function recordInvoicePayment(
   invoiceId: string,
   payment: Omit<InvoicePayment, 'id' | 'receivedAt'> & { receivedAt?: string }
 ): (InvoiceRecord & Promise<InvoiceRecord>) | null {
-  const session = getClinicMutationVersion();
   const index = invoicesState.findIndex(
     (inv) => inv.id === invoiceId || inv.backendId === invoiceId
   )
@@ -3427,15 +3468,85 @@ export function recordInvoicePayment(
   }
   updated.status = deriveInvoiceStatus(updated)
 
+  const ctx = captureClinicMutationContext();
   if (isAuthenticatedClinic() && !isDemoSession()) {
-    const promise = billingApi.recordPayment(targetId, {
-      amount: payment.amount, mode: toBackendMode(payment.mode as any),
-      reference: payment.reference, receivedAt: payment.receivedAt,
-    }).then(async saved => {
-      assertMutationSession(session);
-      const confirmed = commitInvoicePayment(invoice, saved, { ...updated.payments![updated.payments!.length - 1], type: 'PAYMENT' });
-      return refreshConfirmedInvoice(confirmed, session, 'Payment');
-    }).catch(error => { assertMutationSession(session); throw error; });
+    const promise = billingApi
+      .recordPayment(targetId, {
+        amount: payment.amount,
+        mode: toBackendMode(payment.mode as any),
+        reference: payment.reference,
+        receivedAt: payment.receivedAt,
+      })
+      .then(async (savedPayment) => {
+        if (!isClinicMutationContextValid(ctx)) {
+          throw new Error('Session changed.')
+        }
+        const optimisticPayment = updated.payments?.[updated.payments.length - 1];
+        const savedPaymentRecord: InvoicePayment = {
+          ...payment,
+          id: savedPayment?.id || optimisticPayment?.id || nextLocalId('PAY'),
+          amount: Number(savedPayment?.amount ?? payment.amount) || amount,
+          mode: (savedPayment?.mode ? toFrontendMode(savedPayment.mode) : payment.mode) as PaymentMode,
+          reference: savedPayment?.reference ?? payment.reference,
+          receivedAt: savedPayment?.receivedAt || payment.receivedAt || new Date().toISOString(),
+        };
+        const savedUpdated: InvoiceRecord = {
+          ...updated,
+          payments: [...existing, savedPaymentRecord],
+        };
+        savedUpdated.status = deriveInvoiceStatus(savedUpdated);
+
+        try {
+          const updatedBackendInv = await billingApi.getInvoiceById(targetId)
+          if (!isClinicMutationContextValid(ctx)) {
+            throw new Error('Session changed.')
+          }
+          const refreshed: InvoiceRecord = {
+            ...savedUpdated,
+            id: updatedBackendInv.invoiceNumber || savedUpdated.id,
+            backendId: updatedBackendInv.id,
+            amount: Number(updatedBackendInv.totalAmount) || savedUpdated.amount,
+            subtotal: Number(updatedBackendInv.subtotal) || savedUpdated.subtotal,
+            discountTotal: Number(updatedBackendInv.discountTotal) || savedUpdated.discountTotal,
+            taxTotal: Number(updatedBackendInv.taxTotal) || savedUpdated.taxTotal,
+            status: toFrontendStatus(updatedBackendInv.status),
+            payments: Array.isArray(updatedBackendInv.payments)
+              ? updatedBackendInv.payments.map((p: any) => ({
+                  id: p.id,
+                  amount: p.type === 'REFUND' ? -Math.abs(Number(p.amount) || 0) : (Number(p.amount) || 0),
+                  mode: toFrontendMode(p.mode) as PaymentMode,
+                  reference: p.reference || undefined,
+                  receivedAt: p.receivedAt || new Date().toISOString(),
+                  type: p.type || 'PAYMENT',
+                }))
+              : savedUpdated.payments,
+          }
+          // Authoritative database-confirmed update: commit to invoicesState only on success
+          invoicesState = invoicesState.map((inv) =>
+            inv.id === invoice.id || inv.backendId === invoice.backendId || inv.id === refreshed.id
+              ? refreshed
+              : inv
+          )
+          emitChange()
+          return refreshed
+        } catch (refreshErr) {
+          if (!isClinicMutationContextValid(ctx) || (refreshErr instanceof Error && refreshErr.message === 'Session changed.')) {
+            throw new Error('Session changed.')
+          }
+          syncErrorState = 'Payment saved, but refreshing the invoice summary failed.'
+          invoicesState = invoicesState.map((inv) =>
+            inv.id === invoice.id || inv.backendId === invoice.backendId ? savedUpdated : inv
+          )
+          emitChange()
+          return savedUpdated
+        }
+      })
+      .catch((err) => {
+        if (!isClinicMutationContextValid(ctx)) {
+          throw new Error('Session changed.')
+        }
+        throw err
+      })
 
     return Object.assign(promise, updated) as InvoiceRecord & Promise<InvoiceRecord>
   }
@@ -3453,7 +3564,6 @@ export async function refundInvoicePayment(
   amountOrOpts: number | { amount: number; reason?: string },
   reasonArg?: string
 ): Promise<InvoiceRecord | null> {
-  const session = getClinicMutationVersion();
   const index = invoicesState.findIndex((inv) => inv.id === invoiceId || inv.backendId === invoiceId)
   if (index === -1) return null
   const invoice = invoicesState[index]
@@ -3464,16 +3574,79 @@ export async function refundInvoicePayment(
   const refundAmt = Math.min(Math.abs(rawAmt), original ? Math.abs(original.amount) : Math.abs(rawAmt))
   if (refundAmt <= 0) return invoice
 
+  const ctx = captureClinicMutationContext();
   if (isAuthenticatedClinic() && !isDemoSession()) {
+    let savedRefund: any;
     try {
-      const saved = await billingApi.refundPayment(paymentId, { amount: refundAmt, reason: reason?.trim() || 'Payment refunded' });
-      assertMutationSession(session);
-      const confirmed = commitInvoicePayment(invoice, saved, {
-        id: `REF-${crypto.randomUUID()}`, amount: -refundAmt, mode: original?.mode || 'Cash',
-        reference: `REFUND-${paymentId}`, receivedAt: new Date().toISOString(), type: 'REFUND',
-      });
-      return await refreshConfirmedInvoice(confirmed, session, 'Refund');
-    } catch (error) { assertMutationSession(session); throw error; }
+      savedRefund = await billingApi.refundPayment(paymentId, {
+        amount: refundAmt,
+        reason: reason?.trim() || 'Payment refunded',
+      })
+    } catch (err) {
+      if (!isClinicMutationContextValid(ctx)) throw new Error('Session changed.')
+      throw err
+    }
+    if (!isClinicMutationContextValid(ctx)) {
+      throw new Error('Session changed.')
+    }
+
+    const fallbackRefund: InvoicePayment = {
+      id: savedRefund?.id || nextLocalId('REF'),
+      amount: -Math.abs(Number(savedRefund?.amount ?? refundAmt) || refundAmt),
+      mode: original?.mode || 'Cash',
+      reference: savedRefund?.reference || `REFUND-${paymentId.slice(0, 8)}`,
+      receivedAt: savedRefund?.receivedAt || new Date().toISOString(),
+      type: 'REFUND',
+    };
+    const fallbackUpdated: InvoiceRecord = {
+      ...invoice,
+      payments: [...(invoice.payments || []), fallbackRefund],
+    };
+    fallbackUpdated.status = deriveInvoiceStatus(fallbackUpdated);
+
+    try {
+      const updatedBackendInv = await billingApi.getInvoiceById(targetId)
+      if (!isClinicMutationContextValid(ctx)) {
+        throw new Error('Session changed.')
+      }
+      const refreshed: InvoiceRecord = {
+        ...fallbackUpdated,
+        id: updatedBackendInv.invoiceNumber || invoice.id,
+        backendId: updatedBackendInv.id,
+        amount: Number(updatedBackendInv.totalAmount) || invoice.amount,
+        subtotal: Number(updatedBackendInv.subtotal) || invoice.subtotal,
+        discountTotal: Number(updatedBackendInv.discountTotal) || invoice.discountTotal,
+        taxTotal: Number(updatedBackendInv.taxTotal) || invoice.taxTotal,
+        status: toFrontendStatus(updatedBackendInv.status),
+        payments: Array.isArray(updatedBackendInv.payments)
+          ? updatedBackendInv.payments.map((p: any) => ({
+              id: p.id,
+              amount: p.type === 'REFUND' ? -Math.abs(Number(p.amount) || 0) : (Number(p.amount) || 0),
+              mode: toFrontendMode(p.mode) as PaymentMode,
+              reference: p.reference || undefined,
+              receivedAt: p.receivedAt || new Date().toISOString(),
+              type: p.type || 'PAYMENT',
+            }))
+          : fallbackUpdated.payments,
+      }
+      invoicesState = invoicesState.map((inv) =>
+        inv.id === invoice.id || inv.backendId === invoice.backendId || inv.id === refreshed.id
+          ? refreshed
+          : inv
+      )
+      emitChange()
+      return refreshed
+    } catch (refreshErr) {
+      if (!isClinicMutationContextValid(ctx) || (refreshErr instanceof Error && refreshErr.message === 'Session changed.')) {
+        throw new Error('Session changed.')
+      }
+      syncErrorState = 'Refund saved, but refreshing the invoice summary failed.'
+      invoicesState = invoicesState.map((inv) =>
+        inv.id === invoice.id || inv.backendId === invoice.backendId ? fallbackUpdated : inv
+      )
+      emitChange()
+      return fallbackUpdated
+    }
   }
 
   const refundEntry: InvoicePayment = {
@@ -3769,6 +3942,8 @@ export const createStructuredTreatmentPlan = async (
     }[];
   }
 ): Promise<TreatmentPlanRecord> => {
+  validateTreatmentPlanClientStages(dto.title, dto.stages, true);
+
   let subtotal = 0;
   let totalDiscount = 0;
   const stages: TreatmentPlanStageRecord[] = dto.stages.map((st, idx) => {
@@ -3821,8 +3996,8 @@ export const createStructuredTreatmentPlan = async (
     id: `TP-${Date.now().toString().slice(-4)}`,
     planNumber: `TP-${Date.now().toString().slice(-4)}`,
     patientId: dto.patientId,
-    title: dto.title,
-    procedure: primaryItem?.procedureName || dto.title,
+    title: dto.title.trim(),
+    procedure: primaryItem?.procedureName || dto.title.trim(),
     category: primaryItem?.category || 'General',
     toothNumber: primaryItem?.toothNumber || '',
     status: 'Proposed',
@@ -3862,55 +4037,167 @@ export const createStructuredTreatmentPlan = async (
       ? (browserSessionStorage.getItem('docmatrix_auth_token') || browserLocalStorage.getItem('docmatrix_auth_token'))
       : null;
     if (token) {
-      const payload = {
-        ...dto,
-        doctorName: resolvedDoctor,
+      const apiPayload = {
+        patientId: dto.patientId,
+        ...(dto.appointmentId ? { appointmentId: dto.appointmentId } : {}),
+        ...(dto.doctorId ? { doctorId: dto.doctorId } : {}),
+        title: dto.title.trim(),
+        ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+        ...(dto.taxRate !== undefined ? { taxRate: dto.taxRate } : {}),
+        stages: sanitizeTreatmentStagesForDto(dto.stages),
       };
-      const remote = await apiClient.post<any>('/treatment-plans', payload);
+      const remote = await apiClient.post<any>('/treatment-plans', apiPayload);
       if (remote && remote.id) {
-        localPlan.backendId = remote.id;
-        localPlan.planNumber = remote.planNumber || localPlan.planNumber;
-        localPlan.id = remote.id;
-        if (remote.doctorName && isClinicalDoctorName(remote.doctorName)) {
-          localPlan.doctor = remote.doctorName;
+        const synced = mapRemoteTreatmentPlan(remote);
+        if (!isClinicalDoctorName(remote.doctorName) && isClinicalDoctorName(localPlan.doctor)) {
+          synced.doctor = localPlan.doctor;
         }
-        if (Array.isArray(remote.stages) && remote.stages.length > 0) {
-          localPlan.stages = remote.stages.map((st: any) => ({
-            id: st.id,
-            treatmentPlanId: st.treatmentPlanId || remote.id,
-            stageNumber: st.stageNumber,
-            name: st.name,
-            status: st.status || 'PLANNED',
-            targetDate: st.targetDate ? String(st.targetDate).slice(0, 10) : undefined,
-            estimatedCost: Number(st.estimatedCost) || 0,
-            items: Array.isArray(st.items)
-              ? st.items.map((it: any) => ({
-                  id: it.id,
-                  stageId: it.stageId || st.id,
-                  procedureCode: it.procedureCode,
-                  procedureName: it.procedureName,
-                  category: it.category,
-                  toothNumber: it.toothNumber,
-                  surface: it.surface,
-                  quantity: it.quantity || 1,
-                  unitFee: Number(it.unitFee) || 0,
-                  discount: Number(it.discount) || 0,
-                  netFee: Number(it.netFee) || 0,
-                  status: it.status || 'PENDING',
-                  notes: it.notes,
-                }))
-              : [],
-          }));
-        }
-        treatmentPlansState = [...treatmentPlansState];
+        treatmentPlansState = treatmentPlansState.map((p) => (p === localPlan ? synced : p));
         emitChange();
+        return synced;
       }
     }
   } catch (err) {
+    if (hasAuthToken() && !isDemoSession()) {
+      treatmentPlansState = treatmentPlansState.filter((p) => p !== localPlan);
+      emitChange();
+      throw err;
+    }
     console.warn('[clinicStore] createStructuredTreatmentPlan backend call failed, kept local:', err);
   }
 
   return localPlan;
+};
+
+export const getPatientIdentifiersForPlan = (plan: TreatmentPlanRecord): string[] => {
+  const matchedPatient = patientsState.find(
+    (p) =>
+      p.id === plan.patientId ||
+      p.backendId === plan.patientId ||
+      p.patientCode === plan.patientId ||
+      (plan.patientUuid && (p.backendId === plan.patientUuid || p.id === plan.patientUuid)),
+  );
+  return Array.from(
+    new Set(
+      [
+        plan.patientId,
+        plan.patientUuid,
+        plan.patient?.id,
+        plan.patient?.patientCode,
+        matchedPatient?.id,
+        matchedPatient?.backendId,
+        matchedPatient?.patientCode,
+      ].filter((v): v is string => Boolean(v && String(v).trim())),
+    ),
+  );
+};
+
+export interface PlanSurgicalConsentItemStatus {
+  itemId: string;
+  procedureName: string;
+  procedureCode?: string;
+  category: string;
+  toothNumber?: string;
+  stageName?: string;
+  state: 'signed' | 'pending' | 'expired' | 'revoked' | 'declined' | 'cancelled' | 'missing';
+  consentId?: string | null;
+}
+
+export const getSurgicalConsentSummaryForPlan = (
+  plan: TreatmentPlanRecord,
+): {
+  hasSurgicalProcedures: boolean;
+  allSigned: boolean;
+  items: PlanSurgicalConsentItemStatus[];
+  missingOrInvalid: PlanSurgicalConsentItemStatus[];
+} => {
+  const patientIds = getPatientIdentifiersForPlan(plan);
+  const rawItems: Array<{
+    itemId: string;
+    procedureName: string;
+    procedureCode?: string;
+    category: string;
+    toothNumber?: string;
+    stageName?: string;
+  }> = [];
+
+  if (Array.isArray(plan.stages) && plan.stages.length > 0) {
+    for (const st of plan.stages) {
+      for (const it of st.items || []) {
+        if (it.status === 'CANCELLED') continue;
+        if (isSurgicalProcedureClient({ category: it.category, procedureName: it.procedureName, procedureCode: it.procedureCode })) {
+          rawItems.push({
+            itemId: it.id,
+            procedureName: it.procedureName,
+            procedureCode: it.procedureCode,
+            category: it.category,
+            toothNumber: it.toothNumber,
+            stageName: st.name,
+          });
+        }
+      }
+    }
+  } else if (
+    isSurgicalProcedureClient({ category: plan.category, procedureName: plan.procedure || plan.title })
+  ) {
+    rawItems.push({
+      itemId: plan.id,
+      procedureName: plan.procedure || plan.title || 'Surgical Procedure',
+      category: plan.category || 'Oral Surgery',
+      toothNumber: plan.toothNumber,
+    });
+  }
+
+  const statuses: PlanSurgicalConsentItemStatus[] = rawItems.map((it) => {
+    const inspection = inspectSurgicalConsentForProcedure({
+      consents: patientConsentsState,
+      patientIds,
+      procedure: {
+        category: it.category,
+        procedureName: it.procedureName,
+        procedureCode: it.procedureCode,
+      },
+      treatmentPlanId: plan.backendId || plan.id,
+    });
+    return {
+      ...it,
+      state: inspection.state,
+      consentId: inspection.consent?.id || null,
+    };
+  });
+
+  const missingOrInvalid = statuses.filter((s) => s.state !== 'signed');
+  return {
+    hasSurgicalProcedures: statuses.length > 0,
+    allSigned: statuses.length === 0 || missingOrInvalid.length === 0,
+    items: statuses,
+    missingOrInvalid,
+  };
+};
+
+const assertSurgicalPlanConsentClient = (
+  plan: TreatmentPlanRecord,
+  phaseLabel: 'starting' | 'completing',
+) => {
+  const summary = getSurgicalConsentSummaryForPlan(plan);
+  if (!summary.hasSurgicalProcedures || summary.allSigned) return;
+  const firstBad = summary.missingOrInvalid[0];
+  const procNames = summary.missingOrInvalid.map((i) => i.procedureName).join(', ');
+  const reasonDetail =
+    firstBad.state === 'expired'
+      ? 'existing consent is expired'
+      : firstBad.state === 'pending'
+        ? 'consent is still pending signature'
+        : firstBad.state === 'revoked'
+          ? 'existing consent was revoked'
+          : firstBad.state === 'declined'
+            ? 'existing consent was declined'
+            : firstBad.state === 'cancelled'
+              ? 'existing consent was cancelled'
+              : 'no valid signed consent exists';
+  throw new Error(
+    `Signed surgical consent is required before ${phaseLabel} this treatment plan (${procNames}: ${reasonDetail}).`,
+  );
 };
 
 export const updateStructuredTreatmentPlan = async (
@@ -3928,6 +4215,9 @@ export const updateStructuredTreatmentPlan = async (
 ): Promise<TreatmentPlanRecord | null> => {
   const plan = treatmentPlansState.find((p) => p.id === id || p.backendId === id);
   if (!plan) return null;
+  if (dto.stages !== undefined) {
+    validateTreatmentPlanClientStages(dto.title ?? plan.title, dto.stages, false);
+  }
   const previousPlan: TreatmentPlanRecord = JSON.parse(JSON.stringify(plan));
 
   let subtotal = plan.subtotal || plan.cost;
@@ -4006,23 +4296,35 @@ export const updateStructuredTreatmentPlan = async (
         ? browserSessionStorage.getItem('docmatrix_auth_token') || browserLocalStorage.getItem('docmatrix_auth_token')
         : null;
     if (token && targetId && !targetId.startsWith('TRT-')) {
-      let backendStatus = 'PROPOSED';
-      if (nextStatus === 'Accepted') backendStatus = 'ACCEPTED';
-      else if (nextStatus === 'In Progress') backendStatus = 'IN_PROGRESS';
-      else if (nextStatus === 'Completed') backendStatus = 'COMPLETED';
-      else if (nextStatus === 'Pending') backendStatus = 'PENDING';
-      else if (nextStatus === 'Rejected') backendStatus = 'REJECTED';
-      else if (nextStatus === 'Cancelled') backendStatus = 'CANCELLED';
+      const toBackendStatus = (st: TreatmentPlanRecord['status']) => {
+        if (st === 'Accepted') return 'ACCEPTED';
+        if (st === 'In Progress') return 'IN_PROGRESS';
+        if (st === 'Completed') return 'COMPLETED';
+        if (st === 'Pending') return 'PENDING';
+        if (st === 'Rejected') return 'REJECTED';
+        if (st === 'Cancelled') return 'CANCELLED';
+        return 'PROPOSED';
+      };
 
-      await apiClient.patch<any>(`/treatment-plans/${targetId}`, {
-        title: dto.title,
-        notes: dto.notes,
-        status: backendStatus,
-        taxRate: dto.taxRate,
-        stages: dto.stages,
-        revisionReason: dto.revisionReason,
-        doctorId: dto.doctorId,
-      });
+      const apiPayload: Record<string, any> = {
+        ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
+        ...(dto.notes !== undefined ? { notes: dto.notes } : {}),
+        ...(dto.taxRate !== undefined ? { taxRate: dto.taxRate } : {}),
+        ...(dto.stages !== undefined ? { stages: sanitizeTreatmentStagesForDto(dto.stages) } : {}),
+        ...(dto.revisionReason !== undefined ? { revisionReason: dto.revisionReason } : {}),
+        ...(dto.doctorId ? { doctorId: dto.doctorId } : {}),
+        ...(nextStatus !== previousPlan.status || dto.status !== undefined
+          ? { status: toBackendStatus(nextStatus) }
+          : {}),
+      };
+
+      const remote = await apiClient.patch<any>(`/treatment-plans/${targetId}`, apiPayload);
+      if (remote && remote.id) {
+        const synced = mapRemoteTreatmentPlan(remote);
+        treatmentPlansState = treatmentPlansState.map((p) => (p === plan ? synced : p));
+        emitChange();
+        return synced;
+      }
     }
   } catch (err) {
     treatmentPlansState = treatmentPlansState.map(p => p === plan ? previousPlan : p);
@@ -4041,16 +4343,62 @@ export const updateTreatmentPlanStatus = async (
   const plan = treatmentPlansState.find(p => p.id === id || p.backendId === id || p.planNumber === id);
   if (!plan) throw new Error('Treatment plan not found.');
   if (status === 'Accepted' || status === 'Rejected') throw new Error('Open the plan details to record acceptance or rejection evidence.');
+
+  const allowedClientTransitions: Record<TreatmentPlanRecord['status'], TreatmentPlanRecord['status'][]> = {
+    Proposed: ['Pending', 'Cancelled'],
+    Pending: ['In Progress', 'Cancelled'],
+    Accepted: ['In Progress', 'Cancelled'],
+    'In Progress': ['Completed', 'Pending', 'Cancelled'],
+    Rejected: ['Proposed', 'Cancelled'],
+    Completed: [],
+    Cancelled: [],
+  };
+
+  if (status !== plan.status && !(allowedClientTransitions[plan.status] || []).includes(status)) {
+    if (status === 'In Progress') {
+      throw new Error('Treatment plan must be Accepted before moving to In Progress.');
+    }
+    if (status === 'Completed') {
+      throw new Error('Treatment plan must be In Progress before marking as Completed.');
+    }
+    throw new Error(`Invalid treatment plan status transition from ${plan.status} to ${status}.`);
+  }
+
   const targetId = plan.backendId || plan.id;
+  if (status === 'In Progress') {
+    assertSurgicalPlanConsentClient(plan, 'starting');
+  } else if (status === 'Completed') {
+    assertSurgicalPlanConsentClient(plan, 'completing');
+    if (
+      (isDemoSession() || !hasAuthToken() || targetId.startsWith('TRT-')) &&
+      Array.isArray(plan.stages) &&
+      plan.stages.length > 0
+    ) {
+      const activeItems = plan.stages.flatMap((s) => s.items || []).filter((i) => i.status !== 'CANCELLED');
+      if (activeItems.length === 0 || activeItems.some((i) => i.status !== 'COMPLETED')) {
+        throw new Error('Complete all required procedures and stages before marking this treatment plan as Completed.');
+      }
+    }
+  }
   const session = getClinicMutationVersion();
   if (!isDemoSession()) {
     if (!hasAuthToken()) throw new Error('Sign in again to update this plan.');
     if (targetId.startsWith('TRT-')) throw new Error('Save the plan before changing its status.');
     const statuses: Record<string, string> = { Proposed: 'PROPOSED', 'In Progress': 'IN_PROGRESS', Completed: 'COMPLETED', Pending: 'PENDING', Cancelled: 'CANCELLED' };
-    await apiClient.patch(`/treatment-plans/${targetId}/status`, { status: statuses[status], reason });
+    const remote = await apiClient.patch<any>(`/treatment-plans/${targetId}/status`, { status: statuses[status], reason });
     if (session !== getClinicMutationVersion()) return false;
+    if (remote && Array.isArray(remote.stages)) {
+      const synced = mapRemoteTreatmentPlan(remote);
+      treatmentPlansState = treatmentPlansState.map((p) => (p === plan ? synced : p));
+      emitChange();
+      return true;
+    }
   }
+
   plan.status = status;
+  if (status === 'Completed' && Array.isArray(plan.stages)) {
+    plan.stages = plan.stages.map((st) => ({ ...st, status: 'COMPLETED' }));
+  }
   treatmentPlansState = [...treatmentPlansState];
   emitChange();
   return true;
@@ -4082,6 +4430,9 @@ export const recordTreatmentPlanAcceptance = async (
 ): Promise<boolean> => {
   const plan = treatmentPlansState.find((p) => p.id === id || p.backendId === id);
   if (!plan) return false;
+  if (plan.status !== 'Proposed') {
+    throw new Error('Only a Proposed treatment plan can be accepted.');
+  }
 
   const targetId = plan.backendId || plan.id;
   const token = typeof browserSessionStorage !== 'undefined'
@@ -4116,6 +4467,10 @@ export const recordTreatmentPlanRejection = async (
 ): Promise<boolean> => {
   const plan = treatmentPlansState.find((p) => p.id === id || p.backendId === id);
   if (!plan) return false;
+  if (!dto.rejectionReason || !dto.rejectionReason.trim()) {
+    throw new Error('A rejection reason is required.');
+  }
+  const previousPlan: TreatmentPlanRecord = JSON.parse(JSON.stringify(plan));
 
   plan.status = 'Rejected';
   plan.rejectionReason = dto.rejectionReason;
@@ -4132,6 +4487,11 @@ export const recordTreatmentPlanRejection = async (
       await apiClient.post(`/treatment-plans/${targetId}/reject`, dto);
     }
   } catch (err) {
+    if (hasAuthToken() && !isDemoSession()) {
+      treatmentPlansState = treatmentPlansState.map((p) => (p === plan ? previousPlan : p));
+      emitChange();
+      throw err;
+    }
     console.warn('[clinicStore] recordTreatmentPlanRejection failed on backend:', err);
   }
 
@@ -4146,6 +4506,39 @@ export const updateTreatmentPlanItemStatus = async (
 ): Promise<boolean> => {
   const plan = treatmentPlansState.find((p) => p.id === planId || p.backendId === planId || p.planNumber === planId);
   if (!plan || !plan.stages) return false;
+
+  const targetItem = plan.stages.flatMap((s) => s.items || []).find((i) => i.id === itemId);
+  if (
+    targetItem &&
+    (status === 'IN_PROGRESS' || status === 'COMPLETED') &&
+    isSurgicalProcedureClient({
+      category: targetItem.category,
+      procedureName: targetItem.procedureName,
+      procedureCode: targetItem.procedureCode,
+    })
+  ) {
+    assertSurgicalPlanConsentClient(
+      plan,
+      status === 'COMPLETED' ? 'completing' : 'starting',
+    );
+  }
+
+  const allItemsPreview = plan.stages
+    .flatMap((s) => s.items || [])
+    .map((i) => (i.id === itemId ? { ...i, status } : i))
+    .filter((i) => i.status !== 'CANCELLED');
+  if (
+    allItemsPreview.length > 0 &&
+    allItemsPreview.every((i) => i.status === 'COMPLETED')
+  ) {
+    assertSurgicalPlanConsentClient(plan, 'completing');
+  } else if (
+    plan.status === 'Accepted' &&
+    (status === 'IN_PROGRESS' || status === 'COMPLETED')
+  ) {
+    assertSurgicalPlanConsentClient(plan, 'starting');
+  }
+
   const previousPlan: TreatmentPlanRecord = JSON.parse(JSON.stringify(plan));
 
   plan.stages = plan.stages.map((stage) => {
@@ -4186,7 +4579,12 @@ export const updateTreatmentPlanItemStatus = async (
       ? (browserSessionStorage.getItem('docmatrix_auth_token') || browserLocalStorage.getItem('docmatrix_auth_token'))
       : null;
     if (token && targetId && !targetId.startsWith('TRT-')) {
-      await apiClient.patch(`/treatment-plans/${targetId}/items/${itemId}`, { status, notes });
+      const remote = await apiClient.patch<any>(`/treatment-plans/${targetId}/items/${itemId}`, { status, notes });
+      if (remote && Array.isArray(remote.stages)) {
+        const synced = mapRemoteTreatmentPlan(remote);
+        treatmentPlansState = treatmentPlansState.map((p) => (p === plan ? synced : p));
+        emitChange();
+      }
     }
   } catch (err) {
     treatmentPlansState = treatmentPlansState.map(p => p === plan ? previousPlan : p);
@@ -4234,57 +4632,98 @@ export const migrateLegacyTreatmentPlans = async (): Promise<{ imported: number;
   }
 };
 
+const MAX_DOCUMENT_UPLOAD_BYTES = 25 * 1024 * 1024
+
+export interface AddPatientDocumentOptions {
+  localOnly?: boolean
+  id?: string
+}
+
 export const addPatientDocument = (
-  data: Omit<PatientDocumentRecord, 'id' | 'uploadDate'>
-): PatientDocumentRecord => {
-  const tempId = `DOC-${Date.now().toString().slice(-4)}`
+  data: Omit<PatientDocumentRecord, 'id' | 'uploadDate'>,
+  options?: AddPatientDocumentOptions,
+): PatientDocumentRecord & { _syncPromise?: Promise<PatientDocumentRecord> } => {
+  const rawBase64 = data.contentBase64 || (data.url?.startsWith('data:') ? data.url.split(',')[1] : undefined)
+  if (rawBase64) {
+    const estimatedBytes = Math.ceil((rawBase64.replace(/=+$/, '').length * 3) / 4)
+    if (estimatedBytes > MAX_DOCUMENT_UPLOAD_BYTES) {
+      throw new Error('Selected file exceeds the maximum 25 MB document upload limit.')
+    }
+  }
+
   const uploadDate = new Date().toISOString().slice(0, 10)
+  const localId = options?.id || `DOC-${Date.now().toString().slice(-4)}`
   const newDoc: PatientDocumentRecord = {
     ...data,
-    id: tempId,
+    id: localId,
     uploadDate,
   }
-  patientDocumentsState = [newDoc, ...patientDocumentsState]
-  emitChange()
 
-  if (hasAuthToken()) {
-    const rawBase64 = data.contentBase64 || (data.url?.startsWith('data:') ? data.url.split(',')[1] : undefined)
-
-    apiClient
-      .post<any>(`/patients/${encodeURIComponent(data.patientId)}/documents`, {
-        title: data.title,
-        category: data.category,
-        fileName: data.fileName,
-        fileSize: data.fileSize,
-        doctorName: data.doctor,
-        mimeType: data.mimeType,
-        contentBase64: rawBase64,
-      })
-      .then((created) => {
-        if (created?.id) {
-          patientDocumentsState = patientDocumentsState.map((d) =>
-            d.id === tempId
-              ? {
-                  ...d,
-                  id: created.id,
-                  url: created.signedUrl || created.previewUrl || created.downloadUrl || d.url,
-                  downloadUrl: created.downloadUrl,
-                  previewUrl: created.previewUrl,
-                  signedUrl: created.signedUrl,
-                }
-              : d,
-          )
-          emitChange()
-        }
-      })
-      .catch((err: any) => {
-        console.error('[clinicStore] addPatientDocument failed, rolling back:', err)
-        patientDocumentsState = patientDocumentsState.filter((d) => d.id !== tempId)
-        emitChange()
-      })
+  if (options?.localOnly || !hasAuthToken()) {
+    patientDocumentsState = [newDoc, ...patientDocumentsState.filter((d) => d.id !== newDoc.id)]
+    emitChange()
+    return newDoc
   }
 
-  return newDoc
+  const uploadRequestId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+
+  let requestPromise: Promise<any>
+  if (rawBase64) {
+    const binary = atob(rawBase64)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i)
+    }
+    if (bytes.byteLength > MAX_DOCUMENT_UPLOAD_BYTES) {
+      throw new Error('Selected file exceeds the maximum 25 MB document upload limit.')
+    }
+    const blob = new Blob([bytes], { type: data.mimeType || 'application/octet-stream' })
+    const formData = new FormData()
+    formData.append('file', blob, data.fileName || 'document')
+    formData.append('title', data.title)
+    formData.append('category', data.category)
+    formData.append('fileName', data.fileName)
+    formData.append('fileSize', data.fileSize)
+    if (data.doctor) formData.append('doctorName', data.doctor)
+    if (data.notes) formData.append('notes', data.notes)
+    formData.append('mimeType', data.mimeType || 'application/octet-stream')
+    formData.append('uploadRequestId', uploadRequestId)
+    requestPromise = apiClient.upload<any>(
+      `/patients/${encodeURIComponent(data.patientId)}/documents`,
+      formData,
+      () => {},
+    )
+  } else {
+    requestPromise = apiClient.post<any>(`/patients/${encodeURIComponent(data.patientId)}/documents`, {
+      title: data.title,
+      category: data.category,
+      fileName: data.fileName,
+      fileSize: data.fileSize,
+      doctorName: data.doctor,
+      notes: data.notes,
+      mimeType: data.mimeType,
+      uploadRequestId,
+    })
+  }
+
+  const _syncPromise = requestPromise.then((created) => {
+    const confirmed: PatientDocumentRecord = {
+      ...newDoc,
+      id: created?.id || localId,
+      url: created?.signedUrl || created?.previewUrl || created?.downloadUrl || newDoc.url,
+      downloadUrl: created?.downloadUrl ?? newDoc.downloadUrl,
+      previewUrl: created?.previewUrl ?? newDoc.previewUrl,
+      signedUrl: created?.signedUrl ?? newDoc.signedUrl,
+    }
+    patientDocumentsState = [confirmed, ...patientDocumentsState.filter((d) => d.id !== confirmed.id)]
+    emitChange()
+    return confirmed
+  })
+
+  return Object.assign(newDoc, { _syncPromise })
 }
 
 export const deletePatientDocument = async (
@@ -4619,14 +5058,14 @@ export const resetStoreForTesting = () => {
 // 10. ONLINE / MISSED ENQUIRIES ACTIONS
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const addEnquiry = (enquiry: {
+export const addEnquiry = async (enquiry: {
   name: string
   phone?: string
   email?: string
   request: string
   status?: 'PENDING' | 'CONTACTED' | 'CONVERTED' | 'DISMISSED'
   notes?: string
-}): EnquiryRecord => {
+}): Promise<EnquiryRecord> => {
   const newEnquiry: EnquiryRecord = {
     id: `enq-${Date.now()}`,
     name: enquiry.name.trim(),
@@ -4642,21 +5081,27 @@ export const addEnquiry = (enquiry: {
   emitChange();
 
   if (hasAuthToken()) {
-    apiClient.post('/enquiries', {
-      name: newEnquiry.name,
-      phone: newEnquiry.phone,
-      email: newEnquiry.email,
-      request: newEnquiry.request,
-      status: newEnquiry.status,
-      notes: newEnquiry.notes,
-    }).then((created: any) => {
+    try {
+      const payload = {
+        name: newEnquiry.name,
+        ...(newEnquiry.phone ? { phone: newEnquiry.phone } : {}),
+        ...(newEnquiry.email ? { email: newEnquiry.email } : {}),
+        request: newEnquiry.request,
+        status: newEnquiry.status,
+        ...(newEnquiry.notes ? { notes: newEnquiry.notes } : {}),
+      };
+      const created: any = await apiClient.post('/enquiries', payload);
       if (created?.id && created.id !== newEnquiry.id) {
         enquiriesState = enquiriesState.map((e) => (e.id === newEnquiry.id ? { ...e, id: created.id } : e));
         emitChange();
+        return { ...newEnquiry, id: created.id };
       }
-    }).catch((err) => {
+    } catch (err) {
+      enquiriesState = enquiriesState.filter((e) => e.id !== newEnquiry.id);
+      emitChange();
       console.warn('[clinicStore] addEnquiry failed on backend:', err);
-    });
+      throw err;
+    }
   }
 
   return newEnquiry;
@@ -4712,8 +5157,8 @@ export const addPrescription = async (prescription: {
     instructions?: string
   }>
 }): Promise<PrescriptionRecord> => {
-  const session = getClinicMutationVersion();
-  const tempId = `rx-${crypto.randomUUID()}`;
+  const ctx = captureClinicMutationContext();
+  const tempId = nextLocalId('rx');
   const optimisticNumber = `RX-${1000 + prescriptionsState.length + 1}`;
 
   // Find matching patient record for local preview
@@ -4771,7 +5216,10 @@ export const addPrescription = async (prescription: {
         items: prescription.items,
       });
 
-      assertMutationSession(session);
+      if (!isClinicMutationContextValid(ctx)) {
+        throw new Error('Session changed.');
+      }
+
       if (created?.id) {
         prescriptionsState = prescriptionsState.map((rx) =>
           rx.id === tempId
@@ -4790,11 +5238,12 @@ export const addPrescription = async (prescription: {
         emitChange();
         return prescriptionsState.find((p) => p.id === created.id) || localPrescription;
       }
-      throw new Error('Prescription saving was not confirmed.');
     } catch (err) {
-      assertMutationSession(session);
+      if (!isClinicMutationContextValid(ctx) || (err instanceof Error && err.message === 'Session changed.')) {
+        throw new Error('Session changed.');
+      }
       console.warn('[clinicStore] addPrescription failed on backend, rolling back:', err);
-      prescriptionsState = prescriptionsState.filter(rx => rx !== localPrescription);
+      prescriptionsState = prescriptionsState.filter((rx) => rx.id !== tempId);
       emitChange();
       throw err;
     }
@@ -4822,12 +5271,11 @@ export const updatePrescription = async (
     }>
   }
 ): Promise<void> => {
-  const session = getClinicMutationVersion();
-  const original = prescriptionsState.find(rx => rx.id === id);
-  let optimistic: PrescriptionRecord | undefined;
+  const ctx = captureClinicMutationContext();
+  const prevEntry = prescriptionsState.find((rx) => rx.id === id);
   prescriptionsState = prescriptionsState.map((rx) => {
     if (rx.id !== id) return rx;
-    optimistic = {
+    return {
       ...rx,
       ...(patch.clinicalNoteId !== undefined ? { clinicalNoteId: patch.clinicalNoteId || undefined } : {}),
       ...(patch.diagnosis !== undefined ? { diagnosis: patch.diagnosis.trim() } : {}),
@@ -4849,17 +5297,18 @@ export const updatePrescription = async (
         }
         : {}),
     };
-    return optimistic;
   });
   emitChange();
 
   if (hasAuthToken()) {
     try {
       const updated = await apiClient.patch<any>(`/prescriptions/${id}`, patch);
-      assertMutationSession(session);
+      if (!isClinicMutationContextValid(ctx)) {
+        throw new Error('Session changed.');
+      }
       if (updated?.id) {
         prescriptionsState = prescriptionsState.map((rx) =>
-          rx === optimistic
+          rx.id === id
             ? {
               ...rx,
               diagnosis: updated.diagnosis || rx.diagnosis,
@@ -4871,10 +5320,14 @@ export const updatePrescription = async (
         emitChange();
       }
     } catch (err) {
-      assertMutationSession(session);
+      if (!isClinicMutationContextValid(ctx) || (err instanceof Error && err.message === 'Session changed.')) {
+        throw new Error('Session changed.');
+      }
       console.warn('[clinicStore] updatePrescription failed on backend, rolling back:', err);
-      if (original && optimistic) prescriptionsState = prescriptionsState.map(rx => rx === optimistic ? original : rx);
-      emitChange();
+      if (prevEntry) {
+        prescriptionsState = prescriptionsState.map((rx) => (rx.id === id ? prevEntry : rx));
+        emitChange();
+      }
       throw err;
     }
   }
@@ -4958,11 +5411,13 @@ export const cancelPrescription = async (id: string, reason: string): Promise<vo
 };
 
 export const refreshPrescriptions = async (): Promise<void> => {
-  const session = getClinicMutationVersion();
   if (!hasAuthToken()) return;
+  const ctx = captureClinicMutationContext();
   try {
     const remote = await apiClient.get<any[]>('/prescriptions');
-    assertMutationSession(session);
+    if (!isClinicMutationContextValid(ctx)) {
+      throw new Error('Session changed.');
+    }
     if (Array.isArray(remote)) {
       prescriptionsState = remote.map((p: any) => ({
         id: p.id,
@@ -5021,7 +5476,9 @@ export const refreshPrescriptions = async (): Promise<void> => {
       emitChange();
     }
   } catch (err) {
-    assertMutationSession(session);
+    if (err instanceof Error && err.message === 'Session changed.') {
+      throw err;
+    }
     console.warn('[clinicStore] refreshPrescriptions failed:', err);
   }
 };
@@ -5071,80 +5528,31 @@ export interface ClinicalNoteInput {
   plan?: string;
 }
 
+export const normalizeClinicalNoteAddendum = (
+  a: any,
+  fallbackNoteId?: string,
+): ClinicalNoteAddendumRecord => {
+  const authorName = a?.authorName || a?.doctorName || 'Attending Doctor';
+  const authorId = a?.authorId || a?.doctorId;
+  return {
+    id: a?.id || `add-${Date.now()}`,
+    noteId: a?.clinicalNoteId || a?.noteId || fallbackNoteId || '',
+    clinicalNoteId: a?.clinicalNoteId || a?.noteId || fallbackNoteId,
+    content: a?.content || '',
+    authorId,
+    authorName,
+    doctorId: authorId,
+    doctorName: authorName,
+    createdAt: a?.createdAt || new Date().toISOString(),
+  };
+};
+
 export const refreshClinicalNotes = async (): Promise<void> => {
   if (!hasAuthToken()) return;
   try {
     const remote = await apiClient.get<any[]>('/clinical-notes');
     if (Array.isArray(remote)) {
-      clinicalNotesState = remote.map((n: any) => ({
-        id: n.id,
-        clinicId: n.clinicId,
-        patientId: n.patient?.patientCode || n.patientId,
-        appointmentId: n.appointmentId,
-        doctorId: n.doctorId,
-        noteNumber: n.noteNumber,
-        consultationDate: n.consultationDate,
-        consultationType: n.consultationType,
-        status: n.status,
-        finalizedAt: n.finalizedAt,
-        finalizedById: n.finalizedById,
-        finalizedByName: n.finalizedByName,
-        doctorName: n.doctor?.fullName || n.finalizedByName || 'Attending Doctor',
-        chiefComplaint: n.chiefComplaint,
-        symptoms: n.symptoms,
-        symptomDuration: n.symptomDuration,
-        painSeverity: n.painSeverity,
-        historyNotes: n.historyNotes,
-        extraoralFindings: n.extraoralFindings,
-        intraoralFindings: n.intraoralFindings,
-        toothSpecificFindings: n.toothSpecificFindings,
-        periodontalFindings: n.periodontalFindings,
-        examinationNotes: n.examinationNotes,
-        primaryDiagnosis: n.primaryDiagnosis,
-        additionalDiagnoses: n.additionalDiagnoses,
-        diagnosisNotes: n.diagnosisNotes,
-        treatmentPerformed: n.treatmentPerformed,
-        treatmentToothNumber: n.treatmentToothNumber,
-        treatmentDescription: n.treatmentDescription,
-        materialsUsed: n.materialsUsed,
-        treatmentOutcome: n.treatmentOutcome,
-        treatmentRecommendations: n.treatmentRecommendations,
-        referralNotes: n.referralNotes,
-        followUpRequired: n.followUpRequired,
-        followUpDate: n.followUpDate,
-        followUpInstructions: n.followUpInstructions,
-        patientAdvice: n.patientAdvice,
-        addenda: Array.isArray(n.addenda) ? n.addenda : [],
-        visitDate: n.consultationDate ? n.consultationDate.slice(0, 10) : (n.createdAt ? n.createdAt.slice(0, 10) : getTodayDateStr()),
-        complaint: n.chiefComplaint || '',
-        findings: n.examinationNotes || n.intraoralFindings || '',
-        plan: n.treatmentRecommendations || n.treatmentPerformed || '',
-        patient: n.patient
-          ? {
-            id: n.patient.id,
-            patientCode: n.patient.patientCode,
-            firstName: n.patient.firstName,
-            lastName: n.patient.lastName,
-            gender: n.patient.gender,
-            dateOfBirth: n.patient.dateOfBirth,
-            mobile: n.patient.mobile,
-            medicalSafetyAlerts: Array.isArray(n.patient.medicalSafetyAlerts)
-              ? n.patient.medicalSafetyAlerts
-              : [],
-          }
-          : undefined,
-        doctor: n.doctor
-          ? {
-            id: n.doctor.id,
-            fullName: n.doctor.fullName,
-            email: n.doctor.email,
-            role: n.doctor.role,
-          }
-          : undefined,
-        appointment: n.appointment,
-        createdAt: n.createdAt || new Date().toISOString(),
-        updatedAt: n.updatedAt,
-      }));
+      clinicalNotesState = remote.map(mapRemoteClinicalNote);
       emitChange();
     }
   } catch (err) {
@@ -5156,12 +5564,13 @@ export const mapRemoteClinicalNote = (n: any): ClinicalNoteRecord => ({
   id: n.id,
   clinicId: n.clinicId,
   patientId: n.patient?.patientCode || n.patientId,
-  appointmentId: n.appointmentId,
+  appointmentId: n.appointmentId ?? undefined,
   doctorId: n.doctorId,
   noteNumber: n.noteNumber,
   consultationDate: n.consultationDate,
   consultationType: n.consultationType,
   status: n.status,
+  isFinalized: n.status === 'FINALIZED',
   finalizedAt: n.finalizedAt,
   finalizedById: n.finalizedById,
   finalizedByName: n.finalizedByName,
@@ -5190,7 +5599,9 @@ export const mapRemoteClinicalNote = (n: any): ClinicalNoteRecord => ({
   followUpDate: n.followUpDate,
   followUpInstructions: n.followUpInstructions,
   patientAdvice: n.patientAdvice,
-  addenda: Array.isArray(n.addenda) ? n.addenda : [],
+  addenda: Array.isArray(n.addenda)
+    ? n.addenda.map((a: any) => normalizeClinicalNoteAddendum(a, n.id))
+    : [],
   visitDate: n.consultationDate ? n.consultationDate.slice(0, 10) : (n.createdAt ? n.createdAt.slice(0, 10) : getTodayDateStr()),
   complaint: n.chiefComplaint || '',
   findings: n.examinationNotes || n.intraoralFindings || '',
@@ -5217,7 +5628,7 @@ export const mapRemoteClinicalNote = (n: any): ClinicalNoteRecord => ({
       role: n.doctor.role,
     }
     : undefined,
-  appointment: n.appointment,
+  appointment: n.appointment || undefined,
   createdAt: n.createdAt || new Date().toISOString(),
   updatedAt: n.updatedAt,
 });
@@ -5410,27 +5821,19 @@ export const addClinicalNote = (
         });
 
         if (created?.id) {
+          const mappedCreated = mapRemoteClinicalNote(created);
           clinicalNotesState = clinicalNotesState.map((cn) =>
             cn.id === tempId
               ? {
                 ...cn,
-                id: created.id,
-                noteNumber: created.noteNumber || cn.noteNumber,
-                appointmentId: created.appointmentId ?? cn.appointmentId,
-                status: created.status || cn.status,
-                finalizedAt: created.finalizedAt || cn.finalizedAt,
-                finalizedById: created.finalizedById || cn.finalizedById,
-                finalizedByName: created.finalizedByName || cn.finalizedByName,
-                doctorName: created.doctor?.fullName || created.finalizedByName || cn.doctorName,
-                patient: created.patient || cn.patient,
-                doctor: created.doctor || cn.doctor,
-                appointment: created.appointment || cn.appointment,
-                createdAt: created.createdAt || cn.createdAt,
+                ...mappedCreated,
+                appointmentId: mappedCreated.appointmentId ?? cn.appointmentId,
+                appointment: mappedCreated.appointment ?? cn.appointment,
               }
               : cn
           );
           emitChange();
-          return clinicalNotesState.find((c) => c.id === created.id) || localNote;
+          return clinicalNotesState.find((c) => c.id === created.id) || mappedCreated;
         }
       } catch (err) {
         console.warn('[clinicStore] addClinicalNote failed on backend, rolling back:', err);
@@ -5452,6 +5855,13 @@ export const updateClinicalNote = async (
   id: string,
   patch: Partial<ClinicalNoteInput>
 ): Promise<ClinicalNoteRecord> => {
+  const existingNote = clinicalNotesState.find((cn) => cn.id === id);
+  if (existingNote && (existingNote.status === 'FINALIZED' || existingNote.isFinalized)) {
+    throw new Error(
+      'Finalized clinical notes cannot be edited. Add an auditable addendum instead.'
+    );
+  }
+
   const prevNotes = [...clinicalNotesState];
   const normalizedApptPatch =
     patch.appointmentId === null
@@ -5528,25 +5938,53 @@ export const updateClinicalNote = async (
 
   if (hasAuthToken() && isLikelyBackendId) {
     try {
-      const apiPatch: Record<string, any> = { ...patch };
+      const apiPatch: Record<string, any> = {};
+      const allowedPatchFields = [
+        'consultationDate',
+        'consultationType',
+        'chiefComplaint',
+        'symptoms',
+        'symptomDuration',
+        'painSeverity',
+        'historyNotes',
+        'extraoralFindings',
+        'intraoralFindings',
+        'toothSpecificFindings',
+        'periodontalFindings',
+        'examinationNotes',
+        'primaryDiagnosis',
+        'additionalDiagnoses',
+        'diagnosisNotes',
+        'treatmentPerformed',
+        'treatmentToothNumber',
+        'treatmentDescription',
+        'materialsUsed',
+        'treatmentOutcome',
+        'treatmentRecommendations',
+        'referralNotes',
+        'followUpRequired',
+        'followUpDate',
+        'followUpInstructions',
+        'patientAdvice',
+      ];
+      for (const field of allowedPatchFields) {
+        if ((patch as Record<string, any>)[field] !== undefined) {
+          apiPatch[field] = (patch as Record<string, any>)[field];
+        }
+      }
       if (resolvedPatchApptId !== undefined) {
         apiPatch.appointmentId = resolvedPatchApptId;
-      } else {
-        delete apiPatch.appointmentId;
       }
       const updated = await apiClient.patch<any>(`/clinical-notes/${id}`, apiPatch);
       if (updated?.id) {
+        const mappedUpdated = mapRemoteClinicalNote(updated);
         clinicalNotesState = clinicalNotesState.map((cn) =>
           cn.id === id
             ? {
               ...cn,
-              ...updated,
-              appointmentId: updated.appointmentId ?? cn.appointmentId,
-              appointment: updated.appointment ?? cn.appointment,
-              visitDate: updated.consultationDate ? updated.consultationDate.slice(0, 10) : cn.visitDate,
-              complaint: updated.chiefComplaint || cn.complaint,
-              findings: updated.examinationNotes || updated.intraoralFindings || cn.findings,
-              plan: updated.treatmentRecommendations || updated.treatmentPerformed || cn.plan,
+              ...mappedUpdated,
+              appointmentId: mappedUpdated.appointmentId ?? cn.appointmentId,
+              appointment: mappedUpdated.appointment ?? cn.appointment,
             }
             : cn
         );
@@ -5570,15 +6008,9 @@ export const finalizeClinicalNote = async (id: string): Promise<ClinicalNoteReco
     throw new Error('Clinical note not found');
   }
 
-  let authUser: any = null;
-  try {
-    const raw = (typeof sessionStorage !== 'undefined' && (sessionStorage.getItem('docmatrix_auth_user') || sessionStorage.getItem('docmatrix_current_user'))) ||
-      (typeof localStorage !== 'undefined' && (localStorage.getItem('docmatrix_auth_user') || localStorage.getItem('docmatrix_current_user')));
-    authUser = raw ? JSON.parse(raw) : null;
-  } catch {
-    authUser = null;
-  }
+  const authUser: any = getPermissionUser();
 
+  const prevNotes = [...clinicalNotesState];
   const practitionerName = authUser?.fullName || authUser?.name || target.doctorName || 'Attending Doctor';
   const nowIso = new Date().toISOString();
 
@@ -5588,6 +6020,7 @@ export const finalizeClinicalNote = async (id: string): Promise<ClinicalNoteReco
       ? {
         ...cn,
         status: 'FINALIZED',
+        isFinalized: true,
         finalizedAt: cn.finalizedAt || nowIso,
         finalizedByName: cn.finalizedByName || practitionerName,
         finalizedById: cn.finalizedById || authUser?.id,
@@ -5607,23 +6040,24 @@ export const finalizeClinicalNote = async (id: string): Promise<ClinicalNoteReco
     try {
       const finalized = await apiClient.post<any>(`/clinical-notes/${id}/finalize`, {});
       if (finalized?.id) {
+        const mappedFinalized = mapRemoteClinicalNote(finalized);
         clinicalNotesState = clinicalNotesState.map((cn) =>
           cn.id === id
             ? {
               ...cn,
-              status: 'FINALIZED',
-              finalizedAt: finalized.finalizedAt || cn.finalizedAt,
-              finalizedById: finalized.finalizedById || cn.finalizedById,
-              finalizedByName: finalized.finalizedByName || cn.finalizedByName,
-              doctorName: finalized.finalizedByName || cn.doctorName,
+              ...mappedFinalized,
+              appointmentId: mappedFinalized.appointmentId ?? cn.appointmentId,
+              appointment: mappedFinalized.appointment ?? cn.appointment,
             }
             : cn
         );
         emitChange();
       }
     } catch (err) {
-      console.warn('[clinicStore] finalizeClinicalNote backend sync failed (retained locally):', err);
-      // Retain the finalized state locally - do not roll back!
+      console.warn('[clinicStore] finalizeClinicalNote failed on backend, rolling back:', err);
+      clinicalNotesState = prevNotes;
+      emitChange();
+      throw err;
     }
   }
 
@@ -5636,13 +6070,27 @@ export const addClinicalNoteAddendum = async (
   noteId: string,
   content: string
 ): Promise<ClinicalNoteAddendumRecord> => {
+  const trimmed = content.trim();
+  if (!trimmed) {
+    throw new Error('Addendum content cannot be empty.');
+  }
+
+  const target = clinicalNotesState.find((cn) => cn.id === noteId);
+  if (target && target.status !== 'FINALIZED' && !target.isFinalized) {
+    throw new Error('Addenda can only be added to finalized clinical notes.');
+  }
+
+  const authUser: any = getPermissionUser();
+
   const prevNotes = [...clinicalNotesState];
-  const tempAddendum: ClinicalNoteAddendumRecord = {
+  const tempAddendum = normalizeClinicalNoteAddendum({
     id: `add-${Date.now()}`,
     noteId,
-    content: content.trim(),
+    content: trimmed,
+    authorId: authUser?.id,
+    authorName: authUser?.fullName || authUser?.name || target?.doctorName || 'Attending Doctor',
     createdAt: new Date().toISOString(),
-  };
+  }, noteId);
 
   clinicalNotesState = clinicalNotesState.map((cn) => {
     if (cn.id !== noteId) return cn;
@@ -5656,18 +6104,19 @@ export const addClinicalNoteAddendum = async (
   if (hasAuthToken()) {
     try {
       const created = await apiClient.post<any>(`/clinical-notes/${noteId}/addenda`, {
-        content: content.trim(),
+        content: trimmed,
       });
       if (created?.id) {
+        const normalized = normalizeClinicalNoteAddendum(created, noteId);
         clinicalNotesState = clinicalNotesState.map((cn) => {
           if (cn.id !== noteId) return cn;
           return {
             ...cn,
-            addenda: (cn.addenda || []).map((a) => (a.id === tempAddendum.id ? created : a)),
+            addenda: (cn.addenda || []).map((a) => (a.id === tempAddendum.id ? normalized : a)),
           };
         });
         emitChange();
-        return created;
+        return normalized;
       }
     } catch (err) {
       console.warn('[clinicStore] addClinicalNoteAddendum failed on backend, rolling back:', err);

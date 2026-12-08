@@ -160,4 +160,44 @@ describe.skipIf(!url)('Consent workflow on a migration-created PostgreSQL databa
     await expect(db.patientConsent.create({ data: { ...data, templateId: randomUUID() } })).rejects.toMatchObject({ code: 'P2003' });
     await expect(db.patientConsent.create({ data: { ...data, appointmentId: randomUUID() } })).rejects.toMatchObject({ code: 'P2003' });
   });
+
+  it('persists and preserves all eight consent provenance fields', async () => {
+    const approvedAt = new Date('2026-12-01T10:00:00.000Z');
+    const template = await db.consentTemplate.create({
+      data: {
+        clinicId: clinic.id,
+        title: 'Synthetic Provenance Template',
+        procedureType: `Provenance-${randomUUID()}`,
+        anesthesiaInfo: 'Local infiltration with 2% lignocaine',
+        approvedAt,
+        approvedBy: actor.fullName,
+        isApproved: true,
+        sourceReference: 'IDA-CONSENT-REF-01',
+        sourceUrl: 'https://example.test/consent-guideline',
+      },
+    });
+    const consent = await db.patientConsent.create({
+      data: {
+        clinicId: clinic.id,
+        patientId: patient.id,
+        templateId: template.id,
+        consentType: 'Synthetic provenance check',
+        recordedBy: actor.fullName,
+        documentPath: 'clinics/synthetic/consents/doc-1.pdf',
+        sourceReference: 'PATIENT-CONSENT-REF-01',
+      },
+    });
+    expect(await db.consentTemplate.findUniqueOrThrow({ where: { id: template.id } })).toMatchObject({
+      anesthesiaInfo: 'Local infiltration with 2% lignocaine',
+      approvedAt,
+      approvedBy: actor.fullName,
+      isApproved: true,
+      sourceReference: 'IDA-CONSENT-REF-01',
+      sourceUrl: 'https://example.test/consent-guideline',
+    });
+    expect(await db.patientConsent.findUniqueOrThrow({ where: { id: consent.id } })).toMatchObject({
+      documentPath: 'clinics/synthetic/consents/doc-1.pdf',
+      sourceReference: 'PATIENT-CONSENT-REF-01',
+    });
+  });
 });

@@ -31,6 +31,9 @@ describe('Emergency Contact Form Readability & Theme Harmony', () => {
     fireEvent.change(firstNameInput, { target: { value: 'Anita' } });
     fireEvent.change(screen.getByPlaceholderText(/Enter last name/i), { target: { value: 'Synthetic' } });
 
+    const lastNameInput = screen.getByPlaceholderText(/Enter last name/i);
+    fireEvent.change(lastNameInput, { target: { value: 'Sharma' } });
+
     const ageInput = screen.getByLabelText(/Age in years/i);
     fireEvent.change(ageInput, { target: { value: '28' } });
 

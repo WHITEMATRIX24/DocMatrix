@@ -1,9 +1,7 @@
-import AccountSecurity from '@/pages/AccountSecurity'
-import VerifyEmail from '@/pages/VerifyEmail'
-import ResetPassword from '@/pages/ResetPassword'
-import { OPERATION_ROLES, canClinic } from '@/services/permissions'
 import React, { Suspense, lazy } from 'react'
 import { Routes, Route, Navigate, useLocation, Outlet } from 'react-router-dom'
+import { OPERATION_ROLES, canClinic } from '@/services/permissions'
+import { getSafeNextPath } from '@/services/authSession'
 import { FEATURE_REGISTRY } from '@/features/registry'
 import { LAUNCH_PAGE_MAP } from '@/features/pageMap'
 import AreaPage from '@/pages/areas/AreaPage'
@@ -11,18 +9,20 @@ import AppointmentsWorkspace from '@/pages/appointments/AppointmentsWorkspace'
 import BillingWorkspace from '@/pages/billing/BillingWorkspace'
 import ReportsWorkspace from '@/pages/reports/ReportsWorkspace'
 import { canRoleSeeMoney } from '@/pages/reports/ReportsShared'
-import CalendarPage from '@/pages/appointments/CalendarPage'
 import NotBuiltYetPage from '@/pages/common/NotBuiltYetPage'
 import NotFoundPage from '@/pages/error/NotFoundPage'
 import ForbiddenPage from '@/pages/error/ForbiddenPage'
 import TermsPage from '@/pages/legal/TermsPage'
 import PrivacyPage from '@/pages/legal/PrivacyPage'
-import ComingSoonPage from '@/pages/roadmap/ComingSoonPage'
 import StaffPortal from '@/StaffPortal'
-import ForgotPassword from '@/pages/ForgotPassword'
-import Hero38 from '@/components/originkit/hero-38'
 
-// Lazy-load all launch feature components
+// Lazy-load secondary/heavy route components
+const AccountSecurity = lazy(() => import('@/pages/AccountSecurity'))
+const VerifyEmail = lazy(() => import('@/pages/VerifyEmail'))
+const ResetPassword = lazy(() => import('@/pages/ResetPassword'))
+const ForgotPassword = lazy(() => import('@/pages/ForgotPassword'))
+const Hero38 = lazy(() => import('@/components/originkit/hero-38'))
+const ComingSoonPage = lazy(() => import('@/pages/roadmap/ComingSoonPage'))
 const AppointmentDetailsPage = lazy(() => import('@/pages/appointments/AppointmentDetailsPage'))
 const BillingOverviewPage = lazy(() => import('@/pages/billing/BillingOverviewPage'))
 const PlatformAdminPage = lazy(() => import('@/pages/admin/PlatformAdminPage'))
@@ -50,10 +50,11 @@ const PageFallback = () => (
 )
 
 // Protected Route Guard (Problem P2 & Decision D4)
-function ProtectedRoute({ currentUser, allowedRoles, children }) {
+function ProtectedRoute({ currentUser, sessionChecked = true, sessionRestoring = false, allowedRoles, children }) {
   const location = useLocation()
 
   if (!currentUser) {
+    if (!sessionChecked || sessionRestoring) return <PageFallback />
     const next = encodeURIComponent(location.pathname + location.search)
     return <Navigate to={`/login?next=${next}`} replace />
   }
@@ -70,36 +71,47 @@ function ProtectedRoute({ currentUser, allowedRoles, children }) {
   return children
 }
 
+function AuthenticatedAuthRedirect({ currentUser, fallback }) {
+  const { search } = useLocation()
+  if (currentUser && !currentUser.isPlatformAdmin) {
+    const next = getSafeNextPath(new URLSearchParams(search).get('next'))
+    return <Navigate to={next} replace />
+  }
+  return fallback
+}
+
 export function AppRoutes({
   currentUser,
+  sessionChecked = true,
+  sessionRestoring = false,
   onLoginSuccess,
   onLogout,
   renderLandingPage
 }) {
   return (
     <Routes>
-      <Route path="/account-security" element={currentUser ? <AccountSecurity /> : <Navigate to="/login" replace />} />
-      <Route path="/verify-email" element={<VerifyEmail />} />
-      <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/account-security" element={currentUser ? <Suspense fallback={<PageFallback />}><AccountSecurity /></Suspense> : (!sessionChecked || sessionRestoring) ? <PageFallback /> : <Navigate to="/login" replace />} />
+      <Route path="/verify-email" element={<Suspense fallback={<PageFallback />}><VerifyEmail /></Suspense>} />
+      <Route path="/reset-password" element={<Suspense fallback={<PageFallback />}><ResetPassword /></Suspense>} />
       <Route path="/admin" element={<Suspense fallback={<PageFallback />}><PlatformAdminPage /></Suspense>} />
       <Route path="/admin/*" element={<Navigate to="/admin" replace />} />
       {/* 1. Public Landing Page */}
       <Route path="/" element={renderLandingPage()} />
 
-      {/* 2. Public Authentication Views (Logged-in clinic users redirect to /dashboard) */}
+      {/* 2. Public Authentication Views (Logged-in clinic users redirect to safe next path or /dashboard) */}
       <Route
         path="/login"
-        element={currentUser && !currentUser.isPlatformAdmin ? <Navigate to="/dashboard" replace /> : renderLandingPage('login')}
+        element={<AuthenticatedAuthRedirect currentUser={currentUser} fallback={renderLandingPage('login')} />}
       />
       <Route
         path="/signup"
-        element={currentUser && !currentUser.isPlatformAdmin ? <Navigate to="/dashboard" replace /> : renderLandingPage('signup')}
+        element={<AuthenticatedAuthRedirect currentUser={currentUser} fallback={renderLandingPage('signup')} />}
       />
-      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/forgot-password" element={<Suspense fallback={<PageFallback />}><ForgotPassword /></Suspense>} />
       <Route path="/solutions/:id" element={renderLandingPage('solution')} />
 
       {/* 3. Public Legal & Error Pages */}
-      <Route path="/hero-38" element={<Hero38 />} />
+      <Route path="/hero-38" element={<Suspense fallback={<PageFallback />}><Hero38 /></Suspense>} />
       <Route path="/terms" element={<TermsPage />} />
       <Route path="/privacy" element={<PrivacyPage />} />
       <Route path="/forbidden" element={<ForbiddenPage />} />
@@ -107,7 +119,7 @@ export function AppRoutes({
       {/* 4. Protected Clinic Layout & Submodules (Persistent Shell) */}
       <Route
         element={
-          <ProtectedRoute currentUser={currentUser}>
+          <ProtectedRoute currentUser={currentUser} sessionChecked={sessionChecked} sessionRestoring={sessionRestoring}>
             <StaffPortal user={currentUser} onLogout={onLogout}>
               <Outlet />
             </StaffPortal>

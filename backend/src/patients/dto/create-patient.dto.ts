@@ -1,4 +1,5 @@
-import { IsDateString, IsEnum, IsInt, IsNotEmpty, IsOptional, IsString, Min, Max } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsDateString, IsEnum, IsInt, IsNotEmpty, IsOptional, IsString, Max, Min, ValidateIf } from 'class-validator';
 import { Gender } from '@prisma/client';
 
 export class CreatePatientDto {
@@ -14,15 +15,17 @@ export class CreatePatientDto {
   @IsNotEmpty({ message: 'Last name is required.' })
   lastName!: string;
 
+  @ValidateIf((o: CreatePatientDto) => (o.dateOfBirth !== undefined && o.dateOfBirth !== '') || o.age === undefined || o.age === null)
   @IsDateString({}, { message: 'Date of birth must be a valid date string (YYYY-MM-DD).' })
-  @IsOptional()
-  dateOfBirth?: string | null;
+  @IsNotEmpty({ message: 'Date of birth or age in years is required.' })
+  dateOfBirth?: string;
 
-  @IsOptional()
-  @IsInt()
-  @Min(0)
-  @Max(130)
-  age?: number | null;
+  @ValidateIf((o: CreatePatientDto) => (o.age !== undefined && o.age !== null) || !o.dateOfBirth)
+  @Type(() => Number)
+  @IsInt({ message: 'Age must be a whole number.' })
+  @Min(0, { message: 'Age must be at least 0.' })
+  @Max(130, { message: 'Age must not exceed 130.' })
+  age?: number;
 
   @IsEnum(Gender, { message: 'Gender must be MALE, FEMALE, OTHER, or UNDISCLOSED.' })
   @IsOptional()
@@ -71,4 +74,3 @@ export class CreatePatientDto {
   @IsOptional()
   medicalSafetyAlerts?: any;
 }
-

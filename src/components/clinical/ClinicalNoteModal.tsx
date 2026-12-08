@@ -591,6 +591,7 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
 }) => {
   const { patients = [], appointments = [] } = useClinicData();
   const currentUser = getCurrentUser();
+  const isFinalizedNote = initialNote?.status === 'FINALIZED' || Boolean(initialNote?.isFinalized);
 
   // Selected patient
   const [selectedPatientId, setSelectedPatientId] = useState<string>(() => {
@@ -832,7 +833,7 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
       followUpRequired,
       followUpDate: followUpRequired && followUpDate ? new Date(followUpDate).toISOString() : undefined,
       followUpInstructions,
-      status: initialNote?.isFinalized ? 'FINALIZED' : 'DRAFT',
+      status: isFinalizedNote ? 'FINALIZED' : 'DRAFT',
       createdAt: new Date().toISOString(),
       patient: activePatient,
     } as ClinicalNoteRecord;
@@ -1205,6 +1206,10 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
 
   const handleSubmit = async (shouldFinalize: boolean) => {
     setError(null);
+    if (isFinalizedNote) {
+      setError('Finalized clinical notes cannot be edited. Add an auditable addendum instead.');
+      return;
+    }
     const errors: Record<string, string> = {};
 
     if (!selectedPatientId) {
@@ -1216,13 +1221,31 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
     if (!chiefComplaint.trim()) {
       errors.chiefComplaint = 'Chief Complaint is required.';
     }
-    if (shouldFinalize && !primaryDiagnosis.trim()) {
+    if (!primaryDiagnosis.trim() && shouldFinalize) {
       errors.primaryDiagnosis = 'Primary Diagnosis is required.';
+    }
+
+    const trimmedSelectedApptId = selectedAppointmentId.trim();
+    if (trimmedSelectedApptId) {
+      const matchedAnyAppt = appointments.find(
+        (a) => a.id === trimmedSelectedApptId || a.backendId === trimmedSelectedApptId,
+      );
+      if (matchedAnyAppt && activePatient) {
+        const apptPid = (matchedAnyAppt.patientId || '').toLowerCase();
+        const patIds = new Set(
+          [activePatient.id, activePatient.backendId, selectedPatientId]
+            .filter(Boolean)
+            .map((v) => v!.toLowerCase()),
+        );
+        if (apptPid && !patIds.has(apptPid)) {
+          errors.appointment = 'Selected appointment does not belong to the chosen patient.';
+        }
+      }
     }
 
     if (Object.keys(errors).length > 0) {
       setValidationErrors(errors);
-      const msg = errors.chiefComplaint || errors.primaryDiagnosis || Object.values(errors)[0];
+      const msg = errors.chiefComplaint || errors.primaryDiagnosis || errors.appointment || Object.values(errors)[0];
       setError(msg);
       return;
     }
@@ -1303,15 +1326,47 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
     }
   };
 
+  const linkedApptSummary = activeAppointment || initialNote?.appointment;
+  const linkedApptDate =
+    activeAppointment?.date ||
+    initialNote?.appointment?.date ||
+    (initialNote?.appointment?.startTime ? initialNote.appointment.startTime.slice(0, 10) : 'Scheduled');
+  const linkedApptTime =
+    activeAppointment?.time ||
+    initialNote?.appointment?.time ||
+    (initialNote?.appointment?.startTime
+      ? new Date(initialNote.appointment.startTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : '');
+  const linkedApptType =
+    activeAppointment?.treatmentType ||
+    activeAppointment?.visitType ||
+    initialNote?.appointment?.treatmentType ||
+    initialNote?.appointment?.visitType ||
+    initialNote?.appointment?.type ||
+    'Consultation';
+  const linkedApptStatus = activeAppointment?.status || initialNote?.appointment?.status || 'Linked';
   const formContent = (
     <>
+      {isFinalizedNote && (
+        <div
+          className="cn-safety-banner cn-safety-banner-error"
+          role="alert"
+          data-testid="finalized-note-locked-banner"
+        >
+          <ShieldAlert />
+          <span>
+            <strong>Finalized Clinical Note (Read-Only):</strong> Finalized notes cannot be edited or overwritten. Close this editor to view the note and record an auditable addendum instead.
+          </span>
+        </div>
+      )}
       {error && (
-        <div className="cn-safety-banner cn-safety-banner-error">
+        <div className="cn-safety-banner cn-safety-banner-error" role="alert">
           <AlertTriangle />
           <span>{error}</span>
         </div>
       )}
 
+      <fieldset disabled={isFinalizedNote} style={{ border: 'none', padding: 0, margin: 0, minWidth: 0 }}>
       {/* Section 1: Consultation Details */}
       <section
         className={`cn-form-section cn-form-section-consultation ${isConsultationSectionActive ? 'is-dropdown-active' : ''}`}
@@ -1340,7 +1395,7 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
               }}
               options={patientOptions}
               placeholder="Search or select patient..."
-              disabled={Boolean(defaultPatientId) || Boolean(initialNote) || Boolean(initialNote?.isFinalized)}
+              disabled={Boolean(defaultPatientId) || Boolean(initialNote) || isFinalizedNote}
               hasError={Boolean(validationErrors.patient)}
               ariaLabel="Patient"
               onOpenChange={setPatientDropdownOpen}
@@ -1379,7 +1434,7 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
               onChange={(newType) => setConsultationType(newType)}
               options={consultationTypeOptions}
               placeholder="Search or select consultation type..."
-              disabled={Boolean(initialNote?.isFinalized)}
+              disabled={isFinalizedNote}
               ariaLabel="Consultation Type"
               onOpenChange={setConsultTypeDropdownOpen}
             />
@@ -1393,19 +1448,23 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
             onChange={(newApptId) => setSelectedAppointmentId(newApptId)}
             options={appointmentOptions}
             placeholder="Select an appointment for this patient (optional)..."
-            disabled={Boolean(defaultAppointmentId) || Boolean(initialNote?.isFinalized)}
+            disabled={Boolean(defaultAppointmentId) || isFinalizedNote}
             ariaLabel="Linked Appointment"
             onOpenChange={setAppointmentDropdownOpen}
           />
-          {activeAppointment ? (
+          {linkedApptSummary ? (
             <small style={{ display: 'block', marginTop: '4px', color: 'var(--teal-primary, #0f766e)', fontSize: '12px' }}>
-              Linked to appointment: {activeAppointment.date} at {activeAppointment.time} · {activeAppointment.treatmentType || activeAppointment.visitType} ({activeAppointment.status})
+              Linked to appointment: {linkedApptDate}
+              {linkedApptTime ? ` at ${linkedApptTime}` : ''} · {linkedApptType} ({linkedApptStatus})
             </small>
           ) : !selectedAppointmentId ? (
             <small style={{ display: 'block', marginTop: '4px', color: 'var(--text-muted, #64748b)', fontSize: '12px' }}>
               No appointment selected — this note will be saved as an unlinked clinical note unless an appointment is chosen above.
             </small>
           ) : null}
+          {validationErrors.appointment && (
+            <div className="cn-field-error">{validationErrors.appointment}</div>
+          )}
         </div>
       </section>
 
@@ -2039,6 +2098,7 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
           />
         </div>
       </section>
+      </fieldset>
     </>
   );
 
@@ -2451,7 +2511,7 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
             <div className="cn-record-footer-status">
               <span className="cn-status-indicator">
                 <span className="cn-status-dot" />
-                <span>{initialNote?.isFinalized ? 'Finalized Note' : 'Draft in Progress'}</span>
+                <span>{isFinalizedNote ? 'Finalized Note (Locked)' : 'Draft in Progress'}</span>
               </span>
               {currentUser?.name && (
                 <span className="cn-record-doctor-tag">
@@ -2480,24 +2540,28 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                className="cn-btn cn-btn-secondary"
-                onClick={() => handleSubmit(false)}
-                disabled={loading}
-              >
-                {loading ? <Loader2 size={15} className="cn-spin" /> : <Save size={15} />}
-                <span>Save as Draft</span>
-              </button>
-              <button
-                type="button"
-                className="cn-btn cn-btn-success"
-                onClick={handleOpenFinalizeConfirm}
-                disabled={loading}
-              >
-                <CheckCircle2 size={15} />
-                <span>Finalize Note</span>
-              </button>
+              {!isFinalizedNote && (
+                <>
+                  <button
+                    type="button"
+                    className="cn-btn cn-btn-secondary"
+                    onClick={() => handleSubmit(false)}
+                    disabled={loading}
+                  >
+                    {loading ? <Loader2 size={15} className="cn-spin" /> : <Save size={15} />}
+                    <span>Save as Draft</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="cn-btn cn-btn-success"
+                    onClick={handleOpenFinalizeConfirm}
+                    disabled={loading}
+                  >
+                    <CheckCircle2 size={15} />
+                    <span>Finalize Note</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -2558,25 +2622,29 @@ export const ClinicalNoteModal: React.FC<ClinicalNoteModalProps> = ({
               <span>WhatsApp Aftercare</span>
             </button>
 
-            <button
-              type="button"
-              className="cn-btn cn-btn-secondary"
-              onClick={() => handleSubmit(false)}
-              disabled={loading}
-            >
-              <Save />
-              {loading ? 'Saving...' : 'Save as Draft'}
-            </button>
+            {!isFinalizedNote && (
+              <>
+                <button
+                  type="button"
+                  className="cn-btn cn-btn-secondary"
+                  onClick={() => handleSubmit(false)}
+                  disabled={loading}
+                >
+                  <Save />
+                  {loading ? 'Saving...' : 'Save as Draft'}
+                </button>
 
-            <button
-              type="button"
-              className="cn-btn cn-btn-success"
-              onClick={handleOpenFinalizeConfirm}
-              disabled={loading}
-            >
-              <CheckCircle2 size={15} />
-              Finalize Note
-            </button>
+                <button
+                  type="button"
+                  className="cn-btn cn-btn-success"
+                  onClick={handleOpenFinalizeConfirm}
+                  disabled={loading}
+                >
+                  <CheckCircle2 size={15} />
+                  Finalize Note
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>

@@ -58,8 +58,10 @@ describe('Automatic Invoice Generation on Consultation Completion', () => {
   let appointmentsStore = []
   let invoicesStore = []
   let clinicalNotesStore = []
+  let mockInvoiceSeq = 1000
 
   beforeEach(() => {
+    mockInvoiceSeq = 1000
     clearInFlightInvoiceCache()
     appointmentsStore = [
       {
@@ -102,7 +104,7 @@ describe('Automatic Invoice Generation on Consultation Completion', () => {
     }))
 
     vi.spyOn(clinicStore, 'createItemisedInvoice').mockImplementation((details) => {
-      const stamp = crypto.randomUUID()
+      mockInvoiceSeq += 1
       const totals = details.items.reduce(
         (acc, item) => {
           const gross = (item.unitPrice || 0) * (item.qty || 1)
@@ -117,7 +119,7 @@ describe('Automatic Invoice Generation on Consultation Completion', () => {
       )
       const amount = Math.round((totals.subtotal - totals.discount + totals.tax) * 100) / 100
       const invoice = {
-        id: `INV-${stamp}`,
+        id: `INV-${mockInvoiceSeq}`,
         patientId: details.patientId,
         description: details.items.map((i) => i.name).join(', '),
         amount,

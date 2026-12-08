@@ -11,3 +11,4 @@ audit-*/
 
 .verification/
 backend/.verification/
+scripts/capacity/.seed-manifest.json

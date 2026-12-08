@@ -23,11 +23,11 @@ export const RecordConsultationPage: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    if (!id || cachedNote) {
+    if (!id) {
       setLoadingNote(false);
       return;
     }
-    setLoadingNote(true);
+    setLoadingNote(!cachedNote);
     fetchClinicalNoteById(id)
       .then((res) => {
         if (active && res) setFetchedNote(res);
@@ -39,7 +39,7 @@ export const RecordConsultationPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [id, cachedNote]);
+  }, [id]);
 
   const initialNote = cachedNote || fetchedNote;
 

@@ -448,16 +448,35 @@ export const TreatmentPlanModal: React.FC<TreatmentPlanModalProps> = ({
       return;
     }
 
+    const seenStageNumbers = new Set<number>();
     for (const [sIdx, stage] of stages.entries()) {
+      if (!stage.name.trim()) {
+        setErrorMsg(`Stage ${sIdx + 1} must have a valid name.`);
+        return;
+      }
+      if (seenStageNumbers.has(stage.stageNumber)) {
+        setErrorMsg(`Duplicate stage number (${stage.stageNumber}) is not allowed.`);
+        return;
+      }
+      seenStageNumbers.add(stage.stageNumber);
       if (stage.items.length === 0) {
         setErrorMsg(`Stage ${sIdx + 1} must contain at least one dental procedure.`);
         return;
       }
+      const seenProcedures = new Set<string>();
       for (const [iIdx, item] of stage.items.entries()) {
         if (!item.procedureName.trim()) {
           setErrorMsg(`Please specify a procedure name for item #${iIdx + 1} in Stage ${sIdx + 1}.`);
           return;
         }
+        const dupKey = `${item.procedureName.trim().toLowerCase()}::${item.toothNumber.trim().toLowerCase()}::${item.surface.trim().toLowerCase()}`;
+        if (seenProcedures.has(dupKey)) {
+          setErrorMsg(
+            `Duplicate procedure "${item.procedureName.trim()}"${item.toothNumber.trim() ? ` on tooth #${item.toothNumber.trim()}` : ''} in Stage ${sIdx + 1}.`,
+          );
+          return;
+        }
+        seenProcedures.add(dupKey);
       }
     }
 
@@ -465,6 +484,8 @@ export const TreatmentPlanModal: React.FC<TreatmentPlanModalProps> = ({
     try {
       const selectedDoc = clinicDoctors.find((d) => d.id === selectedDoctorId);
       const doctorName = selectedDoc?.name || currentUser?.fullName || 'Dr. Attending Dentist';
+      const resolvedPatientIdentifier =
+        selectedPatient?.backendId || selectedPatient?.patientCode || selectedPatientId;
 
       if (planToEdit) {
         const updated = await updateStructuredTreatmentPlan(planToEdit.id, {
@@ -499,7 +520,7 @@ export const TreatmentPlanModal: React.FC<TreatmentPlanModalProps> = ({
         onClose();
       } else {
         const created = await createStructuredTreatmentPlan({
-          patientId: selectedPatientId,
+          patientId: resolvedPatientIdentifier,
           doctorId: selectedDoctorId || undefined,
           doctorName,
           title: title.trim(),

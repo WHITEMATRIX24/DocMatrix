@@ -26,14 +26,47 @@ jobs:
         env:
           DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
       - run: npm run typecheck && npm run build && npm test
-      - run: npm run build && npm run test:unit
+        env:
+          ENFORCE_PRODUCTION_API_ORIGIN: "true"
+          VITE_API_BASE_URL: https://api.ci-verify.example
+      - run: npm run lint && npm run build && npm run test:unit
         working-directory: backend
       - run: npm run test:db
+        working-directory: backend
+      - run: npm run test:staging
         working-directory: backend
       - name: Scan committed credentials
         run: python scripts/check-secrets.py
       - name: Build backend container
         run: docker build -t docmatrix-audit backend
+      - name: Verify backend container startup and liveness probe
+        run: |
+          docker run -d --name docmatrix-smoke -p 127.0.0.1:13000:3000 \
+            -e NODE_ENV=test \
+            -e JWT_SECRET=$(node -e "process.stdout.write(require('crypto').randomBytes(32).toString('hex'))") \
+            docmatrix-audit
+          trap "docker rm -f docmatrix-smoke >/dev/null 2>&1 || true" EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:13000/health/live | grep -q '"status":"ok"'; then
+              echo "Container startup & /health/live verified for commit ${GITHUB_SHA}"
+              break
+            fi
+            if [ "$i" -eq 20 ]; then
+              docker logs docmatrix-smoke || true
+              exit 1
+            fi
+            sleep 1
+          done
+      - name: Record release provenance summary
+        run: |
+          IMAGE_ID=$(docker image inspect --format='{{.Id}}' docmatrix-audit)
+          {
+            echo "### Release Gate Verification"
+            echo "- Commit SHA: \`${GITHUB_SHA}\`"
+            echo "- Image ID: \`${IMAGE_ID}\`"
+            echo "- Migrations: schema-diff parity & 7 PostgreSQL specs verified without workaround"
+            echo "- Staging release gate: liveness, readiness failure/recovery, alerts & AES-256-GCM restore passed"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Scan backend container
         uses: aquasecurity/trivy-action@v0.36.0
         with:

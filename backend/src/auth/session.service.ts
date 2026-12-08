@@ -1,9 +1,10 @@
 import { SESSION_ABSOLUTE_MS, sessionExpired } from './session.policy.js';
-import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional, UnauthorizedException } from '@nestjs/common';
 import crypto, { randomUUID } from 'crypto';
 import type { UserSession } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { getJwtRefreshTtlSeconds } from '../common/config/jwt.config.js';
+import { AlertingService } from '../common/services/alerting.service.js';
 
 export type { UserSession };
 
@@ -11,7 +12,10 @@ export type { UserSession };
 export class SessionService {
   private readonly logger = new Logger(SessionService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() @Inject(AlertingService) private readonly alerting?: AlertingService,
+  ) {}
 
   /**
    * Hashes a raw refresh token using SHA-256.
@@ -141,6 +145,18 @@ export class SessionService {
         this.logger.warn(
           `SECURITY ALERT: Refresh token reuse detected for family ${compromisedSession.familyId}! Terminating family.`,
         );
+        this.alerting?.emit({
+          rule: 'REFRESH_TOKEN_REUSE_DETECTED',
+          severity: 'critical',
+          title: 'Refresh token reuse detected',
+          summary: `Compromised refresh token family ${compromisedSession.familyId} was terminated automatically.`,
+          fingerprint: `token_reuse:${compromisedSession.familyId}`,
+          metadata: {
+            familyId: compromisedSession.familyId,
+            userId: compromisedSession.userId,
+            clinicId: compromisedSession.clinicId,
+          },
+        });
 
         // Terminate all sessions belonging to the compromised family and commit the revocation
         await tx.userSession.updateMany({

@@ -62,34 +62,56 @@ export const PrivacyPage: React.FC = () => {
             Privacy Notice
           </h1>
           <p style={{ fontSize: '12px', color: 'var(--charcoal-muted, #6e7e7d)', marginBottom: '24px' }}>
-            Last updated: October 2026 • Patient Confidentiality Policy
+            Draft Template ([COUNSEL REVIEW REQUIRED] Pending Indian Legal &amp; Clinical Sign-Off) • Implemented Controls Disclosure
           </p>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px', fontSize: '13.5px', color: 'var(--charcoal-body, #475554)', lineHeight: '1.65' }}>
             <section>
               <h2 style={{ fontSize: '16px', fontWeight: '750', color: 'var(--charcoal-title, #1a2626)', marginBottom: '6px' }}>
-                1. Healthcare Information Protection
+                1. Data Fiduciary vs. Processor Responsibilities &amp; Role-Based Access
               </h2>
               <p>
-                Patient personal data, radiographic scans, digital prescriptions, and periodontal charts are encrypted in transit and at rest. Access is strictly granted to licensed practitioners treating the patient.
+                Each treating dental clinic acts as the Data Fiduciary / Controller for its patients&apos; clinical, demographic, and billing records; DocMatrix acts strictly as a Data Processor under the clinic&apos;s written agreement. Record access is isolated per clinic tenant and governed by role-based access control (RBAC) — records are not limited exclusively to a single treating practitioner, and clinic-authorized staff roles (<code>ORGANIZATION_ADMIN</code>, <code>BRANCH_ADMIN</code>, <code>DOCTOR</code>, <code>NURSE</code>, <code>RECEPTIONIST</code>, <code>ACCOUNTANT</code>, <code>LAB_TECHNICIAN</code>, and <code>PHARMACIST</code>) hold scoped operational permissions configured by the clinic. Separate platform-operator accounts (<code>isPlatformAdmin</code>) are isolated from tenant clinical endpoints and do not access clinic patient records outside documented support or legal authorization.{' '}
+                <strong>[COUNSEL REVIEW REQUIRED]</strong>: Final clinic Data Processing Agreement (DPA), authorized staff disclosure language, and cross-branch sharing disclosures.
               </p>
             </section>
 
             <section>
               <h2 style={{ fontSize: '16px', fontWeight: '750', color: 'var(--charcoal-title, #1a2626)', marginBottom: '6px' }}>
-                2. Communication & WhatsApp Reminders
+                2. Collected Records, Purpose &amp; Clinical vs. Personal-Data Consent
               </h2>
               <p>
-                Appointment confirmations, digital prescription PDFs, and recall reminders sent via WhatsApp require explicit patient consent. Patients may opt out of automated recall campaigns at any time.
+                Categories processed include patient demographics and contact identifiers, odontograms/dental charts, clinical notes, prescriptions, appointments, uploaded radiographs or PDF documents, and billing/tax invoices for care delivery and clinic administration. Informed consent for dental/clinical procedures is separate from personal-data processing notices and any optional appointment or reminder communications.{' '}
+                <strong>[COUNSEL REVIEW REQUIRED]</strong>: Exact itemized purpose schedule, itemized subprocessor list (hosting, database, object storage, email/messaging providers), and optional communication opt-in text.
               </p>
             </section>
 
             <section>
               <h2 style={{ fontSize: '16px', fontWeight: '750', color: 'var(--charcoal-title, #1a2626)', marginBottom: '6px' }}>
-                3. ABDM Compliance
+                3. Technical Safeguards, Audit Logging, Retention &amp; Legal Holds
               </h2>
               <p>
-                DocMatrix adheres to Indian Ayushman Bharat Digital Mission (ABDM) guidelines for federated health records, ensuring patient consent prior to diagnostic record sharing.
+                Implemented application safeguards enforce authenticated JWT sessions, tenant/role guards, upload malware scanning support, application/security audit event logging (<code>AuditEvent</code> records with optional centralized SIEM and append-only log sinks), and AES-256-GCM database backup encryption tooling. Per-clinic retention settings track adult and minor schedules while automatically skipping records flagged with <code>legalHold</code> until cleared. Transport encryption, database TLS/pooling, object-storage KMS encryption, key escrow, and log retention depend on live deployment configuration.{' '}
+                <strong>[COUNSEL REVIEW REQUIRED]</strong>: Statutory healthcare, medico-legal, and tax/GST retention schedules across applicable Indian states, plus verified disposal procedures.
+              </p>
+            </section>
+
+            <section>
+              <h2 style={{ fontSize: '16px', fontWeight: '750', color: 'var(--charcoal-title, #1a2626)', marginBottom: '6px' }}>
+                4. Minor / Guardian Records, Data Rights &amp; Grievance Redressal
+              </h2>
+              <p>
+                Clinic workflows require parent or lawful guardian authority before recording or disclosing minor patient data; verifiable guardian consent and age-gating procedures must follow approved clinic SOPs before commercial onboarding. Patients should direct access, correction, export, erasure, or nomination requests (subject to mandatory healthcare, accounting, and legal-hold retention) to their treating clinic.{' '}
+                <strong>[COUNSEL REVIEW REQUIRED]</strong>: Verified Clinic Data Protection Contact details, published Platform Grievance Officer name/email/address, statutory turnaround SLAs, and CERT-In/DPDP breach notification escalation contacts.
+              </p>
+            </section>
+
+            <section>
+              <h2 style={{ fontSize: '16px', fontWeight: '750', color: 'var(--charcoal-title, #1a2626)', marginBottom: '6px' }}>
+                5. Phased Regulatory Alignment &amp; External Standards Disclaimer
+              </h2>
+              <p>
+                DocMatrix is clinic practice management software and does not represent or warrant ABDM (Ayushman Bharat Digital Mission) certification, HPR/HIP/HIU live exchange integration, or foreign framework certification (such as HIPAA) in this release. Applicability and operative dates under India&apos;s Digital Personal Data Protection (DPDP) Act, 2023, the DPDP Rules, 2025 (phased commencement), IT (SPDI) transition obligations, CERT-In directions, and dental/clinical recordkeeping rules must be confirmed by qualified Indian legal and clinical counsel prior to commercial launch.
               </p>
             </section>
           </div>

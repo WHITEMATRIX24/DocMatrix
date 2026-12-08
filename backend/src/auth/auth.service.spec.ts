@@ -110,6 +110,52 @@ describe('AuthService', () => {
     expect(response.user.clinicName).toBe('Apollo Dental');
   });
 
+  it('requires an MFA code when mfaEnabled is true and verifies valid TOTP or recovery codes', async () => {
+    const salt = await bcrypt.genSalt(10);
+    const hash = await bcrypt.hash('CorrectPass@123', salt);
+    const mockMfa = { verify: vi.fn().mockResolvedValue(true) };
+    mockPrisma.userSession = { update: vi.fn().mockResolvedValue({ id: 'session-123' }) };
+    const mfaService = new AuthService(
+      mockPrisma,
+      mockJwt,
+      (service as any).sessionService,
+      undefined,
+      { recordEvent: vi.fn() } as any,
+      mockMfa as any,
+    );
+
+    mockPrisma.user.findUnique.mockResolvedValue({
+      id: 'usr-mfa',
+      email: 'mfa@docmatrix.com',
+      fullName: 'MFA Admin',
+      passwordHash: hash,
+      role: 'ORGANIZATION_ADMIN',
+      clinicId: 'clinic-1',
+      isPlatformAdmin: false,
+      isPrimaryContact: true,
+      isActive: true,
+      mfaEnabled: true,
+      clinic: { name: 'Apollo Dental', status: 'ACTIVE' },
+    });
+
+    await expect(
+      mfaService.login({
+        email: 'mfa@docmatrix.com',
+        password: 'CorrectPass@123',
+      }),
+    ).rejects.toThrow('Enter your authenticator or recovery code.');
+    expect(mockMfa.verify).not.toHaveBeenCalled();
+
+    const recoveryCode = '0123456789abcdef0123';
+    const response = await mfaService.login({
+      email: 'mfa@docmatrix.com',
+      password: 'CorrectPass@123',
+      code: recoveryCode,
+    });
+    expect(mockMfa.verify).toHaveBeenCalledWith('usr-mfa', recoveryCode);
+    expect(response.token).toBe('mock-jwt-token-xyz');
+  });
+
   describe('changePassword', () => {
     it('successfully changes password when current password matches', async () => {
       const salt = await bcrypt.genSalt(10);

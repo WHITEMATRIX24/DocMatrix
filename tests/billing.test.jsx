@@ -5,7 +5,10 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom'
 import App from '@/App'
 import { createItemisedInvoice, invoiceBalance, recordInvoicePayment, refundInvoicePayment, voidInvoiceRecord, resetStoreForTesting, getClinicSnapshot, savePatient } from '@/services/clinicStore'
-import { findPatient } from '@/pages/billing/BillingShared'
+import { findPatient, summarizePaymentsByMode } from '@/pages/billing/BillingShared'
+import BillingOverviewPage from '@/pages/billing/BillingOverviewPage'
+import { DailyCollectionPage } from '@/pages/billing/DailyCollectionPage'
+import { toFrontendMode } from '@/services/billingApi'
 
 describe('Billing workspace', () => {
   beforeEach(() => {
@@ -119,5 +122,61 @@ describe('Billing workspace', () => {
     const pts = [{ id: 'pt-1001', backendId: 'uuid-backend-123', name: 'Asha' }]
     expect(findPatient(pts, 'pt-1001')?.name).toBe('Asha')
     expect(findPatient(pts, 'uuid-backend-123')?.name).toBe('Asha')
+  })
+
+  it('categorizes UPI, NET_BANKING, CHEQUE, and unknown payment modes separately in Billing Overview, Daily Collection, and shared helpers', async () => {
+    expect(toFrontendMode('UPI')).toBe('UPI')
+    expect(toFrontendMode('NET_BANKING')).toBe('Net Banking')
+    expect(toFrontendMode('CHEQUE')).toBe('Cheque')
+    expect(toFrontendMode('INSURANCE_WALLET')).toBe('INSURANCE_WALLET')
+
+    const { byMode, extraModes } = summarizePaymentsByMode([
+      { mode: 'UPI', amount: 1000 },
+      { mode: 'NET_BANKING', amount: 2500 },
+      { mode: 'CHEQUE', amount: 3500 },
+      { mode: 'INSURANCE_WALLET', amount: 750 },
+    ])
+    expect(byMode.UPI).toEqual({ amount: 1000, count: 1 })
+    expect(byMode['Net Banking']).toEqual({ amount: 2500, count: 1 })
+    expect(byMode.Cheque).toEqual({ amount: 3500, count: 1 })
+    expect(byMode.INSURANCE_WALLET).toEqual({ amount: 750, count: 1 })
+    expect(extraModes).toEqual(['INSURANCE_WALLET'])
+
+    createItemisedInvoice({
+      patientId: 'pt-1001',
+      items: [{ id: 'a', name: 'Scaling', qty: 1, unitPrice: 7750, discount: 0, gstRate: 0 }],
+      upfrontPayment: { amount: 1000, mode: 'UPI' },
+    })
+    const inv2 = createItemisedInvoice({
+      patientId: 'pt-1001',
+      items: [{ id: 'b', name: 'Crown', qty: 1, unitPrice: 6750, discount: 0, gstRate: 0 }],
+      upfrontPayment: { amount: 2500, mode: 'Net Banking' },
+    })
+    recordInvoicePayment(inv2.id, { amount: 3500, mode: 'Cheque' })
+    recordInvoicePayment(inv2.id, { amount: 750, mode: 'INSURANCE_WALLET' })
+
+    const { unmount } = render(
+      <MemoryRouter>
+        <BillingOverviewPage />
+      </MemoryRouter>,
+    )
+    const overview = screen.getByTestId('feature-page-bill.overview')
+    expect(within(overview).getByText('Net Banking').closest('.bill-mode-bar')).toHaveTextContent('₹2,500')
+    expect(within(overview).getByText('Cheque').closest('.bill-mode-bar')).toHaveTextContent('₹3,500')
+    expect(within(overview).getByText('UPI').closest('.bill-mode-bar')).toHaveTextContent('₹1,000')
+    expect(within(overview).getByText('INSURANCE_WALLET').closest('.bill-mode-bar')).toHaveTextContent('₹750')
+    unmount()
+
+    render(
+      <MemoryRouter>
+        <DailyCollectionPage />
+      </MemoryRouter>,
+    )
+    const collection = screen.getByTestId('feature-page-bill.collection')
+    const modeCards = collection.querySelector('.bill-mode-cards')
+    expect(within(modeCards).getByText('Net Banking').closest('.bill-mode-card')).toHaveTextContent('₹2,500')
+    expect(within(modeCards).getByText('Cheque').closest('.bill-mode-card')).toHaveTextContent('₹3,500')
+    expect(within(modeCards).getByText('UPI').closest('.bill-mode-card')).toHaveTextContent('₹1,000')
+    expect(within(modeCards).getByText('INSURANCE_WALLET').closest('.bill-mode-card')).toHaveTextContent('₹750')
   })
 })

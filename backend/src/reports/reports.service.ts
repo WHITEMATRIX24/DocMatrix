@@ -163,7 +163,7 @@ export class ReportsService {
     return { span, prevSpan, days };
   }
 
-  private mapPaymentModeLabel(mode: PaymentMode | string): string {
+  private mapPaymentModeLabel(mode: string): string {
     switch (mode) {
       case PaymentMode.CASH:
       case 'Cash':
@@ -184,7 +184,7 @@ export class ReportsService {
     }
   }
 
-  private mapPlanStatusLabel(status: TreatmentPlanStatus | string): string {
+  private mapPlanStatusLabel(status: string): string {
     switch (status) {
       case TreatmentPlanStatus.PROPOSED:
         return 'Proposed';
@@ -203,7 +203,7 @@ export class ReportsService {
     }
   }
 
-  private mapApptStatusLabel(status: AppointmentStatus | string): string {
+  private mapApptStatusLabel(status: string): string {
     switch (status) {
       case AppointmentStatus.SCHEDULED:
         return 'scheduled';
@@ -226,10 +226,12 @@ export class ReportsService {
 
   private async loadContactAuditLogs(clinicId: string): Promise<any[]> {
     const prismaAny = this.prisma as any;
+    const CONTACT_LOG_LIMIT = 2000;
     if (prismaAny.auditLog?.findMany) {
       return prismaAny.auditLog.findMany({
         where: { clinicId, entityType: 'PATIENT_FOLLOW_UP' },
         orderBy: { createdAt: 'asc' },
+        take: CONTACT_LOG_LIMIT,
       });
     }
     if (this.prisma.enquiry?.findMany) {
@@ -239,6 +241,7 @@ export class ReportsService {
           request: { startsWith: 'FOLLOW_UP_CONTACT:' },
         },
         orderBy: { createdAt: 'asc' },
+        take: CONTACT_LOG_LIMIT,
       });
       return enquiries.map((e) => {
         const entityId = e.request.replace('FOLLOW_UP_CONTACT:', '');
@@ -260,7 +263,25 @@ export class ReportsService {
     return [];
   }
 
-  private async loadClinicDataset(clinicId: string): Promise<ClinicDataset> {
+  private async loadClinicDataset(
+    clinicId: string,
+    options?: { fromDate?: string; includeHistoricalRecall?: boolean },
+  ): Promise<ClinicDataset> {
+    const REPORT_ROW_LIMIT = 5000;
+    const REPORT_TARIFF_LIMIT = 1000;
+    const REPORT_STAFF_LIMIT = 200;
+
+    const baseDate = options?.fromDate
+      ? new Date(`${options.fromDate}T00:00:00.000Z`)
+      : new Date();
+    const windowStart = new Date(baseDate.getTime() - 2 * 86400000);
+    const apptWindowStart = new Date(
+      Math.min(
+        windowStart.getTime(),
+        Date.now() - (options?.includeHistoricalRecall ? RECALL_DAYS + 365 : 730) * 86400000,
+      ),
+    );
+
     const [
       clinic,
       patients,
@@ -278,9 +299,13 @@ export class ReportsService {
       this.prisma.patient.findMany({
         where: { clinicId, isActive: true },
         orderBy: { createdAt: 'desc' },
+        take: REPORT_ROW_LIMIT,
       }),
       this.prisma.appointment.findMany({
-        where: { clinicId },
+        where: {
+          clinicId,
+          startTime: { gte: apptWindowStart },
+        },
         include: {
           doctor: { select: { id: true, fullName: true } },
           patient: {
@@ -293,9 +318,18 @@ export class ReportsService {
           },
         },
         orderBy: { startTime: 'desc' },
+        take: REPORT_ROW_LIMIT,
       }),
       this.prisma.invoice.findMany({
-        where: { clinicId, status: { not: InvoiceStatus.VOID } },
+        where: {
+          clinicId,
+          status: { not: InvoiceStatus.VOID },
+          OR: [
+            { issuedAt: { gte: windowStart } },
+            { createdAt: { gte: windowStart } },
+            { payments: { some: { receivedAt: { gte: windowStart } } } },
+          ],
+        },
         include: {
           items: true,
           payments: { orderBy: { receivedAt: 'desc' } },
@@ -309,9 +343,28 @@ export class ReportsService {
           },
         },
         orderBy: { createdAt: 'desc' },
+        take: REPORT_ROW_LIMIT,
       }),
       this.prisma.treatmentPlan.findMany({
-        where: { clinicId },
+        where: {
+          clinicId,
+          ...(options?.includeHistoricalRecall
+            ? {
+                OR: [
+                  { createdAt: { gte: windowStart } },
+                  {
+                    status: {
+                      notIn: [
+                        TreatmentPlanStatus.COMPLETED,
+                        TreatmentPlanStatus.REJECTED,
+                        TreatmentPlanStatus.CANCELLED,
+                      ],
+                    },
+                  },
+                ],
+              }
+            : { createdAt: { gte: windowStart } }),
+        },
         include: {
           doctor: { select: { id: true, fullName: true } },
           patient: {
@@ -328,13 +381,16 @@ export class ReportsService {
           },
         },
         orderBy: { createdAt: 'desc' },
+        take: REPORT_ROW_LIMIT,
       }),
       this.prisma.serviceTariff.findMany({
         where: { clinicId },
+        take: REPORT_TARIFF_LIMIT,
       }),
       this.prisma.user.findMany({
         where: { clinicId, ...practitionerWhere },
         select: { id: true, fullName: true, email: true, role: true },
+        take: REPORT_STAFF_LIMIT,
       }),
       this.loadContactAuditLogs(clinicId),
     ]);
@@ -531,7 +587,9 @@ export class ReportsService {
     query: ReportQueryDto,
   ) {
     const { span, prevSpan, days } = this.resolveDateSpan(query);
-    const dataset = await this.loadClinicDataset(clinicId);
+    const dataset = await this.loadClinicDataset(clinicId, {
+      fromDate: prevSpan.from,
+    });
     const current = this.computePeriodMetrics(dataset, span);
     const previous = this.computePeriodMetrics(dataset, prevSpan);
 
@@ -563,7 +621,9 @@ export class ReportsService {
     }
 
     const { span, prevSpan, days } = this.resolveDateSpan(query);
-    const dataset = await this.loadClinicDataset(clinicId);
+    const dataset = await this.loadClinicDataset(clinicId, {
+      fromDate: prevSpan.from,
+    });
     const current = this.computePeriodMetrics(dataset, span);
     const previous = this.computePeriodMetrics(dataset, prevSpan);
 
@@ -674,7 +734,9 @@ export class ReportsService {
     query: ReportQueryDto,
   ) {
     const { span, prevSpan, days } = this.resolveDateSpan(query);
-    const dataset = await this.loadClinicDataset(clinicId);
+    const dataset = await this.loadClinicDataset(clinicId, {
+      fromDate: prevSpan.from,
+    });
     const showMoney = this.canUserSeeMoney(user);
 
     const periodAppts = dataset.appointments.filter((a: any) =>
@@ -816,7 +878,9 @@ export class ReportsService {
     query: ReportQueryDto,
   ) {
     const { span, prevSpan, days } = this.resolveDateSpan(query);
-    const dataset = await this.loadClinicDataset(clinicId);
+    const dataset = await this.loadClinicDataset(clinicId, {
+      fromDate: prevSpan.from,
+    });
     const showMoney = this.canUserSeeMoney(user);
 
     const current = this.computePeriodMetrics(dataset, span);
@@ -1026,7 +1090,10 @@ export class ReportsService {
   async getFollowUpsReport(clinicId: string, query: ReportQueryDto, user: AuthenticatedUser) {
     const today = this.localDate();
     const { span, prevSpan, days } = this.resolveDateSpan(query, today);
-    const dataset = await this.loadClinicDataset(clinicId);
+    const dataset = await this.loadClinicDataset(clinicId, {
+      fromDate: prevSpan.from,
+      includeHistoricalRecall: true,
+    });
     const clinicName = dataset.clinic?.name || 'DocMatrix Dental Clinic';
 
     const current = this.computePeriodMetrics(dataset, span);

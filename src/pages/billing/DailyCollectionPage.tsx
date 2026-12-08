@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, Printer } from 'lucide-react'
-import { useClinicData } from '@/services/clinicStore'
-import { PAYMENT_MODES, inr, localDate, patientLabel, usePayments } from './BillingShared'
+import { isAuthenticatedClinic, isDemoSession, useClinicData } from '@/services/clinicStore'
+import { billingApi } from '@/services/billingApi'
+import { PAYMENT_MODES, getPaymentModeIcon, inr, localDate, normalizePaymentModeLabel, patientLabel, summarizePaymentsByMode, usePayments } from './BillingShared'
 
 const shiftDate = (date: string, days: number) => {
   const d = new Date(`${date}T00:00:00`)
@@ -14,18 +15,61 @@ export const DailyCollectionPage: React.FC = () => {
   const payments = usePayments(invoices)
   const [date, setDate] = useState(localDate())
   const isToday = date === localDate()
+  const [serverDaily, setServerDaily] = useState<{
+    netCollections: number
+    byMode: Record<string, { payments?: number; refunds?: number; net?: number }>
+    payments?: Array<any>
+  } | null>(null)
 
-  const dayPayments = useMemo(() => payments.filter((p) => localDate(p.receivedAt) === date), [payments, date])
-
-  const byMode = useMemo(() => {
-    const out: Record<string, { amount: number; count: number }> = { Cash: { amount: 0, count: 0 }, Card: { amount: 0, count: 0 }, UPI: { amount: 0, count: 0 } }
-    dayPayments.forEach((p) => {
-      const modeKey = out[p.mode] ? p.mode : 'UPI'
-      out[modeKey].amount += p.amount
-      if (p.amount > 0) out[modeKey].count += 1
+  useEffect(() => {
+    if (!isAuthenticatedClinic() || isDemoSession()) {
+      setServerDaily(null)
+      return
+    }
+    let active = true
+    billingApi.getDailyCollections({ date }).then((res) => {
+      if (active && res && typeof res.netCollections === 'number') {
+        setServerDaily(res)
+      }
+    }).catch(() => {
+      if (active) setServerDaily(null)
     })
-    return out
-  }, [dayPayments])
+    return () => { active = false }
+  }, [date, invoices.length])
+
+  const dayPayments = useMemo(() => {
+    if (serverDaily?.payments && Array.isArray(serverDaily.payments)) {
+      return serverDaily.payments.map((p: any) => ({
+        id: p.id,
+        invoiceId: p.invoiceNumber || p.invoiceId,
+        patientId: p.patientId || p.invoice?.patientId || '',
+        amount: p.type === 'REFUND' ? -Math.abs(Number(p.amount || 0)) : Number(p.amount || 0),
+        mode: normalizePaymentModeLabel(p.mode),
+        reference: p.reference || undefined,
+        receivedAt: p.receivedAt,
+      }))
+    }
+    return payments.filter((p) => localDate(p.receivedAt) === date)
+  }, [payments, date, serverDaily])
+
+  const { byMode, extraModes } = useMemo(() => {
+    const summary = summarizePaymentsByMode(dayPayments)
+    if (serverDaily?.byMode && dayPayments.length === 0) {
+      for (const [rawKey, entry] of Object.entries(serverDaily.byMode)) {
+        const key = normalizePaymentModeLabel(rawKey)
+        if (!summary.byMode[key]) {
+          summary.byMode[key] = { amount: 0, count: 0 }
+          summary.extraModes.push(key)
+        }
+        summary.byMode[key].amount = Number(entry?.net ?? entry?.payments ?? 0)
+      }
+    }
+    return summary
+  }, [dayPayments, serverDaily])
+  const modeEntries = [
+    ...PAYMENT_MODES.map(({ id, icon }) => ({ id, icon })),
+    ...extraModes.map((id) => ({ id, icon: getPaymentModeIcon(id) })),
+  ]
 
   const total = dayPayments.reduce((s, p) => s + p.amount, 0)
 
@@ -42,7 +86,7 @@ export const DailyCollectionPage: React.FC = () => {
       </div>
 
       <div className="bill-mode-cards">
-        {PAYMENT_MODES.map(({ id, icon: Icon }) => (
+        {modeEntries.map(({ id, icon: Icon }) => (
           <article key={id} className="bill-card bill-mode-card">
             <span className="bill-kpi-label"><Icon size={15} /> {id}</span>
             <strong>{inr(byMode[id].amount)}</strong>

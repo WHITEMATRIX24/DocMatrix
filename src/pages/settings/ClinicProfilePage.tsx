@@ -1,5 +1,6 @@
 import { setAppointmentScheduleConfig } from '@/services/appointmentPolicy'
-import { browserSessionStorage } from '@/services/browserStorage';
+import { browserLocalStorage, browserSessionStorage } from '@/services/browserStorage';
+import { notifyAuthSessionChanged } from '@/services/authSession';
 import React, { useState, useEffect } from 'react'
 import {
   Building2, MapPin, Phone, Mail, Globe, Clock, FileText,
@@ -181,14 +182,20 @@ export const ClinicProfilePage: React.FC = () => {
       setInitialData(finalRecord)
       setFeedback({ type: 'success', message: 'Clinic profile & letterhead configuration saved successfully.' })
 
-      // Propagate clinicName update to browser session if applicable
+      // Propagate clinicName update to browser session/local storage and notify subscribers
       try {
-        const rawAuth = browserSessionStorage.getItem('docmatrix_auth_user')
-        if (rawAuth) {
-          const authUser = JSON.parse(rawAuth)
-          authUser.clinicName = finalRecord.displayName || finalRecord.name
-          browserSessionStorage.setItem('docmatrix_auth_user', JSON.stringify(authUser))
+        const updatedClinicName = finalRecord.displayName || finalRecord.name
+        let updatedAny = false
+        for (const storage of [browserSessionStorage, browserLocalStorage]) {
+          const rawAuth = storage.getItem('docmatrix_auth_user')
+          if (rawAuth) {
+            const authUser = JSON.parse(rawAuth)
+            authUser.clinicName = updatedClinicName
+            storage.setItem('docmatrix_auth_user', JSON.stringify(authUser))
+            updatedAny = true
+          }
         }
+        if (updatedAny) notifyAuthSessionChanged()
       } catch { }
     } catch (err: any) {
       setFeedback({

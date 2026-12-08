@@ -11,20 +11,22 @@ import { getCurrentUser, loginPlatformAdmin, logout } from '@/services/authServi
 import { AUTH_SESSION_CHANGED } from '@/services/authSession';
 import './platformAdmin.css';
 import AdminDashboard, { DashboardData } from './AdminDashboard';
+import { DentalSpatialRoom } from './DentalSpatialRoom';
 
 type Screen = 'login' | 'checking' | 'dashboard' | 'forbidden' | 'error';
 
-export function DentalSpatialRoom({ theme = 'light' }: { theme?: 'light' | 'dark' }) {
-  return <div id="room" className={`pa-room${theme === 'dark' ? ' pa-theme-dark' : ''}`} aria-hidden="true" />;
-}
+export { DentalSpatialRoom };
 
 export default function PlatformAdminPage() {
   const [screen, setScreen] = useState<Screen>(getAuthToken() ? 'checking' : 'login');
   const [data, setData] = useState<DashboardData | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaRequired, setMfaRequired] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const mfaInputRef = useRef<HTMLInputElement | null>(null);
   const requestVersion = useRef(0);
 
   useEffect(() => {
@@ -93,24 +95,39 @@ export default function PlatformAdminPage() {
   const signIn = async (event: React.FormEvent) => {
     event.preventDefault();
     if (busy) return;
+    if (mfaRequired && !mfaCode.trim()) {
+      setError('Enter your authenticator or recovery code.');
+      mfaInputRef.current?.focus();
+      return;
+    }
     setBusy(true);
     setError('');
     try {
-      const user = await loginPlatformAdmin(email, password);
+      const user = await loginPlatformAdmin(email, password, mfaCode.trim());
       setPassword('');
+      setMfaCode('');
+      setMfaRequired(false);
       if (user.accountSetupRequired) {
         window.location.assign('/account-security');
         return;
       }
       await loadDashboard();
     } catch (e: any) {
-      setError(
-        e?.status === 403
-          ? 'This account is not authorized for platform administration.'
-          : e?.status === 401
-            ? 'Incorrect email or password.'
-            : 'Unable to sign in. Please try again.',
-      );
+      const msg = typeof e?.message === 'string' ? e.message : '';
+      const isMfaError = /authenticator or recovery code|verification code|code already used/i.test(msg);
+      if (e?.status === 401 && isMfaError) {
+        setMfaRequired(true);
+        setError(msg);
+        setTimeout(() => mfaInputRef.current?.focus(), 0);
+      } else {
+        setError(
+          e?.status === 403
+            ? 'This account is not authorized for platform administration.'
+            : e?.status === 401
+              ? 'Incorrect email or password.'
+              : 'Unable to sign in. Please try again.',
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -122,6 +139,8 @@ export default function PlatformAdminPage() {
     setBusy(true);
     setError('');
     setPassword('');
+    setMfaCode('');
+    setMfaRequired(false);
     try {
       await logout();
     } finally {
@@ -184,7 +203,13 @@ export default function PlatformAdminPage() {
                   placeholder="admin@docmatrix.com"
                   required
                   value={email}
-                  onChange={e => setEmail(e.target.value)}
+                  onChange={e => {
+                    setEmail(e.target.value);
+                    if (mfaRequired) {
+                      setMfaRequired(false);
+                      setMfaCode('');
+                    }
+                  }}
                   disabled={busy}
                 />
                 <label htmlFor="platform-password">Password</label>
@@ -198,6 +223,23 @@ export default function PlatformAdminPage() {
                   onChange={e => setPassword(e.target.value)}
                   disabled={busy}
                 />
+                {mfaRequired && (
+                  <>
+                    <label htmlFor="platform-mfa-code">Authenticator or recovery code</label>
+                    <input
+                      ref={mfaInputRef}
+                      id="platform-mfa-code"
+                      type="text"
+                      autoComplete="one-time-code"
+                      placeholder="6-digit or 20-char recovery code"
+                      maxLength={20}
+                      required
+                      value={mfaCode}
+                      onChange={e => setMfaCode(e.target.value)}
+                      disabled={busy}
+                    />
+                  </>
+                )}
                 {error && <p role="alert">{error}</p>}
                 <button type="submit" disabled={busy}>
                   {busy ? 'Signing in…' : 'Sign in to platform'}

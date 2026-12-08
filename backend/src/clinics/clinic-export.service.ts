@@ -13,12 +13,34 @@ export class ClinicExportService {
       const patients = await tx.patient.findMany({ where: { clinicId, ...(patientId ? { OR: [{ id: patientId }, { patientCode: { equals: patientId, mode: 'insensitive' as const } }] } : {}) } });
       if (patientId && patients.length !== 1) throw new NotFoundException('Patient not found in this clinic. Use the exact patient ID.');
       const scope = { clinicId, ...(patientId ? { patientId: patients[0].id } : {}) };
-      const [appointments, clinicalNotes, prescriptions, treatmentPlans, invoices, documents, consents, toothConditions] = await Promise.all([
-        tx.appointment.findMany({ where: scope }), tx.clinicalNote.findMany({ where: scope, include: { addenda: true } }),
+      const [
+        appointments,
+        clinicalNotes,
+        prescriptions,
+        treatmentPlans,
+        invoices,
+        documents,
+        consents,
+        toothConditions,
+        patientOdontograms,
+        odontogramConditions,
+        odontogramTreatments,
+        odontogramHistories,
+        periodontalEntries,
+      ] = await Promise.all([
+        tx.appointment.findMany({ where: scope }),
+        tx.clinicalNote.findMany({ where: scope, include: { addenda: true } }),
         tx.prescription.findMany({ where: scope, include: { items: true } }),
         tx.treatmentPlan.findMany({ where: scope, include: { stages: { include: { items: true } }, estimateRevisions: true, histories: true } }),
         tx.invoice.findMany({ where: scope, include: { items: true, payments: true } }),
-        tx.patientDocument.findMany({ where: scope }), tx.patientConsent.findMany({ where: scope }), tx.toothCondition.findMany({ where: scope }),
+        tx.patientDocument.findMany({ where: scope }),
+        tx.patientConsent.findMany({ where: scope }),
+        tx.toothCondition.findMany({ where: scope }),
+        (tx as any).patientOdontogram?.findMany ? (tx as any).patientOdontogram.findMany({ where: scope }) : [],
+        (tx as any).odontogramCondition?.findMany ? (tx as any).odontogramCondition.findMany({ where: scope }) : [],
+        (tx as any).odontogramTreatment?.findMany ? (tx as any).odontogramTreatment.findMany({ where: scope }) : [],
+        (tx as any).odontogramHistory?.findMany ? (tx as any).odontogramHistory.findMany({ where: scope, orderBy: { changedAt: 'asc' } }) : [],
+        (tx as any).periodontalEntry?.findMany ? (tx as any).periodontalEntry.findMany({ where: scope, orderBy: { recordedAt: 'asc' } }) : [],
       ]);
       const toothChartHistory = await tx.auditEvent.findMany({ where: { clinicId, action: 'TOOTH_CHART_UPDATED', ...(patientId ? { metadata: { path: ['patientId'], equals: patients[0].id } } : {}) }, orderBy: { createdAt: 'asc' } });
       const clinicRecords = patientId ? {} : {
@@ -27,7 +49,25 @@ export class ClinicExportService {
         inventoryAudits: await tx.inventoryAudit.findMany({ where: { clinicId } }), enquiries: await tx.enquiry.findMany({ where: { clinicId } }),
         staff: await tx.user.findMany({ where: { clinicId }, select: { id: true, fullName: true, email: true, role: true, isActive: true } }),
       };
-      return { clinic, patients, appointments, clinicalNotes, prescriptions, treatmentPlans, invoices, documents, consents, toothConditions, toothChartHistory, ...clinicRecords };
+      return {
+        clinic,
+        patients,
+        appointments,
+        clinicalNotes,
+        prescriptions,
+        treatmentPlans,
+        invoices,
+        documents,
+        consents,
+        toothConditions,
+        toothChartHistory,
+        patientOdontograms,
+        odontogramConditions,
+        odontogramTreatments,
+        odontogramHistories,
+        periodontalEntries,
+        ...clinicRecords,
+      };
     }, { isolationLevel: 'RepeatableRead', timeout: 30000 });
     let totalBytes = 0;
     const files = [];

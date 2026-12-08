@@ -3,7 +3,6 @@ import {
   IsDateString,
   IsOptional,
   IsString,
-  IsNotEmpty,
   MaxLength,
   ValidateNested,
 } from 'class-validator';
@@ -11,12 +10,6 @@ import { Type } from 'class-transformer';
 import { CreateInvoiceLineItemDto } from './create-invoice-line-item.dto.js';
 
 export class CreateDraftInvoiceDto {
-  @IsOptional()
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(100)
-  creationKey?: string;
-
   @IsString()
   patientId: string;
 
@@ -27,6 +20,11 @@ export class CreateDraftInvoiceDto {
   @IsOptional()
   @IsString()
   treatmentPlanId?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  creationKey?: string;
 
   @IsOptional()
   @IsString()

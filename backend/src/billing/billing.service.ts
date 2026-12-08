@@ -31,7 +31,6 @@ import { UpdateExpenseDto } from './dto/update-expense.dto.js';
 import { ExpenseQueryDto } from './dto/expense-query.dto.js';
 import { InvoiceFromTreatmentPlanDto } from './dto/invoice-from-treatment-plan.dto.js';
 import {
-  ExpenseCategory,
   InvoicePaymentType,
   InvoiceStatus,
   PaymentMode,
@@ -102,6 +101,169 @@ export class BillingService {
     if (treatmentPlanId && !await client.treatmentPlan.findFirst({ where: { id: treatmentPlanId, clinicId, patientId }, select: { id: true } })) {
       throw new NotFoundException('Specified treatment plan does not belong to this patient/clinic');
     }
+  }
+
+  /**
+   * Compute a canonical SHA-256 request fingerprint for idempotent invoice creation.
+   */
+  private buildInvoiceCreationFingerprint(
+    mode: 'DRAFT' | 'ISSUED',
+    patientId: string,
+    dto: {
+      appointmentId?: string | null;
+      treatmentPlanId?: string | null;
+      description?: string | null;
+      notes?: string | null;
+      internalNotes?: string | null;
+      dueDate?: string | null;
+      upfrontPayment?: { amount: number; mode: PaymentMode; reference?: string | null; notes?: string | null; idempotencyKey?: string | null };
+    },
+    computedItems: ComputedLineItem[],
+  ): string {
+    const canonical = {
+      mode,
+      patientId,
+      appointmentId: dto.appointmentId || null,
+      treatmentPlanId: dto.treatmentPlanId || null,
+      description: dto.description || null,
+      notes: dto.notes || null,
+      internalNotes: dto.internalNotes || null,
+      dueDate: dto.dueDate || null,
+      items: computedItems.map((i) => ({
+        serviceTariffId: i.serviceTariffId || null,
+        treatmentPlanItemId: i.treatmentPlanItemId || null,
+        name: i.name,
+        category: i.category || null,
+        toothNumber: i.toothNumber || null,
+        quantity: i.quantity,
+        unitPrice: i.unitPrice,
+        discount: i.discount,
+        gstRate: i.gstRate,
+      })),
+      upfrontPayment: dto.upfrontPayment
+        ? {
+            amount: this.calc.round2(dto.upfrontPayment.amount),
+            mode: dto.upfrontPayment.mode,
+            reference: dto.upfrontPayment.reference || null,
+            notes: dto.upfrontPayment.notes || null,
+            idempotencyKey: dto.upfrontPayment.idempotencyKey || null,
+          }
+        : null,
+    };
+    return createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
+  }
+
+  /**
+   * Canonical line-item signature so identical retries on an appointment deduplicate,
+   * while billing a distinct second procedure on the same visit is never dropped.
+   */
+  private buildLineItemsSignature(
+    items: Array<{
+      serviceTariffId?: string | null;
+      treatmentPlanItemId?: string | null;
+      name?: string | null;
+      toothNumber?: string | null;
+      quantity?: number | null;
+      unitPrice?: any;
+      discount?: any;
+      gstRate?: any;
+    }>,
+  ): string {
+    const normalized = (items || [])
+      .map((i) => ({
+        serviceTariffId: i.serviceTariffId || null,
+        treatmentPlanItemId: i.treatmentPlanItemId || null,
+        name: String(i.name || '').trim().toLowerCase(),
+        toothNumber: i.toothNumber || null,
+        quantity: Number(i.quantity || 1),
+        unitPrice: this.calc.round2(Number(i.unitPrice || 0)),
+        discount: this.calc.round2(Number(i.discount || 0)),
+        gstRate: this.calc.round2(Number(i.gstRate || 0)),
+      }))
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+    return createHash('sha256').update(JSON.stringify(normalized)).digest('hex');
+  }
+
+  private async findMatchingAppointmentInvoice(
+    client: Prisma.TransactionClient | PrismaService,
+    clinicId: string,
+    patientId: string,
+    matchedApptId: string | undefined,
+    notesApptId: string | null,
+    computedItems: ComputedLineItem[],
+  ) {
+    const targetSig = this.buildLineItemsSignature(computedItems);
+    if (matchedApptId) {
+      const candidates =
+        (await client.invoice.findMany({
+          where: { clinicId, appointmentId: matchedApptId, status: { not: 'VOID' } },
+          include: { items: true, payments: true, patient: true },
+          orderBy: { createdAt: 'desc' },
+        })) || [];
+      const exact = candidates.find(
+        (inv: any) => this.buildLineItemsSignature(inv.items || []) === targetSig,
+      );
+      if (exact) return exact;
+      return null;
+    }
+
+    if (notesApptId) {
+      const noteCandidates =
+        (await client.invoice.findMany({
+          where: {
+            clinicId,
+            patientId,
+            status: { not: 'VOID' },
+            notes: { contains: notesApptId },
+          },
+          include: { items: true, payments: true, patient: true },
+          orderBy: { createdAt: 'desc' },
+        })) || [];
+      const exactNote = noteCandidates.find(
+        (inv: any) => this.buildLineItemsSignature(inv.items || []) === targetSig,
+      );
+      if (exactNote) return exactNote;
+    }
+    return null;
+  }
+
+  /**
+   * Serialize concurrent invoice creation requests targeting the same appointment or creationKey.
+   */
+  private async lockInvoiceCreationScope(
+    tx: Prisma.TransactionClient,
+    clinicId: string,
+    scope: 'appt' | 'key' | 'pay',
+    key: string,
+  ): Promise<void> {
+    if (typeof (tx as any).$executeRaw === 'function') {
+      await (tx as any).$executeRaw(
+        Prisma.sql`SELECT pg_advisory_xact_lock(hashtext(${`docmatrix:inv:${scope}`})::integer, hashtext(${`${clinicId}:${key}`})::integer)`,
+      );
+    }
+  }
+
+  private async findByCreationKeyOrThrowMismatch(
+    client: Prisma.TransactionClient | PrismaService,
+    clinicId: string,
+    creationKey: string,
+    fingerprint: string,
+  ) {
+    const existing = await client.invoice.findFirst({
+      where: { clinicId, creationKey },
+      include: {
+        items: true,
+        payments: true,
+        patient: {
+          select: { id: true, patientCode: true, firstName: true, lastName: true, mobile: true },
+        },
+      },
+    });
+    if (!existing) return null;
+    if (existing.creationFingerprint && existing.creationFingerprint !== fingerprint) {
+      throw new ConflictException('Invoice creationKey was already used for a different request.');
+    }
+    return existing;
   }
 
   /**
@@ -277,37 +439,6 @@ export class BillingService {
   /**
    * Create a new draft invoice.
    */
-  private creationFingerprint(dto: CreateDraftInvoiceDto | CreateAndIssueInvoiceDto, patientId: string, kind: string): string {
-    const canonical = (value: any): any => Array.isArray(value) ? value.map(canonical)
-      : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])])) : value;
-    return createHash('sha256').update(JSON.stringify(canonical({ ...dto, patientId, creationKey: undefined, kind }))).digest('hex');
-  }
-
-  private async existingCreation(tx: Prisma.TransactionClient, clinicId: string, patientId: string,
-    dto: CreateDraftInvoiceDto | CreateAndIssueInvoiceDto, fingerprint: string) {
-    const locks = [
-      ...(dto.creationKey ? [JSON.stringify([clinicId, 'creation', dto.creationKey])] : []),
-      ...(dto.appointmentId ? [JSON.stringify([clinicId, 'appointment', dto.appointmentId])] : []),
-    ].sort();
-    for (const key of locks) await tx.$queryRaw(Prisma.sql`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
-    await this.validateInvoiceLinks(tx, clinicId, patientId, dto.appointmentId, dto.treatmentPlanId);
-    if (dto.creationKey) {
-      const existing = await tx.invoice.findUnique({
-        where: { clinicId_creationKey: { clinicId, creationKey: dto.creationKey } },
-        include: { items: true, payments: true, patient: true },
-      });
-      if (existing) {
-        if (existing.creationFingerprint !== fingerprint) throw new ConflictException('Creation key was used for a different request.');
-        return existing;
-      }
-    }
-    if (dto.appointmentId) return tx.invoice.findFirst({
-      where: { clinicId, patientId, appointmentId: dto.appointmentId, status: { not: 'VOID' } },
-      include: { items: true, payments: true, patient: true },
-    });
-    return null;
-  }
-
   async createDraftInvoice(
     clinicId: string,
     user: AuthenticatedUser,
@@ -315,39 +446,207 @@ export class BillingService {
   ) {
     const patient = await this.resolvePatient(clinicId, dto.patientId);
 
-    // Compute line items
+    // Validate linked appointment / treatment plan up front before creating any draft
+    await this.validateInvoiceLinks(
+      this.prisma,
+      clinicId,
+      patient.id,
+      dto.appointmentId,
+      dto.treatmentPlanId,
+    );
+
+    const matchedApptId = dto.appointmentId || undefined;
+    const creationKey = dto.creationKey?.trim() || undefined;
+    const apptNoteMatch = dto.notes?.match(/Appointment:\s*([A-Za-z0-9_-]+)/i);
+    const notesApptId = apptNoteMatch ? apptNoteMatch[1] : null;
+
+    // Compute line items early so identical retries deduplicate while distinct procedures on an appointment append/issue cleanly
     const rawItems = dto.items || [];
     const computedItems: ComputedLineItem[] = rawItems.map((item) =>
       this.calc.computeLineItem(item),
     );
     const totals = this.calc.computeInvoiceTotals(computedItems);
+    const creationFingerprint = this.buildInvoiceCreationFingerprint(
+      'DRAFT',
+      patient.id,
+      dto,
+      computedItems,
+    );
 
-    const fingerprint = this.creationFingerprint(dto, patient.id, 'DRAFT');
+    if (creationKey) {
+      const keyedExisting = await this.findByCreationKeyOrThrowMismatch(
+        this.prisma,
+        clinicId,
+        creationKey,
+        creationFingerprint,
+      );
+      if (keyedExisting) {
+        return keyedExisting;
+      }
+    }
+
+    const existingSameItems = await this.findMatchingAppointmentInvoice(
+      this.prisma,
+      clinicId,
+      patient.id,
+      matchedApptId,
+      notesApptId,
+      computedItems,
+    );
+    if (existingSameItems) {
+      return existingSameItems;
+    }
+
+    const candidateDescription =
+      dto.description ||
+      (computedItems.length > 0
+        ? computedItems.map((i) => i.name).join(', ')
+        : 'Draft Invoice');
+
+    // Backend idempotency 3: Legacy untagged fallback only (never conflates distinct visits or keyed requests)
+    if (!matchedApptId && !notesApptId && !creationKey) {
+      const recentWindow = new Date(Date.now() - 15 * 60 * 1000);
+      const recentMatch = await this.prisma.invoice.findFirst({
+        where: {
+          clinicId,
+          patientId: patient.id,
+          appointmentId: null,
+          creationKey: null,
+          status: { not: 'VOID' },
+          createdAt: { gte: recentWindow },
+          description: candidateDescription,
+        },
+        include: {
+          items: true,
+          payments: true,
+          patient: true,
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (recentMatch) {
+        return recentMatch;
+      }
+    }
 
     return this.prisma.$transaction(async (tx) => {
-      const existing = await this.existingCreation(tx, clinicId, patient.id, dto, fingerprint);
-      if (existing) return existing;
+      if (creationKey) {
+        await this.lockInvoiceCreationScope(tx, clinicId, 'key', creationKey);
+        const keyedExisting = await this.findByCreationKeyOrThrowMismatch(
+          tx,
+          clinicId,
+          creationKey,
+          creationFingerprint,
+        );
+        if (keyedExisting) {
+          return keyedExisting;
+        }
+      }
+      if (matchedApptId) {
+        await this.lockInvoiceCreationScope(tx, clinicId, 'appt', matchedApptId);
+        const txSameItems = await this.findMatchingAppointmentInvoice(
+          tx,
+          clinicId,
+          patient.id,
+          matchedApptId,
+          notesApptId,
+          computedItems,
+        );
+        if (txSameItems) {
+          return txSameItems;
+        }
+
+        // If an open unissued DRAFT already exists for this appointment, append distinct procedures cleanly
+        if (!creationKey && computedItems.length > 0) {
+          const openDraft = await tx.invoice.findFirst({
+            where: {
+              clinicId,
+              patientId: patient.id,
+              appointmentId: matchedApptId,
+              status: InvoiceStatus.DRAFT,
+            },
+            include: { items: true, payments: true, patient: true },
+            orderBy: { createdAt: 'desc' },
+          });
+          if (openDraft) {
+            await this.validateLineItemReferences(clinicId, computedItems, tx);
+            await this.reserveTreatmentItems(tx, clinicId, computedItems, openDraft.id);
+            const mergedComputed = [
+              ...openDraft.items.map((item: any) =>
+                this.calc.computeLineItem({
+                  serviceTariffId: item.serviceTariffId || undefined,
+                  treatmentPlanItemId: item.treatmentPlanItemId || undefined,
+                  name: item.name,
+                  category: item.category || undefined,
+                  toothNumber: item.toothNumber || undefined,
+                  quantity: item.quantity,
+                  unitPrice: Number(item.unitPrice),
+                  discount: Number(item.discount),
+                  gstRate: Number(item.gstRate),
+                }),
+              ),
+              ...computedItems,
+            ];
+            const mergedTotals = this.calc.computeInvoiceTotals(mergedComputed);
+            await tx.invoiceLineItem.createMany({
+              data: computedItems.map((item) => ({
+                clinicId,
+                invoiceId: openDraft.id,
+                serviceTariffId: item.serviceTariffId,
+                treatmentPlanItemId: item.treatmentPlanItemId,
+                name: item.name,
+                category: item.category,
+                toothNumber: item.toothNumber,
+                quantity: item.quantity,
+                unitPrice: item.unitPrice,
+                discount: item.discount,
+                gstRate: item.gstRate,
+                taxableAmount: item.taxableAmount,
+                taxAmount: item.taxAmount,
+                totalAmount: item.totalAmount,
+              })),
+            });
+            const mergedDesc = mergedComputed.map((i) => i.name).join(', ');
+            return tx.invoice.update({
+              where: { id: openDraft.id },
+              data: {
+                description: mergedDesc,
+                subtotal: mergedTotals.subtotal,
+                discountTotal: mergedTotals.discountTotal,
+                taxTotal: mergedTotals.taxTotal,
+                totalAmount: mergedTotals.totalAmount,
+                balance: this.calc.round2(
+                  Math.max(0, mergedTotals.totalAmount - Number(openDraft.paidAmount || 0)),
+                ),
+              },
+              include: {
+                items: true,
+                payments: true,
+                patient: {
+                  select: { id: true, patientCode: true, firstName: true, lastName: true, mobile: true },
+                },
+              },
+            });
+          }
+        }
+      }
 
       await this.validateLineItemReferences(clinicId, computedItems, tx);
       await this.reserveTreatmentItems(tx, clinicId, computedItems);
 
       const draftNumber = await this.allocateDraftNumber(tx, clinicId);
 
-      const description =
-        dto.description ||
-        (computedItems.length > 0
-          ? computedItems.map((i) => i.name).join(', ')
-          : 'Draft Invoice');
+      const description = candidateDescription;
 
       try {
         const invoice = await tx.invoice.create({
           data: {
             clinicId,
-            ...(dto.creationKey ? { creationKey: dto.creationKey, creationFingerprint: fingerprint } : {}),
             invoiceNumber: draftNumber,
             patientId: patient.id,
             appointmentId: dto.appointmentId,
             treatmentPlanId: dto.treatmentPlanId,
+            creationKey: creationKey || null,
+            creationFingerprint,
             description,
             notes: dto.notes,
             internalNotes: dto.internalNotes,
@@ -578,31 +877,129 @@ export class BillingService {
       throw new BadRequestException('At least one line item is required to issue an invoice.');
     }
 
+    await this.validateInvoiceLinks(this.prisma, clinicId, patient.id, dto.appointmentId, dto.treatmentPlanId);
+    const matchedApptId = dto.appointmentId || undefined;
+    const creationKey = dto.creationKey?.trim() || undefined;
+    const apptNoteMatch = dto.notes?.match(/Appointment:\s*([A-Za-z0-9_-]+)/i);
+    const notesApptId = apptNoteMatch ? apptNoteMatch[1] : null;
+
     const computedItems = dto.items.map((i) => this.calc.computeLineItem(i));
     const totals = this.calc.computeInvoiceTotals(computedItems);
+    const creationFingerprint = this.buildInvoiceCreationFingerprint(
+      'ISSUED',
+      patient.id,
+      dto,
+      computedItems,
+    );
 
-    const fingerprint = this.creationFingerprint(dto, patient.id, 'ISSUED');
+    if (creationKey) {
+      const keyedExisting = await this.findByCreationKeyOrThrowMismatch(
+        this.prisma,
+        clinicId,
+        creationKey,
+        creationFingerprint,
+      );
+      if (keyedExisting) {
+        return keyedExisting;
+      }
+    }
+
+    // Deduplicate identical retries for the same appointment, while issuing new invoices for distinct second procedures
+    const existingSameItems = await this.findMatchingAppointmentInvoice(
+      this.prisma,
+      clinicId,
+      patient.id,
+      matchedApptId,
+      notesApptId,
+      computedItems,
+    );
+    if (existingSameItems) {
+      return existingSameItems;
+    }
+
+    const candidateDescription =
+      dto.description || computedItems.map((i) => i.name).join(', ');
+
+    // Backend idempotency 3: Legacy untagged fallback only (never conflates distinct visits or keyed requests)
+    if (!matchedApptId && !notesApptId && !creationKey) {
+      const recentWindow = new Date(Date.now() - 15 * 60 * 1000);
+      const recentMatch = await this.prisma.invoice.findFirst({
+        where: {
+          clinicId,
+          patientId: patient.id,
+          appointmentId: null,
+          creationKey: null,
+          status: { not: 'VOID' },
+          createdAt: { gte: recentWindow },
+          description: candidateDescription,
+        },
+        include: {
+          items: true,
+          payments: true,
+          patient: true,
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (recentMatch) {
+        return recentMatch;
+      }
+    }
+
     return this.prisma.$transaction(async (tx) => {
-      const existing = await this.existingCreation(tx, clinicId, patient.id, dto, fingerprint);
-      if (existing) return existing;
+      if (creationKey) {
+        await this.lockInvoiceCreationScope(tx, clinicId, 'key', creationKey);
+        const keyedExisting = await this.findByCreationKeyOrThrowMismatch(
+          tx,
+          clinicId,
+          creationKey,
+          creationFingerprint,
+        );
+        if (keyedExisting) {
+          return keyedExisting;
+        }
+      }
+
+      // In-transaction concurrency check (scoped to matching procedure line items)
+      if (matchedApptId) {
+        await this.lockInvoiceCreationScope(tx, clinicId, 'appt', matchedApptId);
+        const txSameItems = await this.findMatchingAppointmentInvoice(
+          tx,
+          clinicId,
+          patient.id,
+          matchedApptId,
+          notesApptId,
+          computedItems,
+        );
+        if (txSameItems) return txSameItems;
+      } else if (notesApptId) {
+        const txSameNote = await this.findMatchingAppointmentInvoice(
+          tx,
+          clinicId,
+          patient.id,
+          undefined,
+          notesApptId,
+          computedItems,
+        );
+        if (txSameNote) return txSameNote;
+      }
 
       await this.validateLineItemReferences(clinicId, computedItems, tx);
       await this.reserveTreatmentItems(tx, clinicId, computedItems);
 
       const invoiceNumber = await this.allocateInvoiceNumber(tx, clinicId);
-      const description =
-        dto.description || computedItems.map((i) => i.name).join(', ');
+      const description = candidateDescription;
 
       let initialInvoice;
       try {
         initialInvoice = await tx.invoice.create({
           data: {
             clinicId,
-            ...(dto.creationKey ? { creationKey: dto.creationKey, creationFingerprint: fingerprint } : {}),
             invoiceNumber,
             patientId: patient.id,
-            appointmentId: dto.appointmentId,
+            appointmentId: matchedApptId || dto.appointmentId,
             treatmentPlanId: dto.treatmentPlanId,
+            creationKey: creationKey || null,
+            creationFingerprint,
             description,
             notes: dto.notes,
             internalNotes: dto.internalNotes,
@@ -964,6 +1361,40 @@ export class BillingService {
   // 2. PAYMENT MANAGEMENT & REFUNDS
   // ==========================================
 
+  private async assertMatchingPaymentIdempotency(
+    client: Prisma.TransactionClient | PrismaService,
+    clinicId: string,
+    existing: any,
+    requestedInvoiceRef: string,
+    payAmount: number,
+    mode: PaymentMode,
+  ) {
+    let matchesInvoice =
+      existing.invoiceId === requestedInvoiceRef ||
+      existing.invoice?.invoiceNumber === requestedInvoiceRef;
+
+    if (!matchesInvoice) {
+      const targetInvoice = await client.invoice.findFirst({
+        where: {
+          clinicId,
+          OR: [{ id: requestedInvoiceRef }, { invoiceNumber: requestedInvoiceRef }],
+        },
+        select: { id: true },
+      });
+      matchesInvoice = Boolean(targetInvoice && existing.invoiceId === targetInvoice.id);
+    }
+
+    const matchesAmount = this.calc.round2(Number(existing.amount)) === payAmount;
+    const matchesMode = existing.mode === mode;
+
+    if (!matchesInvoice || !matchesAmount || !matchesMode) {
+      throw new ConflictException(
+        'Payment idempotencyKey was already used for a different invoice, amount, or mode.',
+      );
+    }
+    return existing;
+  }
+
   /**
    * Record a payment against an invoice with row-level locking and idempotency protection.
    */
@@ -973,13 +1404,20 @@ export class BillingService {
     invoiceId: string,
     dto: RecordPaymentDto,
   ) {
-    // 1. Check idempotency key if supplied
-    if (dto.idempotencyKey) {
+    const payAmount = this.calc.round2(dto.amount);
+    if (payAmount <= 0) {
+      throw new BadRequestException('Payment amount must be greater than zero');
+    }
+
+    const idemKey = dto.idempotencyKey?.trim() || undefined;
+
+    // 1. Check idempotency key with canonical (invoiceId, amount, mode) binding
+    if (idemKey) {
       const existing = await this.prisma.invoicePayment.findUnique({
         where: {
           clinicId_idempotencyKey: {
             clinicId,
-            idempotencyKey: dto.idempotencyKey,
+            idempotencyKey: idemKey,
           },
         },
         include: {
@@ -987,16 +1425,43 @@ export class BillingService {
         },
       });
       if (existing) {
-        return existing;
+        return this.assertMatchingPaymentIdempotency(
+          this.prisma,
+          clinicId,
+          existing,
+          invoiceId,
+          payAmount,
+          dto.mode,
+        );
       }
     }
 
-    const payAmount = this.calc.round2(dto.amount);
-    if (payAmount <= 0) {
-      throw new BadRequestException('Payment amount must be greater than zero');
-    }
-
     return this.prisma.$transaction(async (tx) => {
+      if (idemKey) {
+        await this.lockInvoiceCreationScope(tx, clinicId, 'pay', idemKey);
+        const txExisting = await tx.invoicePayment.findUnique({
+          where: {
+            clinicId_idempotencyKey: {
+              clinicId,
+              idempotencyKey: idemKey,
+            },
+          },
+          include: {
+            invoice: true,
+          },
+        });
+        if (txExisting) {
+          return this.assertMatchingPaymentIdempotency(
+            tx,
+            clinicId,
+            txExisting,
+            invoiceId,
+            payAmount,
+            dto.mode,
+          );
+        }
+      }
+
       // Row-level lock the invoice to prevent concurrent overpayments
       const lockedInvoices = await tx.$queryRaw<
         {
@@ -1043,7 +1508,7 @@ export class BillingService {
           mode: dto.mode,
           reference: dto.reference,
           notes: dto.notes,
-          idempotencyKey: dto.idempotencyKey,
+          idempotencyKey: idemKey,
           receivedById: user.id,
           receivedAt: dto.receivedAt ? new Date(dto.receivedAt) : new Date(),
         },
@@ -1108,7 +1573,7 @@ export class BillingService {
 
       if (refundAmount > Number(original.amount)) {
         throw new BadRequestException(
-          `Refund amount ₹${refundAmount} exceeds original payment amount ₹${original.amount}.`,
+          `Refund amount ₹${refundAmount} exceeds original payment amount ₹${Number(original.amount)}.`,
         );
       }
 

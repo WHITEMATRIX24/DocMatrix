@@ -33,8 +33,12 @@ export class SubscriptionsController {
     // If not platform admin, enforce that clinicId must match the user's clinic:
     const targetClinicId = user.isPlatformAdmin ? dto.clinicId : user.clinicId!;
     return this.subscriptionsService.assignSubscription({
-      ...dto,
       clinicId: targetClinicId,
+      planId: dto.planId,
+      billingInterval: dto.billingInterval,
+      lockedPrice: dto.lockedPrice,
+      isTrial: dto.isTrial,
+      trialDays: dto.trialDays,
     }, user);
   }
 

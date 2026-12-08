@@ -23,7 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiClient } from '@/services/apiClient';
-import { DentalSpatialRoom } from './PlatformAdminPage';
+import { DentalSpatialRoom } from './DentalSpatialRoom';
 
 interface Clinic {
   id: string;

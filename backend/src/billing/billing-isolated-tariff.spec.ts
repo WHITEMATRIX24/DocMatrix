@@ -3,7 +3,7 @@ import { BillingService } from './billing.service.js';
 import { BillingCalculationService } from './billing-calculation.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { InvoiceStatus, PaymentMode, Prisma } from '@prisma/client';
+import { InvoiceStatus, Prisma } from '@prisma/client';
 import { NotFoundException, BadRequestException } from '@nestjs/common';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
 

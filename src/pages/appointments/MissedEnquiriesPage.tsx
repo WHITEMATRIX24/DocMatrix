@@ -32,6 +32,8 @@ export const MissedEnquiriesPage: React.FC = () => {
   const [formEmail, setFormEmail] = useState('')
   const [formRequest, setFormRequest] = useState('')
   const [formNotes, setFormNotes] = useState('')
+  const [formError, setFormError] = useState('')
+  const [saving, setSaving] = useState(false)
 
   // Active leads waiting for response
   const activeEnquiries = useMemo(() => {
@@ -55,25 +57,33 @@ export const MissedEnquiriesPage: React.FC = () => {
     dismissEnquiry(id)
   }
 
-  const handleCreateEnquiry = (e: React.FormEvent) => {
+  const handleCreateEnquiry = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!formName.trim() || !formRequest.trim()) return
+    if (!formName.trim() || !formRequest.trim() || saving) return
 
-    addEnquiry({
-      name: formName.trim(),
-      phone: formPhone.trim() || undefined,
-      email: formEmail.trim() || undefined,
-      request: formRequest.trim(),
-      notes: formNotes.trim() || undefined,
-      status: 'PENDING',
-    })
+    setFormError('')
+    setSaving(true)
+    try {
+      await addEnquiry({
+        name: formName.trim(),
+        phone: formPhone.trim() || undefined,
+        email: formEmail.trim() || undefined,
+        request: formRequest.trim(),
+        notes: formNotes.trim() || undefined,
+        status: 'PENDING',
+      })
 
-    setFormName('')
-    setFormPhone('')
-    setFormEmail('')
-    setFormRequest('')
-    setFormNotes('')
-    setModalOpen(false)
+      setFormName('')
+      setFormPhone('')
+      setFormEmail('')
+      setFormRequest('')
+      setFormNotes('')
+      setModalOpen(false)
+    } catch (err: any) {
+      setFormError(err?.message || 'Unable to save enquiry. Please verify the details and try again.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -316,10 +326,20 @@ export const MissedEnquiriesPage: React.FC = () => {
                 />
               </div>
 
+              {formError && (
+                <p role="alert" style={{ margin: 0, padding: '8px 10px', borderRadius: '6px', background: '#fef2f2', color: '#b91c1c', fontSize: '12px', border: '1px solid #fecaca' }}>
+                  {formError}
+                </p>
+              )}
+
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '8px' }}>
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  disabled={saving}
+                  onClick={() => {
+                    setFormError('')
+                    setModalOpen(false)
+                  }}
                   style={{
                     padding: '7px 14px',
                     borderRadius: '6px',
@@ -333,6 +353,7 @@ export const MissedEnquiriesPage: React.FC = () => {
                 </button>
                 <button
                   type="submit"
+                  disabled={saving}
                   style={{
                     padding: '7px 14px',
                     borderRadius: '6px',
@@ -341,10 +362,10 @@ export const MissedEnquiriesPage: React.FC = () => {
                     color: '#ffffff',
                     fontSize: '12px',
                     fontWeight: 600,
-                    cursor: 'pointer',
+                    cursor: saving ? 'wait' : 'pointer',
                   }}
                 >
-                  Save Enquiry
+                  {saving ? 'Saving…' : 'Save Enquiry'}
                 </button>
               </div>
             </form>

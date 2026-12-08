@@ -166,7 +166,6 @@ export default function StaffPortal({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   // Phones show sub-pages as a tap-to-open list inside the drawer
   const [mobileOpenArea, setMobileOpenArea] = useState(null)
-  const [lang, setLang] = useState('en')
   const [roleDropdownOpen, setRoleDropdownOpen] = useState(false)
   const [notificationsOpen, setNotificationsOpen] = useState(false)
   const [headerSearch, setHeaderSearch] = useState('')
@@ -613,14 +612,6 @@ export default function StaffPortal({
 
             <ThemeToggle />
 
-            <button
-              className="dmx-icon-btn dmx-lang-btn"
-              onClick={() => setLang(lang === 'en' ? 'ml' : 'en')}
-              aria-label="Switch language"
-            >
-              {lang === 'en' ? 'EN' : 'മ'}
-            </button>
-
             <div className="dmx-popover-anchor">
               <button
                 onClick={() => setNotificationsOpen(!notificationsOpen)}
@@ -792,7 +783,7 @@ export default function StaffPortal({
               <div className="dmx-forbidden-roles">Allowed roles: {activeFeature?.roles?.join(', ')}</div>
               <div className="dmx-forbidden-actions">
                 <button onClick={() => navigateTo('/dashboard')} className="dmx-btn dmx-btn-primary">Return to dashboard</button>
-                <button onClick={() => handleRoleSelect(DEMO_STAFF_ROLES[1])} className="dmx-btn dmx-btn-ghost">Switch to Org Admin</button>
+                <button onClick={() => handleRoleSelect(DEMO_STAFF_ROLES[0])} className="dmx-btn dmx-btn-ghost">Switch to Org Admin</button>
               </div>
             </div>
           ) : isDashboard ? (

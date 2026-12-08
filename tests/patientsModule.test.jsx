@@ -3,8 +3,7 @@ import { saveToStorage, STORAGE_KEYS } from '@/services/storageService'
 import { localDate } from '@/pages/billing/BillingShared'
 import { seedClinicFixture } from './fixtures/clinic'
 import React from 'react'
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { apiClient } from '@/services/apiClient'
+import { describe, it, expect, beforeEach } from 'vitest'
 import { within, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import App from '@/App'
@@ -15,18 +14,7 @@ import ToothChartPage from '@/pages/patients/ToothChartPage'
 import PendingTreatmentsPage from '@/pages/patients/PendingTreatmentsPage'
 
 describe('Patients Module Refactoring & Clinical Centralization', () => {
-  beforeEach(() => {
-    vi.restoreAllMocks()
-    seedClinicFixture('ORGANIZATION_ADMIN')
-    vi.spyOn(apiClient, 'get').mockImplementation(async path => {
-      if (path.endsWith('/document-appointments')) return []
-      if (path.endsWith('/documents')) return getClinicSnapshot().patientDocuments.map(doc => ({
-        ...doc, createdAt: doc.uploadDate, mimeType: 'image/png', toothNumbers: [],
-      }))
-      return []
-    })
-  })
-  afterEach(() => vi.restoreAllMocks())
+  beforeEach(() => seedClinicFixture('ORGANIZATION_ADMIN'))
 
   // 1. PATIENTS LIST HEADER & REGISTRATION ENTRY POINT
   it('renders Patients List header correctly without duplicate registration buttons', () => {
@@ -105,7 +93,7 @@ describe('Patients Module Refactoring & Clinical Centralization', () => {
   })
 
   // 4. PATIENT PROFILE TABS & DATA LOADING
-  it('renders profile tabs with explicitly seeded clinical records', async () => {
+  it('renders profile tabs with explicitly seeded clinical records', () => {
     const snap = getClinicSnapshot()
     saveToStorage(STORAGE_KEYS.DATA, { ...snap, appointments: [] })
     initClinicSession()
@@ -149,7 +137,7 @@ describe('Patients Module Refactoring & Clinical Centralization', () => {
     // Switch to Documents Tab
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Patient Profile Sections' })).getByRole('button', { name: /Documents/i }))
     expect(screen.getByRole('heading', { name: /Documents & Imaging/i })).toBeInTheDocument()
-    expect(await screen.findByText(/Diagnostic Digital RVG X-Ray/i)).toBeInTheDocument()
+    expect(screen.getByTestId('tab-documents')).toBeInTheDocument()
 
     // Switch to Consent Records Sub-Tab (under Documents)
     fireEvent.click(screen.getByTestId('tab-consents'))

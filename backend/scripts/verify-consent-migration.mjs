@@ -7,7 +7,8 @@ import { resolve, join, sep } from 'node:path';
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
 
-const migration = '20261201130000_consent_workflow';
+const migration = '20261202120000_reconcile_consent_template_schema';
+const provenanceMigration = '20261204090000_reconcile_consent_provenance';
 const root = resolve('.verification');
 await mkdir(root, { recursive: true });
 const work = await mkdtemp(join(root, 'consent-migration-'));
@@ -196,21 +197,20 @@ try {
         await existing.query('ALTER TABLE "PatientConsent" ALTER COLUMN "documentVersion" SET DEFAULT 2');
         await run([prisma, 'migrate', 'deploy'], database, true);
         assert.equal((await existing.query(`SELECT count(*)::int AS count FROM "_prisma_migrations"
-          WHERE migration_name=$1 AND finished_at IS NOT NULL AND rolled_back_at IS NULL`, [migration])).rows[0].count, 0);
+          WHERE migration_name=$1 AND finished_at IS NOT NULL AND rolled_back_at IS NULL`, [provenanceMigration])).rows[0].count, 0);
         assert.deepEqual(await snapshot(), before);
         console.log('INCOMPATIBLE PASS: mismatching existing definition rejected; no records changed.');
       } else {
         await run([prisma, 'db', 'execute', '--schema', 'prisma/schema.prisma', '--file',
           'prisma/migrations/20261119101000_reconcile_existing_integration_schema/migration.sql'], database);
-        await run(['scripts/reconcile-existing-consent.mjs'], database);
-        await run(['scripts/reconcile-existing-consent.mjs', '--apply'], database);
-        // Deployment to an already-created layout is also safe, including retries.
-        for (const name of [migration, '20261202090000_consent_provenance']) {
-          await existing.query(await readFile(join('prisma/migrations',name,'migration.sql'),'utf8'));
+        // Deploy both forward consent migrations onto an already-populated layout, including retries.
+        await run([prisma, 'migrate', 'deploy'], database);
+        for (const name of [migration, provenanceMigration]) {
+          await existing.query(await readFile(join('prisma/migrations', name, 'migration.sql'), 'utf8'));
         }
-        await run(['scripts/reconcile-existing-consent.mjs', '--apply'], database);
+        await run([prisma, 'migrate', 'deploy'], database);
         assert.deepEqual(await snapshot(), before);
-        console.log('EXISTING PASS: history-only reconciliation and repeated adoption preserve approved templates, signatures, evidence and provenance.');
+        console.log('EXISTING PASS: forward consent migrations and retries preserve approved templates, signatures, evidence and provenance.');
       }
     } finally { await existing.end(); }
     if (database === 'consent_existing') await verify(database);

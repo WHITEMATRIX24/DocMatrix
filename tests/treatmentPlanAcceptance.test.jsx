@@ -17,6 +17,7 @@ vi.mock('@/services/clinicStore', () => ({
   ] }),
   isDemoSession: () => false,
   recordTreatmentPlanAcceptance: vi.fn(), recordTreatmentPlanRejection: vi.fn(), updateTreatmentPlanItemStatus: vi.fn(),
+  updateTreatmentPlanStatus: vi.fn(), upsertPatientConsentRecord: vi.fn(), mapRemoteConsent: vi.fn((c) => c), hasAuthToken: () => false,
 }));
 vi.mock('@/services/authService', () => ({ getCurrentUser: () => ({ role: 'DOCTOR' }) }));
 vi.mock('@/components/clinical/TreatmentPlanWorkflow', () => ({ TreatmentPlanContext: () => null, TreatmentPlanWorkflow: () => null }));

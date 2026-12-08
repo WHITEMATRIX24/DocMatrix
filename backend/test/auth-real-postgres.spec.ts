@@ -6,7 +6,7 @@ import { UnauthorizedException, ForbiddenException } from '@nestjs/common';
 import { SessionService } from '../src/auth/session.service.js';
 import { AuthService } from '../src/auth/auth.service.js';
 import { JwtStrategy, JwtPayload } from '../src/auth/jwt.strategy.js';
-import { getJwtSecret, JWT_ALGORITHM, REFRESH_COOKIE_NAME, extractCookie } from '../src/common/config/jwt.config.js';
+import { getJwtSecret, JWT_ALGORITHM, REFRESH_COOKIE_NAME } from '../src/common/config/jwt.config.js';
 import { AuthController } from '../src/auth/auth.controller.js';
 
 const testDbUrl = process.env.BATCH1_DATABASE_URL;
@@ -125,7 +125,7 @@ describe.skipIf(!testDbUrl)('DocMatrix Phase 3 — Real PostgreSQL Database Auth
     const token1Hash = SessionService.hashToken(token1);
 
     // Rotate token
-    const { session: updatedSession, newRefreshToken: token2 } =
+    const { session: _updatedSession, newRefreshToken: token2 } =
       await sessionService.rotateRefreshToken(token1);
 
     expect(token2).toBeDefined();

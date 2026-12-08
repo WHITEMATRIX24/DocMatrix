@@ -707,6 +707,12 @@ export const ItemsPage: React.FC = () => {
         </p>
       </div>
 
+      {inventory.syncError && (
+        <div role="alert" style={{ marginBottom: '14px', padding: '10px 14px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '13px' }}>
+          {inventory.syncError}
+        </div>
+      )}
+
       {/* Navigation Tabs */}
       <div className="ai-tabs ai-tabs-full">
         <button

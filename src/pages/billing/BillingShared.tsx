@@ -7,6 +7,7 @@ import {
   Banknote,
   CreditCard,
   FileText,
+  Landmark,
   Printer,
   RotateCcw,
   Smartphone,
@@ -49,7 +50,55 @@ export const PAYMENT_MODES: { id: PaymentMode; icon: React.ComponentType<{ size?
   { id: 'Cash', icon: Banknote },
   { id: 'Card', icon: CreditCard },
   { id: 'UPI', icon: Smartphone },
+  { id: 'Net Banking', icon: Landmark },
+  { id: 'Cheque', icon: FileText },
 ]
+
+export const normalizePaymentModeLabel = (mode?: string): string => {
+  const trimmed = (mode || '').trim()
+  switch (trimmed.toUpperCase().replace(/[\s-]+/g, '_')) {
+    case 'CASH':
+      return 'Cash'
+    case 'CARD':
+      return 'Card'
+    case 'UPI':
+      return 'UPI'
+    case 'NET_BANKING':
+      return 'Net Banking'
+    case 'CHEQUE':
+      return 'Cheque'
+    default:
+      return trimmed || 'Other'
+  }
+}
+
+export const getPaymentModeIcon = (mode?: string): React.ComponentType<{ size?: number }> => {
+  const label = normalizePaymentModeLabel(mode)
+  return PAYMENT_MODES.find((m) => m.id === label)?.icon || Banknote
+}
+
+export const summarizePaymentsByMode = (
+  payments: Array<{ mode?: string; amount: number }>,
+): {
+  byMode: Record<string, { amount: number; count: number }>
+  extraModes: string[]
+} => {
+  const byMode: Record<string, { amount: number; count: number }> = {}
+  for (const { id } of PAYMENT_MODES) {
+    byMode[id] = { amount: 0, count: 0 }
+  }
+  const extraModes: string[] = []
+  for (const p of payments) {
+    const key = normalizePaymentModeLabel(p.mode)
+    if (!byMode[key]) {
+      byMode[key] = { amount: 0, count: 0 }
+      extraModes.push(key)
+    }
+    byMode[key].amount += p.amount
+    if (p.amount > 0) byMode[key].count += 1
+  }
+  return { byMode, extraModes }
+}
 
 export const inr = (value: number) =>
   `₹${(Math.round(value * 100) / 100).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
@@ -365,8 +414,8 @@ export const PaymentDialog: React.FC<{
 
         {mode !== 'Cash' && (
           <label className="bill-field">
-            {mode === 'UPI' ? 'UPI transaction ID' : 'Card reference'} <span className="bill-optional">optional</span>
-            <input value={reference} onChange={(e) => setReference(e.target.value)} placeholder={mode === 'UPI' ? 'e.g. 4482 1093 2210' : 'Last 4 digits / approval code'} disabled={isSubmitting} />
+            {mode === 'UPI' ? 'UPI transaction ID' : mode === 'Net Banking' ? 'Transaction / UTR reference' : mode === 'Cheque' ? 'Cheque number' : 'Card reference'} <span className="bill-optional">optional</span>
+            <input value={reference} onChange={(e) => setReference(e.target.value)} placeholder={mode === 'UPI' ? 'e.g. 4482 1093 2210' : mode === 'Net Banking' ? 'e.g. NEFT/IMPS UTR' : mode === 'Cheque' ? 'e.g. 6-digit cheque no.' : 'Last 4 digits / approval code'} disabled={isSubmitting} />
           </label>
         )}
 
@@ -1074,8 +1123,7 @@ export const InvoiceDrawer: React.FC<{
                                 (other.amount < 0 || other.type === 'REFUND') &&
                                 other.reference?.includes(p.id.slice(0, 8))
                             )
-                          const ModeIcon =
-                            p.mode === 'Card' ? CreditCard : p.mode === 'UPI' ? Smartphone : Banknote
+                          const ModeIcon = getPaymentModeIcon(p.mode)
                           const payState = isRefund ? 'refund' : alreadyRefunded ? 'refunded' : 'received'
                           return (
                             <tr key={p.id} className={isRefund ? 'is-refund' : undefined}>

@@ -22,7 +22,6 @@ export default function Signup({ onLoginSuccess }) {
     mobile: '',
     email: '',
     practiceType: 'Solo',
-    preferredMode: 'Online',
     password: ''
   })
   const [agreeTerms, setAgreeTerms] = useState(false)
@@ -197,25 +196,6 @@ export default function Signup({ onLoginSuccess }) {
               {renderTextField('mobile', 'Mobile', 'tel', 'tel')}
               {renderTextField('email', 'Email', 'email', 'email')}
               {renderSelectField('practiceType', 'Type of practice', ['Solo', 'Group practice', 'Hospital', 'Dental chain', 'Other'])}
-
-              <fieldset className="signup-mode-field">
-                <legend className="signup-field-label">Preferred mode<span aria-hidden="true">*</span></legend>
-                <div className="signup-mode-options">
-                  {['Online', 'Offline'].map((mode) => (
-                    <label key={mode} className="signup-mode-option">
-                      <input
-                        type="radio"
-                        name="preferredMode"
-                        value={mode}
-                        checked={form.preferredMode === mode}
-                        onChange={() => updateField('preferredMode', mode)}
-                        disabled={loading}
-                      />
-                      <span>{mode}</span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
             </div>
             {/* Password */}
             <div className="input-field-group">

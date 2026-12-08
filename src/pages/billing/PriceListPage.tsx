@@ -25,6 +25,8 @@ export const PriceListPage: React.FC = () => {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [toggleError, setToggleError] = useState<string | null>(null)
+  const [togglingId, setTogglingId] = useState<string | null>(null)
   const categories = useMemo(() => [...new Set(services.map((s) => s.category))].sort(), [services])
 
   const currentUser = getCurrentUser()
@@ -62,6 +64,19 @@ export const PriceListPage: React.FC = () => {
       setError(err?.message || 'Failed to save service tariff.')
     } finally {
       setIsSubmitting(false)
+    }
+  }
+
+  const handleToggleActive = async (id: string) => {
+    if (togglingId) return
+    setTogglingId(id)
+    setToggleError(null)
+    try {
+      await toggleServiceActive(id)
+    } catch (err: any) {
+      setToggleError(err?.message || 'Failed to update service availability.')
+    } finally {
+      setTogglingId(null)
     }
   }
 
@@ -113,6 +128,12 @@ export const PriceListPage: React.FC = () => {
         </form>
       )}
 
+      {toggleError && (
+        <p className="bill-error" role="alert" style={{ marginBottom: '12px' }}>
+          {toggleError}
+        </p>
+      )}
+
       {grouped.map(([category, list]) => (
         <section key={category} className="bill-card bill-price-group">
           <h2 className="bill-section-title">{category} <span className="bill-count">{list.length}</span></h2>
@@ -136,7 +157,7 @@ export const PriceListPage: React.FC = () => {
                     <span className="bill-price-actions">
                       <button className="bill-icon-btn" onClick={() => setDraft(toDraft(s))} aria-label={`Edit ${s.name}`}><Pencil size={14} /></button>
                       <label className="bill-switch" title={s.active ? 'Shown when billing' : 'Hidden from billing'}>
-                        <input type="checkbox" checked={s.active} onChange={() => toggleServiceActive(s.id)} aria-label={`${s.name} available for billing`} />
+                        <input type="checkbox" checked={s.active} disabled={togglingId === s.id} onChange={() => handleToggleActive(s.id)} aria-label={`${s.name} available for billing`} />
                         <span />
                       </label>
                     </span>

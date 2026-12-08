@@ -1,8 +1,8 @@
 import { createTestPdf } from '../../test/fixtures/pdf.js';
+import { PDFDocument, PDFName } from 'pdf-lib';
+import { deflateSync } from 'node:zlib';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { StorageService, MAX_FILE_SIZE_BYTES } from './storage.service.js';
-import { S3StorageProvider } from './s3-storage.provider.js';
-import { LocalStorageProvider } from './local-storage.provider.js';
 import { BadRequestException } from '@nestjs/common';
 
 describe('StorageService', () => {
@@ -205,6 +205,65 @@ describe('StorageService', () => {
       expect(mockS3Provider.delete).toHaveBeenCalledWith(
         'clinics/c1/patients/p1/scan.dcm',
       );
+    });
+
+    it('rejects compressed FlateDecode XFA, compressed JS, hex-escaped action names, and embedded filespecs in PDFs', async () => {
+      const basePdfBytes = await createTestPdf();
+
+      // 1. Compressed /FlateDecode stream smuggled with XFA XML
+      const xfaDoc = await PDFDocument.load(basePdfBytes);
+      const compressedXfa = xfaDoc.context.flateStream(
+        Buffer.from('<xdp:xdp xmlns:xfa="http://www.xfa.org/schema/xfa-template/3.0/"><template/></xdp:xdp>'),
+      );
+      const xfaRef = xfaDoc.context.register(compressedXfa);
+      xfaDoc.catalog.set(PDFName.of('CustomPayload'), xfaRef);
+      const xfaBuf = Buffer.from(await xfaDoc.save({ useObjectStreams: false }));
+      await expect(
+        storageService.validateFile(xfaBuf, 'xfa-compressed.pdf', 'application/pdf'),
+      ).rejects.toThrow(BadRequestException);
+
+      // 2. Compressed /FlateDecode stream containing Acrobat JS API call
+      const jsStreamDoc = await PDFDocument.load(basePdfBytes);
+      const compressedJs = jsStreamDoc.context.stream(
+        deflateSync(Buffer.from('app.alert("xss");')),
+        { Filter: PDFName.of('FlateDecode') },
+      );
+      const jsRef = jsStreamDoc.context.register(compressedJs);
+      jsStreamDoc.catalog.set(PDFName.of('PageMeta'), jsRef);
+      const jsBuf = Buffer.from(await jsStreamDoc.save({ useObjectStreams: false }));
+      await expect(
+        storageService.validateFile(jsBuf, 'js-compressed.pdf', 'application/pdf'),
+      ).rejects.toThrow(BadRequestException);
+
+      // 3. Embedded Filespec / EF payload
+      const efDoc = await PDFDocument.load(basePdfBytes);
+      const attachedStream = efDoc.context.flateStream(Buffer.from('payload'));
+      const efDict = efDoc.context.obj({
+        Type: PDFName.of('Filespec'),
+        EF: efDoc.context.obj({ F: efDoc.context.register(attachedStream) }),
+      });
+      efDoc.catalog.set(PDFName.of('Attachment'), efDoc.context.register(efDict));
+      const efBuf = Buffer.from(await efDoc.save({ useObjectStreams: false }));
+      await expect(
+        storageService.validateFile(efBuf, 'embedded.pdf', 'application/pdf'),
+      ).rejects.toThrow(BadRequestException);
+
+      // 4. PDF hex-escaped active name (#58FA -> XFA, #4A#53 -> JS)
+      const escapedPdf = Buffer.from(
+        basePdfBytes
+          .toString('latin1')
+          .replace('/Type /Catalog', '/Type /Catalog /#58FA null'),
+        'latin1',
+      );
+      await expect(
+        storageService.validateFile(escapedPdf, 'escaped.pdf', 'application/pdf'),
+      ).rejects.toThrow(BadRequestException);
+
+      // 5. Valid PDF compressed with ObjectStreams still passes
+      const cleanObjStmDoc = await PDFDocument.load(basePdfBytes);
+      const cleanBuf = Buffer.from(await cleanObjStmDoc.save({ useObjectStreams: true }));
+      const cleanRes = await storageService.validateFile(cleanBuf, 'clean-objstm.pdf', 'application/pdf');
+      expect(cleanRes.mimeType).toBe('application/pdf');
     });
   });
 });

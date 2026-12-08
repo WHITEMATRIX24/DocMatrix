@@ -5,10 +5,12 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
 import { DentalReportType } from './dto/dental-report.dto.js';
+import { StorageService } from '../storage/storage.service.js';
 
 describe('DentalReportsService', () => {
   let service: DentalReportsService;
   let prisma: any;
+  let storageService: any;
 
   const mockClinicId = 'clinic-alpha-101';
 
@@ -238,12 +240,27 @@ describe('DentalReportsService', () => {
       },
     };
 
+    storageService = {
+      uploadPatientDocument: vi.fn().mockImplementation(async (params: any) => ({
+        fileKey: `clinics/${params.clinicId}/patients/${params.patientId}/dental-report/saved.pdf`,
+        fileName: params.originalFilename,
+        fileSize: `${Math.max(1, Math.round(params.buffer.length / 1024))} KB`,
+        mimeType: 'application/pdf',
+        provider: 'local',
+      })),
+      deleteDocument: vi.fn().mockResolvedValue(undefined),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         DentalReportsService,
         {
           provide: PrismaService,
           useValue: prisma,
+        },
+        {
+          provide: StorageService,
+          useValue: storageService,
         },
       ],
     }).compile();
@@ -416,6 +433,72 @@ describe('DentalReportsService', () => {
       expect(savedReports.length).toBe(1);
       expect(savedReports[0].title).toContain('Rahul Sharma');
       expect(savedReports[0].reportType).toBe('CONSULTATION');
+    });
+
+    it('A09: never fabricates normal examination findings or NKDA when clinical note or alert fields are null', async () => {
+      prisma.patient.findFirst.mockResolvedValue({
+        ...mockPatientRecord,
+        medicalSafetyAlerts: null,
+        clinicalNotes: [
+          {
+            id: 'note-sparse-1',
+            consultationDate: new Date('2026-11-25T10:00:00Z'),
+            chiefComplaint: 'Sensitivity on upper molar',
+            primaryDiagnosis: 'Enamel attrition',
+            extraoralFindings: null,
+            intraoralFindings: null,
+            periodontalFindings: null,
+            examinationNotes: null,
+            diagnosisNotes: null,
+            treatmentPerformed: null,
+            treatmentDescription: null,
+            materialsUsed: null,
+            treatmentOutcome: null,
+            followUpInstructions: null,
+            patientAdvice: null,
+            painSeverity: null,
+          },
+        ],
+      });
+
+      const consultReport = await service.generateDentalReport(mockClinicId, mockDoctorUser, {
+        patientId: 'pt-1001',
+        reportType: DentalReportType.CONSULTATION,
+      });
+
+      const examSec = consultReport.sections.find((s) => s.id === 'clinical_examination');
+      expect(examSec?.content).toContain('Not recorded');
+      expect(examSec?.content).not.toMatch(/Within normal limits|healthy and moist|no acute bleeding|Complete dental arch evaluated/i);
+
+      const txSec = consultReport.sections.find((s) => s.id === 'treatment_performed');
+      expect(txSec?.content).not.toMatch(/completed uneventfully|tolerated treatment well/i);
+
+      const summaryReport = await service.generateDentalReport(mockClinicId, mockDoctorUser, {
+        patientId: 'pt-1001',
+        reportType: DentalReportType.CLINICAL_SUMMARY,
+      });
+      const alertSec = summaryReport.sections.find((s) => s.id === 'medical_alerts');
+      expect(alertSec?.content).toContain('Allergies: Not recorded');
+      expect(alertSec?.content).toContain('Systemic Medical History: Not recorded');
+      expect(alertSec?.content).not.toMatch(/No known drug allergies|No contraindicative systemic conditions/i);
+    });
+
+    it('A10: persists a valid PDF artifact in StorageService under patient-scoped key so export succeeds', async () => {
+      const saveRes = await service.saveDentalReport(mockClinicId, mockDoctorUser, {
+        patientId: 'pt-1001',
+        reportType: DentalReportType.CLINICAL_SUMMARY,
+        title: 'Exportable Summary Report',
+        content: {
+          executiveSummary: 'Verified INR 1,500 treatment plan summary.',
+          sections: [{ title: 'Findings', content: 'Caries noted on #36.' }],
+        },
+      });
+
+      expect(storageService.uploadPatientDocument).toHaveBeenCalledTimes(1);
+      const uploadCall = storageService.uploadPatientDocument.mock.calls[0][0];
+      expect(uploadCall.buffer.subarray(0, 5).toString('ascii')).toBe('%PDF-');
+      expect(saveRes.fileKey).toMatch(new RegExp(`^clinics/${mockClinicId}/patients/pat-uuid-1/`));
+      expect(saveRes.mimeType).toBe('application/pdf');
     });
   });
 });

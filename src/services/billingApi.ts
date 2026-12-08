@@ -162,7 +162,8 @@ export const toBackendStatus = (s: FrontendInvoiceStatus | string): BackendInvoi
 }
 
 export const toFrontendMode = (m: BackendPaymentMode | string): FrontendPaymentMode => {
-  switch (m?.toUpperCase()) {
+  const normalized = m?.trim().toUpperCase().replace(/[\s-]+/g, '_')
+  switch (normalized) {
     case 'CASH':
       return 'Cash'
     case 'CARD':
@@ -174,7 +175,7 @@ export const toFrontendMode = (m: BackendPaymentMode | string): FrontendPaymentM
     case 'CHEQUE':
       return 'Cheque'
     default:
-      return 'UPI'
+      return (m?.trim() || 'Other') as FrontendPaymentMode
   }
 }
 
@@ -226,6 +227,41 @@ class BillingApiService {
     return apiClient.get('/billing/invoices', queryParams)
   }
 
+  async getAllInvoices(pageSize = 500): Promise<{ data: BackendInvoice[]; meta?: any }> {
+    const first = await this.getInvoices({ page: 1, limit: pageSize })
+    const all = [...(first?.data || [])]
+    const totalPages = Number(first?.meta?.totalPages || 0)
+    if (totalPages > 1) {
+      for (let page = 2; page <= totalPages; page++) {
+        const next = await this.getInvoices({ page, limit: pageSize })
+        if (Array.isArray(next?.data) && next.data.length > 0) {
+          all.push(...next.data)
+        } else {
+          break
+        }
+      }
+    } else if (!totalPages && (first?.data?.length || 0) >= pageSize) {
+      let page = 2
+      while (page <= 50) {
+        const next = await this.getInvoices({ page, limit: pageSize })
+        if (!Array.isArray(next?.data) || next.data.length === 0) break
+        all.push(...next.data)
+        if (next.data.length < pageSize) break
+        page += 1
+      }
+    }
+    return {
+      data: all,
+      meta: {
+        ...(first?.meta || {}),
+        total: all.length,
+        page: 1,
+        limit: all.length || pageSize,
+        totalPages: 1,
+      },
+    }
+  }
+
   async getInvoiceById(id: string): Promise<BackendInvoice> {
     return apiClient.get(`/billing/invoices/${encodeURIComponent(id)}`)
   }
@@ -234,6 +270,7 @@ class BillingApiService {
     patientId: string
     appointmentId?: string
     treatmentPlanId?: string
+    creationKey?: string
     description?: string
     notes?: string
     internalNotes?: string
@@ -287,6 +324,7 @@ class BillingApiService {
     patientId: string
     appointmentId?: string
     treatmentPlanId?: string
+    creationKey?: string
     description?: string
     notes?: string
     internalNotes?: string

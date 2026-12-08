@@ -87,7 +87,18 @@ export class RateLimitGuard implements CanActivate {
     }
 
     const prefix = this.rateLimiter.getIpSubnetPrefix(ip);
-    const rateKey = isSensitiveAuth ? `rl:auth:${prefix}` : `rl:global:${prefix}`;
+    const isHealthProbe =
+      path === '/health/live' ||
+      path === '/livez' ||
+      path === '/health/ready' ||
+      path === '/readyz' ||
+      path === '/health' ||
+      path === '/health/metrics';
+    const rateKey = isHealthProbe
+      ? `rl:health:${path === '/health/live' || path === '/livez' ? 'live' : 'ready'}:${prefix}`
+      : isSensitiveAuth
+        ? `rl:auth:${prefix}`
+        : `rl:global:${prefix}`;
     const result = await this.rateLimiter.consume(rateKey, limit, ttlSeconds);
 
     if (res && typeof res.setHeader === 'function') {

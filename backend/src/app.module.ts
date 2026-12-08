@@ -1,4 +1,6 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import type { NextFunction, Request, Response } from 'express';
+import { MetricsService } from './common/services/metrics.service.js';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { PrismaModule } from './prisma/prisma.module.js';
@@ -19,10 +21,12 @@ import { StorageModule } from './storage/storage.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { CommonModule } from './common/common.module.js';
 import { PlatformAdminModule } from './platform-admin/platform-admin.module.js';
+import { HealthModule } from './health/health.module.js';
 
 @Module({
   imports: [
     CommonModule,
+    HealthModule,
     PlatformAdminModule,
     PrismaModule,
     AuthModule,
@@ -44,4 +48,22 @@ import { PlatformAdminModule } from './platform-admin/platform-admin.module.js';
   controllers: [AppController],
   providers: [AppService],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  constructor(private readonly metrics: MetricsService) {}
+
+  configure(consumer: MiddlewareConsumer) {
+    consumer
+      .apply((req: Request, res: Response, next: NextFunction) => {
+        if (req.path === '/health/metrics') {
+          return next();
+        }
+        const started = performance.now();
+        this.metrics.requestStarted();
+        res.once('finish', () => {
+          this.metrics.requestFinished(res.statusCode || 200, performance.now() - started);
+        });
+        next();
+      })
+      .forRoutes('*');
+  }
+}

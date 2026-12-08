@@ -2,7 +2,7 @@ import { browserLocalStorage, browserSessionStorage } from '@/services/browserSt
 import { canClinic, getPermissionUser } from './permissions'
 import { useSyncExternalStore } from 'react'
 import { loadFromStorage, saveToStorage } from './storageService'
-import { DENTAL_TREATMENTS, type PaymentMode } from './clinicStore'
+import { DENTAL_TREATMENTS, type PaymentMode } from './clinicCatalog'
 import {
   billingApi,
   toBackendMode,
@@ -333,6 +333,7 @@ export async function toggleServiceActive(id: string) {
       commit({
         services: snapshot.services.map((s) => (s.id === id ? { ...s, active: current.active } : s)),
       })
+      throw err
     }
   }
 }

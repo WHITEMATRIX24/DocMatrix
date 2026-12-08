@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiClient } from '@/services/apiClient';
 import { logout, getCurrentUser } from '@/services/authService';
 
@@ -22,6 +23,9 @@ export default function AccountSecurity() {
     </form>}
     {recovery && <section><h2>Save your recovery codes</h2><p>Keep these codes in a password manager or another secure location. Each works once.</p><pre>{recovery.join('\n')}</pre><p>Two-step verification is enabled. Sign in again to continue.</p></section>}
     {message && <p role="status">{message}</p>}
-    <button disabled={busy} onClick={() => run(async () => { await logout(); window.location.assign('/login'); })}>Sign out</button>
+    <div style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 12 }}>
+      {!getCurrentUser()?.accountSetupRequired && <Link to="/dashboard">Back to dashboard</Link>}
+      <button disabled={busy} onClick={() => run(async () => { await logout(); window.location.assign('/login'); })}>Sign out</button>
+    </div>
   </main>;
 }

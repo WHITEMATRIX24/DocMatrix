@@ -1,16 +1,20 @@
-import { BadRequestException, Controller, Get, Header, Body, Param, Patch, Inject, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Header, Body, Param, Patch, Post, Inject, Optional, Query, UseGuards } from '@nestjs/common';
 import { ClinicStatusDto, PractitionerVerificationDto } from './platform-mutations.dto.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { PlatformAdminOnly } from '../common/decorators/platform-admin.decorator.js';
 import { AuthenticatedUser, CurrentUser } from '../common/decorators/current-user.decorator.js';
 import { PlatformAdminService } from './platform-admin.service.js';
+import { AlertingService } from '../common/services/alerting.service.js';
 
 @Controller('admin')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @PlatformAdminOnly()
 export class PlatformAdminController {
-  constructor(@Inject(PlatformAdminService) private readonly service: PlatformAdminService) {}
+  constructor(
+    @Inject(PlatformAdminService) private readonly service: PlatformAdminService,
+    @Optional() @Inject(AlertingService) private readonly alerting?: AlertingService,
+  ) {}
 
   private directory(kind: 'clinics' | 'subscriptions' | 'users', query: Record<string, string>) {
     if (Object.values(query).some(value => typeof value !== 'string')) throw new BadRequestException('Invalid directory filters.');
@@ -52,5 +56,14 @@ export class PlatformAdminController {
       overview: await this.service.getOverview(),
       generatedAt: new Date().toISOString(),
     };
+  }
+
+  @Post('alerts/test')
+  @Header('Cache-Control', 'no-store')
+  async sendTestAlert(@CurrentUser() user: AuthenticatedUser) {
+    if (!this.alerting) {
+      return { delivered: false, error: 'Alerting service unavailable.' };
+    }
+    return this.alerting.sendTestAlert(user.email);
   }
 }

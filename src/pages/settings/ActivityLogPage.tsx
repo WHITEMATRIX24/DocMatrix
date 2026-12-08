@@ -28,6 +28,7 @@ const MODULE_COLORS: Record<string, { bg: string; text: string; border: string }
 export const ActivityLogPage: React.FC = () => {
   const [events, setEvents] = useState<ActivityEvent[]>([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [selectedModule, setSelectedModule] = useState<string>('ALL')
   const [dateFilter, setDateFilter] = useState<'ALL' | 'TODAY' | 'WEEK' | 'MONTH'>('ALL')
   const [searchQuery, setSearchQuery] = useState('')
@@ -35,15 +36,15 @@ export const ActivityLogPage: React.FC = () => {
   const fetchEvents = async () => {
     try {
       setLoading(true)
-      const res = await apiClient.get<ActivityEvent[]>('/clinics/my-clinic/activity-log', {
-        params: { limit: 100 }
-      })
+      setError(null)
+      const res = await apiClient.get<ActivityEvent[]>('/clinics/my-clinic/activity-log', { limit: 100 })
       if (Array.isArray(res)) {
         setEvents(res)
         return
       }
-    } catch {
-      // Backend error
+      setError('Unexpected response while loading activity log.')
+    } catch (err: any) {
+      setError(err?.message || 'Unable to load clinic activity log.')
     } finally {
       setLoading(false)
     }
@@ -172,6 +173,42 @@ export const ActivityLogPage: React.FC = () => {
       </header>
 
       {/* Filter and Search Bar */}
+      {error && (
+        <div
+          role="alert"
+          style={{
+            marginBottom: '16px',
+            padding: '12px 16px',
+            borderRadius: '10px',
+            background: '#fef2f2',
+            border: '1px solid #fecaca',
+            color: '#991b1b',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            fontSize: '13.5px',
+          }}
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={fetchEvents}
+            style={{
+              padding: '6px 12px',
+              borderRadius: '6px',
+              border: '1px solid #fca5a5',
+              background: '#ffffff',
+              color: '#991b1b',
+              fontSize: '12px',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Retry
+          </button>
+        </div>
+      )}
       <div style={{
         background: 'var(--surface-raised, #ffffff)',
         border: '1px solid var(--line, #e2e8f0)',

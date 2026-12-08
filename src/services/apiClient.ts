@@ -5,7 +5,7 @@ import { browserLocalStorage, browserSessionStorage } from '@/services/browserSt
  * Uses dynamic transport dispatch with automatic token refresh, concurrency protection, and CSRF defense.
  */
 
-import { getAuthSessionVersion, getAuthSessionContext, getAuthSessionIdentity, notifyAuthSessionChanged, notifyAuthSessionRefreshed } from './authSession';
+import { getAuthSessionVersion, notifyAuthSessionChanged } from './authSession';
 
 const getBaseUrl = (): string => {
   const envUrl = (import.meta as any).env?.VITE_API_BASE_URL;
@@ -34,12 +34,12 @@ interface RequestOptions {
 
 // Share refresh requests within a session; old requests cannot replace a new session.
 let activeRefreshPromise: Promise<string | null> | null = null;
-let activeRefreshContext: { token: string | null; version: number; identity: string } | null = null;
+let activeRefreshContext: { token: string | null; version: number } | null = null;
 let refreshCooldown: { token: string | null; until: number } | null = null;
 
 export const requestNewAccessToken = async (): Promise<string | null> => {
-  const context = { token: getStoredToken(), version: getAuthSessionVersion(), identity: getAuthSessionIdentity() };
-  if (activeRefreshPromise && activeRefreshContext?.token === context.token && activeRefreshContext.version === context.version && activeRefreshContext.identity === context.identity) return activeRefreshPromise;
+  const context = { token: getStoredToken(), version: getAuthSessionVersion() };
+  if (activeRefreshPromise && activeRefreshContext?.token === context.token && activeRefreshContext.version === context.version) return activeRefreshPromise;
   if (refreshCooldown?.token === getStoredToken() && Date.now() < refreshCooldown.until) return null;
 
   activeRefreshContext = context;
@@ -61,7 +61,7 @@ export const requestNewAccessToken = async (): Promise<string | null> => {
         body: JSON.stringify({}),
       });
 
-      if (getStoredToken() !== tokenAtStart || getAuthSessionVersion() !== context.version || getAuthSessionIdentity() !== context.identity) return null;
+      if (getStoredToken() !== tokenAtStart || getAuthSessionVersion() !== context.version) return null;
 
       if (response.status === 429) {
         const retryAfter = response.headers?.get('Retry-After');
@@ -90,13 +90,13 @@ export const requestNewAccessToken = async (): Promise<string | null> => {
       if (!response.ok) return null;
 
       const data = await response.json();
-      if (getStoredToken() !== tokenAtStart || getAuthSessionVersion() !== context.version || getAuthSessionIdentity() !== context.identity) return null;
+      if (getStoredToken() !== tokenAtStart || getAuthSessionVersion() !== context.version) return null;
       if (data?.token) {
         const storage = browserLocalStorage.getItem('docmatrix_auth_token') && !browserSessionStorage.getItem('docmatrix_auth_token') ? browserLocalStorage : browserSessionStorage;
         storage.setItem('docmatrix_auth_token', data.token);
         if (data.user) {
           storage.setItem('docmatrix_auth_user', JSON.stringify(data.user));
-          notifyAuthSessionRefreshed(context.identity);
+          notifyAuthSessionChanged();
         }
         return data.token;
       }
@@ -164,9 +164,6 @@ class ApiClient {
     const url = this.buildUrl(endpoint, options?.params);
     const token = getStoredToken();
 
-    const session = getAuthSessionContext();
-    const principal = JSON.parse(getAuthSessionIdentity());
-
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
@@ -195,19 +192,10 @@ class ApiClient {
     try {
       response = await httpFn(url, reqConfig);
     } catch (netErr: any) {
-      if (!endpoint.startsWith('/auth/') && session !== getAuthSessionContext()) throw new Error('Session changed.');
       throw new Error(`Failed to connect to DocMatrix API server (${url}): ${netErr.message || 'Network unreachable'}`);
     }
 
     // Auto-refresh token handling on 401
-    const assertResponseSession = () => {
-      if (endpoint.startsWith('/auth/') || session === getAuthSessionContext()) return;
-      const error = new Error('Session changed.');
-      // Authentication failures stay recognizable and never trigger a retry in a new session.
-      if (!getStoredToken() && (response.status === 401 || response.status === 403)) Object.assign(error, { status: response.status, response: { status: response.status } });
-      throw error;
-    };
-    assertResponseSession();
     const isAuthEndpoint = endpoint.includes('/auth/login') || endpoint.includes('/auth/platform-login') || endpoint.includes('/auth/refresh') || endpoint.includes('/auth/logout');
     if (response.status === 401 && !isAuthEndpoint && !options?._isRetry) {
       // A delayed 401 may belong to a token already refreshed or cleared by
@@ -217,9 +205,6 @@ class ApiClient {
         ? (currentToken !== token ? currentToken : await requestNewAccessToken())
         : null;
       if (newToken) {
-        // First profile discovery may complete during refresh. A previously
-        // identified principal must never have its request replayed as another.
-        if (session !== getAuthSessionContext() && (principal[1] || principal[2])) throw new Error('Session changed.');
         return this.request<T>(endpoint, method, body, {
           ...options,
           headers: {
@@ -243,7 +228,6 @@ class ApiClient {
       } catch {
         // Fall back to status text
       }
-      assertResponseSession();
       const err: any = new Error(errorMsg);
       err.status = response.status;
       err.response = { status: response.status };
@@ -254,9 +238,12 @@ class ApiClient {
       return {} as T;
     }
 
-    const result = options?.responseType === 'blob' ? await response.blob() : await response.json();
-    assertResponseSession();
-    return result as T;
+    if (options?.responseType === 'blob') return await response.blob() as T;
+    const contentType = response.headers?.get?.('content-type')?.toLowerCase() || '';
+    if (contentType.includes('text/html')) {
+      throw new Error('API request returned HTML instead of JSON. Configure VITE_API_BASE_URL or an explicit /api/* reverse-proxy rewrite.');
+    }
+    return response.json();
   }
 
   getBlob(endpoint: string, signal?: AbortSignal): Promise<Blob> {

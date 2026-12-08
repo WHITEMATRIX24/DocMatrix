@@ -894,5 +894,177 @@ describe('ClinicalNoteModal — Validation and Finalize Workflow', () => {
       fireEvent.click(screen.getByRole('button', { name: /Appointment Filter Active/i }));
       expect(screen.getByText('Appt 2 complaint')).toBeInTheDocument();
     });
+
+    it('blocks editing UI fields and submission when ClinicalNoteModal opens a FINALIZED note', () => {
+      vi.spyOn(clinicStore, 'useClinicData').mockReturnValue({
+        patients: [
+          { id: 'pt-1001', backendId: 'pat-uuid-1', firstName: 'Aavany', lastName: 'Nair', mobile: '9188272967' },
+        ],
+        appointments: [
+          {
+            id: 'appt-p1',
+            backendId: 'appt-p1',
+            patientId: 'pat-uuid-1',
+            date: '2026-11-25',
+            time: '09:30',
+            treatmentType: 'Root Canal',
+            visitType: 'RCT',
+            status: 'completed',
+          },
+        ],
+        clinicalNotes: [],
+      });
+      const updateSpy = vi.spyOn(clinicStore, 'updateClinicalNote');
+
+      render(
+        <ClinicalNoteModal
+          initialNote={{
+            id: 'cn-final-1',
+            noteNumber: 'CN-1050',
+            patientId: 'pt-1001',
+            appointmentId: 'appt-p1',
+            chiefComplaint: 'Original finalized complaint',
+            primaryDiagnosis: 'Original finalized diagnosis',
+            status: 'FINALIZED',
+            visitDate: '2026-11-25',
+            complaint: 'Original finalized complaint',
+            findings: '',
+            plan: '',
+            createdAt: '2026-11-25T09:30:00Z',
+          }}
+          onClose={mockOnClose}
+          onSaved={mockOnSaved}
+        />
+      );
+
+      expect(screen.getByTestId('finalized-note-locked-banner')).toBeInTheDocument();
+      expect(screen.getByLabelText(/Patient's Primary Concern/i)).toBeDisabled();
+      expect(screen.getByLabelText(/Primary Diagnosis/i)).toBeDisabled();
+      expect(screen.queryByRole('button', { name: /Save as Draft/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Finalize Note/i })).not.toBeInTheDocument();
+      expect(updateSpy).not.toHaveBeenCalled();
+    });
+
+    it('rejects editing finalized notes in clinicStore and displays addendum authorName cleanly in ClinicalNoteDetailsModal', async () => {
+      vi.restoreAllMocks();
+      const { seedClinicFixture } = await import('./fixtures/clinic');
+      const { DEMO_USERS } = await import('@/mocks/auth');
+      seedClinicFixture('DOCTOR');
+
+      const targetNote = await clinicStore.addClinicalNote({
+        patientId: 'pt-1001',
+        appointmentId: 'appt-local-1',
+        chiefComplaint: 'Original Tooth #36 complaint',
+        primaryDiagnosis: 'Reversible Pulpitis',
+      });
+      const finalized = await clinicStore.finalizeClinicalNote(targetNote.id);
+      expect(finalized.status).toBe('FINALIZED');
+
+      await expect(
+        clinicStore.updateClinicalNote(finalized.id, { chiefComplaint: 'Overwrite attempt' })
+      ).rejects.toThrow(/Finalized clinical notes cannot be edited/i);
+
+      const added = await clinicStore.addClinicalNoteAddendum(
+        finalized.id,
+        'Post-op radiograph shows complete obturation.'
+      );
+      expect(added.authorName).toBe(DEMO_USERS.DOCTOR.name);
+
+      const { ClinicalNoteDetailsModal } = await import('@/components/clinical/ClinicalNoteDetailsModal');
+      render(
+        <ClinicalNoteDetailsModal
+          note={{
+            ...finalized,
+            addenda: [
+              {
+                id: 'add-db-1',
+                clinicalNoteId: finalized.id,
+                authorId: 'doc-101',
+                authorName: 'Dr. PostgreSQL Author',
+                content: 'Addendum from backend authorName field',
+                createdAt: '2026-12-07T09:15:00.000Z',
+              },
+            ],
+          }}
+          onClose={mockOnClose}
+          onPrint={vi.fn()}
+        />
+      );
+
+      expect(screen.getByText('Original Tooth #36 complaint')).toBeInTheDocument();
+      expect(screen.getByText('Addendum from backend authorName field')).toBeInTheDocument();
+      expect(screen.getByText('Dr. PostgreSQL Author')).toBeInTheDocument();
+    });
+
+    it('strips non-whitelisted DTO fields (patientId, doctorId, doctorName, isFinalized) when updating a draft via API', async () => {
+      vi.restoreAllMocks();
+      const { seedClinicFixture } = await import('./fixtures/clinic');
+      const { browserSessionStorage } = await import('@/services/browserStorage');
+      const { apiClient } = await import('@/services/apiClient');
+      seedClinicFixture('DOCTOR');
+
+      const remoteNoteId = '11111111-2222-4333-8444-555555555555';
+      const remoteApptId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+
+      browserSessionStorage.removeItem('docmatrix-demo-session');
+      browserSessionStorage.setItem(authService.STORAGE_KEYS.TOKEN, 'jwt-test-token');
+      browserSessionStorage.setItem(
+        authService.STORAGE_KEYS.USER,
+        JSON.stringify({ id: 'real-doc-101', name: 'Dr. Real Backend', role: 'DOCTOR', clinicId: 'clinic-real-1' })
+      );
+      const postSpy = vi.spyOn(apiClient, 'post').mockResolvedValue({
+        id: remoteNoteId,
+        noteNumber: 'CN-1099',
+        patientId: 'pt-1001',
+        appointmentId: remoteApptId,
+        chiefComplaint: 'Initial remote draft',
+        primaryDiagnosis: 'Initial diagnosis',
+        status: 'DRAFT',
+      });
+      const patchSpy = vi.spyOn(apiClient, 'patch').mockResolvedValue({
+        id: remoteNoteId,
+        noteNumber: 'CN-1099',
+        patientId: 'pt-1001',
+        appointmentId: remoteApptId,
+        chiefComplaint: 'Edited remote draft',
+        primaryDiagnosis: 'Initial diagnosis',
+        status: 'DRAFT',
+      });
+
+      try {
+        await clinicStore.addClinicalNote({
+          patientId: 'pt-1001',
+          appointmentId: remoteApptId,
+          chiefComplaint: 'Initial remote draft',
+          primaryDiagnosis: 'Initial diagnosis',
+        });
+        expect(postSpy).toHaveBeenCalledTimes(1);
+
+        await clinicStore.updateClinicalNote(remoteNoteId, {
+          patientId: 'pt-1001',
+          doctorId: 'doc-101',
+          doctorName: 'Dr. Arun Kumar',
+          appointmentId: remoteApptId,
+          chiefComplaint: 'Edited remote draft',
+          primaryDiagnosis: 'Initial diagnosis',
+          isFinalized: false,
+        });
+
+        expect(patchSpy).toHaveBeenCalledTimes(1);
+        const [patchUrl, patchBody] = patchSpy.mock.calls[0];
+        expect(patchUrl).toBe(`/clinical-notes/${remoteNoteId}`);
+        expect(patchBody).toEqual({
+          appointmentId: remoteApptId,
+          chiefComplaint: 'Edited remote draft',
+          primaryDiagnosis: 'Initial diagnosis',
+        });
+        expect(patchBody).not.toHaveProperty('patientId');
+        expect(patchBody).not.toHaveProperty('doctorId');
+        expect(patchBody).not.toHaveProperty('doctorName');
+        expect(patchBody).not.toHaveProperty('isFinalized');
+      } finally {
+        browserSessionStorage.removeItem(authService.STORAGE_KEYS.TOKEN);
+      }
+    });
   });
 });
