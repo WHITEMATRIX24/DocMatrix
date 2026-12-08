@@ -1,7 +1,6 @@
 import React from 'react'
 import { useSearchParams, Link, useNavigate } from 'react-router-dom'
 import { Construction, ArrowLeft, Home } from 'lucide-react'
-import { DemoBanner } from '@/components/DemoBanner'
 
 export function NotBuiltYetPage() {
   const [searchParams] = useSearchParams()

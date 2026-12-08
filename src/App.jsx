@@ -1,15 +1,14 @@
 import { browserSessionStorage } from '@/services/browserStorage';
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Menu, X, ArrowRight, ArrowLeft, Check, UserRound, Stethoscope, Building2, FlaskConical, Pill,
-  MessagesSquare, CalendarCheck, LogIn, ClipboardCheck, FileText, CreditCard,
-  Repeat, Bell, BarChart3, ShieldCheck, LayoutDashboard, Plug, FolderHeart, HeartPulse, Layers,
-  Eye, Gauge, Network, Share2, Radio, CalendarClock, ChevronDown, ChevronRight, Activity, Sparkles,
-  Play, Pause, Zap, CheckCircle2, RotateCcw, Package, MessageCircle, Receipt
+  X, ArrowRight, ArrowLeft, Check, Stethoscope, FlaskConical, Pill,
+  CalendarCheck, LogIn, FileText, CreditCard,
+  Repeat, Bell, BarChart3, ShieldCheck, LayoutDashboard, Plug, FolderHeart, HeartPulse,
+  CalendarClock, Activity, Sparkles,
+  Package, MessageCircle
 } from 'lucide-react'
 import { useNavigate, useLocation, useParams } from 'react-router-dom'
 import AuthPage from './AuthPage'
-import StaffPortal from './StaffPortal'
 import AppRoutes from './routes/appRoutes'
 import DemoBanner from './components/DemoBanner'
 import WhatsAppShortcut from './components/WhatsAppShortcut'
@@ -51,41 +50,6 @@ const coreCapabilities = [
   'WhatsApp Reminders',
   'Digital E-Prescriptions',
   'Practice Analytics'
-]
-
-const createInitialsAvatar = (initials, bg) =>
-  `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96"><rect width="96" height="96" rx="48" fill="${bg}"/><text x="50%" y="54%" font-family="system-ui, -apple-system, sans-serif" font-size="32" font-weight="700" fill="%23ffffff" text-anchor="middle" dominant-baseline="middle">${initials}</text></svg>`
-
-// Clinical Doctors & Practice Activity Indicators (Offline Local SVG Avatars)
-const doctorsProof = [
-  [
-    createInitialsAvatar('SK', '%23008891'),
-    'Dr. Shannon Kirkland',
-    'Cardiology • Synced'
-  ],
-  [
-    createInitialsAvatar('TA', '%230f766e'),
-    'Dr. T. Ahmed',
-    'Oncology • Active'
-  ],
-  [
-    createInitialsAvatar('SF', '%230284c7'),
-    'Sarah Fredericksen',
-    'Lab Diagnostics • 99.8%'
-  ],
-  [
-    createInitialsAvatar('MC', '%23059669'),
-    'Metro Care Health',
-    '+520 Clinics Live'
-  ]
-]
-
-// Navigation Links
-const navItems = [
-  { label: 'Solutions', id: 'solutions' },
-  { label: 'Platform', id: 'about' },
-  { label: 'Packages', id: 'packages' },
-  { label: 'Contact', id: 'contact' }
 ]
 
 // 6 Core Dental Practice Modules (DocMatrix Feature Plan)
@@ -491,18 +455,6 @@ function Interactive3DClinicFlow() {
   )
 }
 
-function DoctorPill({ name, role, avatar }) {
-  return (
-    <div className="person proof-pill">
-      <img className="avatar" src={avatar} alt={name} />
-      <span>
-        <b>{name}</b>
-        <small>{role}</small>
-      </span>
-    </div>
-  )
-}
-
 export function AnimatedGradientText({
   children,
   className = '',
@@ -523,115 +475,6 @@ export function AnimatedGradientText({
     >
       {children}
     </span>
-  )
-}
-
-export function FlickeringGrid({
-  squareSize = 4,
-  gridGap = 6,
-  flickerChance = 0.1,
-  color = '#60A5FA',
-  maxOpacity = 0.5,
-  className = '',
-  width,
-  height
-}) {
-  const canvasRef = useRef(null)
-  const containerRef = useRef(null)
-
-  const rgbColor = useMemo(() => {
-    if (color.startsWith('#')) {
-      let c = color.substring(1)
-      if (c.length === 3) c = c.split('').map((x) => x + x).join('')
-      const num = parseInt(c, 16)
-      return `${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}`
-    }
-    return '96, 165, 250'
-  }, [color])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    const container = containerRef.current
-    if (!canvas || !container) return
-
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-
-    let animationFrameId
-    let gridParams = { cols: 0, rows: 0, squares: new Float32Array(0), w: 0, h: 0 }
-
-    const updateSize = () => {
-      const rect = container.getBoundingClientRect()
-      const w = width || rect.width || 800
-      const h = height || rect.height || 600
-      const dpr = Math.min(window.devicePixelRatio || 1, 2)
-
-      canvas.width = Math.floor(w * dpr)
-      canvas.height = Math.floor(h * dpr)
-      canvas.style.width = `${w}px`
-      canvas.style.height = `${h}px`
-      ctx.resetTransform?.()
-      ctx.scale(dpr, dpr)
-
-      const step = squareSize + gridGap
-      const cols = Math.floor((w + gridGap) / step)
-      const rows = Math.floor((h + gridGap) / step)
-      const total = cols * rows
-      const squares = new Float32Array(total)
-
-      for (let i = 0; i < total; i++) {
-        squares[i] = Math.random() * maxOpacity
-      }
-
-      gridParams = { cols, rows, squares, w, h }
-    }
-
-    updateSize()
-
-    const ro = new ResizeObserver(() => {
-      updateSize()
-    })
-    ro.observe(container)
-
-    let lastDraw = 0
-    const render = (now) => {
-      if (now - lastDraw > 25) {
-        lastDraw = now
-        const { cols, rows, squares, w, h } = gridParams
-        if (cols > 0 && rows > 0) {
-          ctx.clearRect(0, 0, w, h)
-          const step = squareSize + gridGap
-
-          for (let r = 0; r < rows; r++) {
-            for (let c = 0; c < cols; c++) {
-              const idx = r * cols + c
-              if (Math.random() < flickerChance) {
-                squares[idx] = Math.random() * maxOpacity
-              }
-              const op = squares[idx]
-              if (op > 0.02) {
-                ctx.fillStyle = `rgba(${rgbColor}, ${op})`
-                ctx.fillRect(c * step, r * step, squareSize, squareSize)
-              }
-            }
-          }
-        }
-      }
-      animationFrameId = requestAnimationFrame(render)
-    }
-
-    animationFrameId = requestAnimationFrame(render)
-
-    return () => {
-      cancelAnimationFrame(animationFrameId)
-      ro.disconnect()
-    }
-  }, [squareSize, gridGap, flickerChance, rgbColor, maxOpacity, width, height])
-
-  return (
-    <div ref={containerRef} className={`flickering-grid-container ${className}`}>
-      <canvas ref={canvasRef} className="flickering-grid-canvas" />
-    </div>
   )
 }
 
@@ -787,7 +630,6 @@ export default function App() {
   const isPlatformAdminRoute = location.pathname === '/admin' || location.pathname.startsWith('/admin/')
   const [ready, setReady] = useState(false)
   const [gridReady, setGridReady] = useState(false)
-  const [mobileOpen, setMobileOpen] = useState(false)
   const [lineOne, setLineOne] = useState('**********')
   const [lineTwo, setLineTwo] = useState('********************')
   const mosaicRef = useRef(null)
@@ -935,7 +777,6 @@ export default function App() {
 
   const smoothScroll = (id) => (e) => {
     if (e) e.preventDefault()
-    setMobileOpen(false)
     if (location.pathname !== '/') {
       navigate('/#' + id)
       setTimeout(() => {

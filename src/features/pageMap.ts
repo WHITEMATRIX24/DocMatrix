@@ -108,13 +108,6 @@ export const LAUNCH_PAGE_MAP: PageMeta[] = [
     importFn: () => import('@/pages/clinical/PrescriptionsPage'),
   },
   {
-    id: 'clin.masterlists',
-    area: 'clinical',
-    filename: 'MasterListsPage.tsx',
-    componentName: 'MasterListsPage',
-    importFn: () => import('@/pages/clinical/MasterListsPage'),
-  },
-  {
     id: 'clin.notes',
     area: 'clinical',
     filename: 'ClinicalNotesPage.tsx',
