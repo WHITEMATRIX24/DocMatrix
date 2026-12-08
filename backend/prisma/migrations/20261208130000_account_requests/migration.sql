@@ -1,0 +1,2 @@
+CREATE TABLE "AccountRequest" ("id" TEXT NOT NULL, "kind" TEXT NOT NULL, "encryptedPayload" TEXT NOT NULL, "attempts" INTEGER NOT NULL DEFAULT 0, "availableAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, CONSTRAINT "AccountRequest_pkey" PRIMARY KEY ("id"));
+CREATE INDEX "AccountRequest_availableAt_createdAt_idx" ON "AccountRequest"("availableAt", "createdAt");

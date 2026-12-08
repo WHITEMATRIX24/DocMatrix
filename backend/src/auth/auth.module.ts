@@ -1,3 +1,5 @@
+import { AccessPolicyGuard } from '../common/guards/access-policy.guard.js';
+import { AccountRequestService } from './account-request.service.js';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { MfaService } from './mfa.service.js';
@@ -26,7 +28,7 @@ import { PrismaModule } from '../prisma/prisma.module.js';
     }),
   ],
   controllers: [AuthController],
-  providers: [{ provide: APP_GUARD, useClass: JwtAuthGuard }, MfaService, EmailVerificationService, PasswordRecoveryService, AuthService, JwtStrategy, SessionService],
+  providers: [{ provide: APP_GUARD, useClass: JwtAuthGuard }, { provide: APP_GUARD, useClass: AccessPolicyGuard }, MfaService, AccountRequestService, EmailVerificationService, PasswordRecoveryService, AuthService, JwtStrategy, SessionService],
   exports: [AuthService, SessionService, JwtModule, PassportModule],
 })
 export class AuthModule {}

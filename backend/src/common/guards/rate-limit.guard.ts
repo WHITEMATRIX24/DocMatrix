@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   CanActivate,
   ExecutionContext,
@@ -58,6 +59,15 @@ export class RateLimitGuard implements CanActivate {
             HttpStatus.TOO_MANY_REQUESTS,
           );
         }
+      }
+    }
+
+    if (['/auth/password-reset/complete', '/auth/email/verify'].includes(path) && typeof req.body?.token === 'string') {
+      const tokenKey = createHash('sha256').update(req.body.token).digest('hex');
+      const tokenLimit = await this.rateLimiter.consume(`rl:verification:${tokenKey}`, 5, 300);
+      if (!tokenLimit.allowed) {
+        res.setHeader('Retry-After', String(tokenLimit.retryAfterSeconds));
+        throw new HttpException('Too many verification attempts. Try again later.', 429);
       }
     }
 

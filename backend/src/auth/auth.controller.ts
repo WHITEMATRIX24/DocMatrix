@@ -131,10 +131,10 @@ export class AuthController {
       ipAddress: req.ip || req.socket.remoteAddress,
     };
     const result = await this.authService.registerClinic(dto, meta);
-    if (result.refreshToken) {
+    if ('refreshToken' in result && result.refreshToken) {
       setRefreshCookie(res, result.refreshToken);
     }
-    const { refreshToken: _refreshToken, ...responseBody } = result;
+    const { refreshToken: _refreshToken, ...responseBody } = result as any;
     return responseBody;
   }
 

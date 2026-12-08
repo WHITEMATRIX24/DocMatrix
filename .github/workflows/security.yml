@@ -25,16 +25,18 @@ jobs:
         working-directory: backend
         env:
           DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
-      - run: npm run typecheck && npm run build && npm test
+      - run: npm run typecheck && npm run build && npm test -- --maxWorkers=2
         env:
           ENFORCE_PRODUCTION_API_ORIGIN: "true"
           VITE_API_BASE_URL: https://api.ci-verify.example
-      - run: npm run lint && npm run build && npm run test:unit
+      - run: npm run lint && npm run build && npm run test:unit -- --maxWorkers=2
         working-directory: backend
       - run: npm run test:db
         working-directory: backend
       - run: npm run test:staging
         working-directory: backend
+      - name: Check backend artifact contents
+        run: node backend/scripts/check-production-artifacts.mjs
       - name: Scan committed credentials
         run: python scripts/check-secrets.py
       - name: Build backend container

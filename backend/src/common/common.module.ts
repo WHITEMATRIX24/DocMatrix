@@ -1,3 +1,4 @@
+import { SecurityAlertService } from './services/security-alert.service.js';
 import { RetentionService } from './services/retention.service.js';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { SecurityAuditInterceptor } from './interceptors/security-audit.interceptor.js';
@@ -16,6 +17,7 @@ import { AllExceptionsFilter } from './filters/all-exceptions.filter.js';
     AlertingService,
     MetricsService,
     RateLimiterService,
+    SecurityAlertService,
     RetentionService,
     AuditLogService,
     { provide: APP_INTERCEPTOR, useClass: SecurityAuditInterceptor },

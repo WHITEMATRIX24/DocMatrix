@@ -24,6 +24,7 @@ export class ClinicsController {
     return this.exporter!.export(user.clinicId!, patientId, user);
   }
 
+  @Roles(StaffRole.ORGANIZATION_ADMIN, StaffRole.BRANCH_ADMIN, StaffRole.DOCTOR, StaffRole.NURSE, StaffRole.RECEPTIONIST, StaffRole.ACCOUNTANT)
   @Get('my-clinic')
   async getMyClinic(@CurrentUser() user: AuthenticatedUser) {
     return this.clinicsService.getClinic(user.clinicId!);
@@ -35,6 +36,7 @@ export class ClinicsController {
     return this.clinicsService.updateClinic(user.clinicId!, dto);
   }
 
+  @Roles(StaffRole.ORGANIZATION_ADMIN, StaffRole.BRANCH_ADMIN, StaffRole.DOCTOR, StaffRole.NURSE, StaffRole.RECEPTIONIST)
   @Get('my-clinic/practitioners')
   getClinicPractitioners(@CurrentUser() user: AuthenticatedUser) {
     return this.clinicsService.getClinicPractitioners(user.clinicId!);
@@ -77,6 +79,7 @@ export class ClinicsController {
     return this.clinicsService.deleteStaff(user.clinicId!, id, user);
   }
 
+  @Roles(StaffRole.ORGANIZATION_ADMIN, StaffRole.BRANCH_ADMIN, StaffRole.DOCTOR, StaffRole.NURSE)
   @Get('my-clinic/clinical-config')
   async getClinicalConfig(@CurrentUser() user: AuthenticatedUser) {
     return this.clinicsService.getClinicalConfig(user.clinicId!);

@@ -15,12 +15,14 @@ export class SubscriptionsController {
   constructor(private subscriptionsService: SubscriptionsService) {}
 
   @UseGuards(TenantGuard)
+  @Roles(StaffRole.ORGANIZATION_ADMIN, StaffRole.BRANCH_ADMIN)
   @Get('current')
   async getCurrentSubscription(@CurrentUser() user: AuthenticatedUser) {
     return this.subscriptionsService.getCurrentSubscription(user.clinicId!);
   }
 
   @UseGuards(TenantGuard)
+  @Roles(StaffRole.ORGANIZATION_ADMIN, StaffRole.BRANCH_ADMIN)
   @Get('history')
   async getSubscriptionHistory(@CurrentUser() user: AuthenticatedUser) {
     return this.subscriptionsService.getSubscriptionHistory(user.clinicId!);

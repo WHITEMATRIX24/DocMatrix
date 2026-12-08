@@ -70,7 +70,7 @@ describe('Clinic role boundaries over HTTP (synthetic persistence)', () => {
   });
   it.each(roles)('enforces plan creation for %s', async role => {
     const res = await request(app.getHttpServer()).post('/treatment-plans').set('x-test-role', role).send({});
-    expect(res.status).toBe(['ORGANIZATION_ADMIN', 'BRANCH_ADMIN', 'DOCTOR'].includes(role) ? 201 : 403);
+    expect(res.status).toBe(['DOCTOR'].includes(role) ? 201 : 403);
   });
   it('allows nurse check-in while denying scheduling and consultation changes', async () => {
     for (const [payload, status] of [[{ status: 'checked_in' }, 200], [{ status: 'completed' }, 403],

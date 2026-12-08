@@ -11,7 +11,7 @@ if (url) {
 }
 describe.skipIf(!url)('Invoice creation integrity on PostgreSQL', () => {
   let db: PrismaClient, service: BillingService, clinic: any, patient: any, otherPatient: any;
-  const user = { id: 'synthetic-actor', role: 'RECEPTIONIST' } as any;
+  const user = { id: 'synthetic-actor', role: 'ORGANIZATION_ADMIN' } as any;
   beforeAll(async () => {
     db = new PrismaClient({ datasources: { db: { url } } });
     clinic = await db.clinic.create({ data: { name: 'Synthetic billing clinic', slug: randomUUID(), email: 'test@example.test', phone: '000' } });
@@ -79,11 +79,11 @@ describe.skipIf(!url)('Invoice creation integrity on PostgreSQL', () => {
         mfaEnabled: true,
       },
     });
-    const invoice1 = await service.createAndIssueInvoice(clinic.id, actor as any, {
+    const invoice1 = await service.createAndIssueInvoice(clinic.id, user, {
       patientId: patient.id,
       items: [{ name: 'Procedure 1', quantity: 1, unitPrice: 1000 }],
     });
-    const invoice2 = await service.createAndIssueInvoice(clinic.id, actor as any, {
+    const invoice2 = await service.createAndIssueInvoice(clinic.id, user, {
       patientId: patient.id,
       items: [{ name: 'Procedure 2', quantity: 1, unitPrice: 1000 }],
     });

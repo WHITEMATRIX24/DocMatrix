@@ -100,7 +100,7 @@ describe('InventoryService — Idempotency & Deduction Protection', () => {
     // Assert audit record was created with stable operationId
     expect(prisma.inventoryAudit.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        id: 'op-deduct-001',
+        id: expect.stringMatching(/^[a-f0-9]{64}$/),
         clinicId: mockClinicId,
         treatmentId: 'trt-101',
       }),

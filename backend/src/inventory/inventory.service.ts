@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { practitionerWhere, isVerifiedPractitioner } from '../common/practitioner.policy.js';
 import { lockInventoryItems } from '../common/transaction-locks.js';
 import type { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
@@ -117,6 +118,8 @@ export class InventoryService {
     if (!existing) {
       return { success: true, message: 'Item already removed' };
     }
+
+    if (existing.totalStock > 0 || await tx.inventoryBatch.count({ where: { itemId: existing.id, clinicId, quantity: { gt: 0 } } })) throw new BadRequestException('Reconcile all remaining stock before deleting an item.');
 
     // Delete associated batches first within clinic boundary
     await tx.inventoryBatch.deleteMany({
@@ -300,7 +303,8 @@ export class InventoryService {
     if (dto.appointmentId && !await this.prisma.appointment.findFirst({ where: { id: dto.appointmentId, clinicId, ...(dto.patientId ? { patientId: dto.patientId } : {}) } })) throw new NotFoundException('Appointment not found in this clinic.');
     if (dto.treatmentId && !await this.prisma.treatmentPlan.findFirst({ where: { id: dto.treatmentId, clinicId, ...(dto.patientId ? { patientId: dto.patientId } : {}) } })) throw new NotFoundException('Treatment plan not found in this clinic.');
 
-    const opId = dto.operationId || dto.deductionId;
+    const clientKey = dto.operationId || dto.deductionId;
+    const opId = clientKey ? createHash('sha256').update(JSON.stringify([clinicId, actor.id, clientKey])).digest('hex') : undefined;
 
     if (opId) {
       const existingAudit = await this.prisma.inventoryAudit.findFirst({

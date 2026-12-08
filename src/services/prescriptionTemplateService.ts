@@ -1,3 +1,4 @@
+import { browserLocalStorage, browserSessionStorage } from '@/services/browserStorage';
 /**
  * DocMatrix Dental Practice Management System
  * Reusable Prescription Templates Service
@@ -764,14 +765,14 @@ export const STANDARD_PRESCRIPTION_TEMPLATES: PrescriptionTemplate[] = [
 const CUSTOM_TEMPLATES_STORAGE_KEY = 'docmatrix_custom_prescription_templates';
 
 /**
- * Retrieve custom templates stored in localStorage.
+ * Retrieve custom templates stored in browserLocalStorage.
  */
 export function getCustomPrescriptionTemplates(): PrescriptionTemplate[] {
-  if (typeof window === 'undefined' || !window.localStorage) {
+  if (typeof window === 'undefined' || !browserLocalStorage) {
     return [];
   }
   try {
-    const raw = localStorage.getItem(CUSTOM_TEMPLATES_STORAGE_KEY);
+    const raw = browserLocalStorage.getItem(CUSTOM_TEMPLATES_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -814,7 +815,7 @@ export function saveCustomPrescriptionTemplate(
   }
 
   try {
-    localStorage.setItem(CUSTOM_TEMPLATES_STORAGE_KEY, JSON.stringify(updatedList));
+    browserLocalStorage.setItem(CUSTOM_TEMPLATES_STORAGE_KEY, JSON.stringify(updatedList));
   } catch (err) {
     console.error('Failed to save custom prescription template:', err);
   }
@@ -829,7 +830,7 @@ export function deleteCustomPrescriptionTemplate(id: string): boolean {
   const customTemplates = getCustomPrescriptionTemplates();
   const updated = customTemplates.filter((t) => t.id !== id);
   try {
-    localStorage.setItem(CUSTOM_TEMPLATES_STORAGE_KEY, JSON.stringify(updated));
+    browserLocalStorage.setItem(CUSTOM_TEMPLATES_STORAGE_KEY, JSON.stringify(updated));
     return true;
   } catch (err) {
     console.error('Failed to delete custom prescription template:', err);

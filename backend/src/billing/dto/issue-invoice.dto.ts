@@ -1,3 +1,4 @@
+import { ArrayMaxSize } from 'class-validator';
 import {
   IsArray,
   IsDateString,
@@ -68,6 +69,7 @@ export class CreateAndIssueInvoiceDto {
   dueDate?: string;
 
   @IsArray()
+  @ArrayMaxSize(100)
   @ValidateNested({ each: true })
   @Type(() => CreateInvoiceLineItemDto)
   items: CreateInvoiceLineItemDto[];

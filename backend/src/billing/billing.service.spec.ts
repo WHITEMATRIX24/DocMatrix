@@ -30,7 +30,7 @@ describe('BillingService & BillingCalculationService', () => {
     clinicId: mockClinicId,
     email: 'billing@docmatrix.in',
     fullName: 'Priya Sharma',
-    role: 'RECEPTIONIST',
+    role: 'ACCOUNTANT',
     isPlatformAdmin: false,
     isPrimaryContact: false,
   };

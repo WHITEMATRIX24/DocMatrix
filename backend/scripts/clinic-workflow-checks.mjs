@@ -13,7 +13,13 @@ export async function checkClinicWorkflows(db) {
   }
   const password = randomBytes(18).toString('hex');
   const email = `${randomUUID()}@example.test`;
-  const registered = await api('POST', '/auth/register-clinic', null, { fullName: 'Synthetic Owner', clinicName: 'Synthetic Workflow Clinic', email, password, mobile: '000' });
+  const registered = await api('POST', '/auth/register-clinic', null, { fullName: 'Synthetic Owner', clinicName: 'Synthetic Workflow Clinic', email, password, mobile: '000' }, 202);
+  assert.equal(registered.success, true);
+  assert.equal(registered.token, undefined);
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await db.user.findUnique({ where: { email }, select: { id: true } })) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
   const login = await api('POST', '/auth/login', null, { email, password }, 200);
   const owner = login.token;
   const clinicId = login.user.clinicId;

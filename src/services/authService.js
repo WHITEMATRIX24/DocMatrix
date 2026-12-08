@@ -210,6 +210,8 @@ export async function registerClinic(formData) {
       practiceType: formData.practiceType || 'Solo',
     });
 
+    if (res?.success && res?.message) return res;
+
     if (res?.token && res?.user) {
       clearAllClinicStores();
       clearStoredCredentials();

@@ -28,7 +28,8 @@ describe('Security hardening', () => {
       update: vi.fn(async ({ data }) => { user = { ...user, ...data }; return user; }),
       updateMany: vi.fn(async ({ where, data }) => {
         if (where.mfaLastStep !== undefined && where.mfaLastStep !== user.mfaLastStep) return { count: 0 };
-        if (where.mfaRecoveryHashes && !user.mfaRecoveryHashes.includes(where.mfaRecoveryHashes.has)) return { count: 0 };
+        if (where.mfaRecoveryHashes?.equals && JSON.stringify(user.mfaRecoveryHashes) !== JSON.stringify(where.mfaRecoveryHashes.equals)) return { count: 0 };
+        if (where.mfaRecoveryHashes?.has && !user.mfaRecoveryHashes.includes(where.mfaRecoveryHashes.has)) return { count: 0 };
         user = { ...user, ...data }; return { count: 1 };
       }) }, userSession: { updateMany: vi.fn(async () => ({ count: 1 })) } };
     const mfa = new MfaService(db);

@@ -256,11 +256,11 @@ export class UpdateOdontogramTreatmentDto {
 
   @IsString()
   @IsOptional()
-  appointmentId?: string;
+  appointmentId?: string | null;
 
   @IsString()
   @IsOptional()
-  invoiceId?: string;
+  invoiceId?: string | null;
 
   @IsString()
   @IsOptional()

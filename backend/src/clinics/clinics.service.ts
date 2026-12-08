@@ -247,7 +247,7 @@ export class ClinicsService {
       throw new ConflictException('A user with this email address already exists.');
     }
 
-    const salt = await bcrypt.genSalt(10);
+    const salt = await bcrypt.genSalt(12);
     const passwordHash = await bcrypt.hash(dto.password, salt);
 
     try {

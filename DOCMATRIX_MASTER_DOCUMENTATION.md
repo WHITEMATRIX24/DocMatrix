@@ -3305,9 +3305,9 @@ To eliminate database schema drift and migration history corruption safely, two 
 
 | Environment | Database Name | Neon Host | Role / State | Credential Protection |
 | :--- | :--- | :--- | :--- | :--- |
-| **Shared / Production** | `neondb` | `ep-snowy-shape-a1bb2vnd.ap-southeast-1.aws.neon.tech` | **Live Untouched** | Masked: `postgres://neondb_owner:***@.../neondb` |
-| **Test Environment 1** | `docmatrix_fresh_migration_test` | `ep-snowy-shape-a1bb2vnd.ap-southeast-1.aws.neon.tech` | **Fresh Replay Target** | Masked: `postgres://neondb_owner:***@.../docmatrix_fresh_migration_test` |
-| **Test Environment 2** | `docmatrix_repair_verification` | `ep-snowy-shape-a1bb2vnd.ap-southeast-1.aws.neon.tech` | **Pre-Repair Replica Target** | Masked: `postgres://neondb_owner:***@.../docmatrix_repair_verification` |
+| **Shared / Production** | `neondb` | `ep-snowy-shape-a1bb2vnd.ap-southeast-1.aws.neon.tech` | **Live Untouched** | Masked: `postgres://neondb_owner:<password>@.../neondb` |
+| **Test Environment 1** | `docmatrix_fresh_migration_test` | `ep-snowy-shape-a1bb2vnd.ap-southeast-1.aws.neon.tech` | **Fresh Replay Target** | Masked: `postgres://neondb_owner:<password>@.../docmatrix_fresh_migration_test` |
+| **Test Environment 2** | `docmatrix_repair_verification` | `ep-snowy-shape-a1bb2vnd.ap-southeast-1.aws.neon.tech` | **Pre-Repair Replica Target** | Masked: `postgres://neondb_owner:<password>@.../docmatrix_repair_verification` |
 
 *Note: Neon control plane API branching (`neonctl`) requires browser OAuth credentials that are unavailable in CI/agent environments. Complete PostgreSQL database isolation on the same Neon PostgreSQL engine was utilized instead, guaranteeing 100% logical separation without connection or lock contention.*
 
@@ -3319,7 +3319,7 @@ To eliminate database schema drift and migration history corruption safely, two 
 - **Target:** `docmatrix_fresh_migration_test` (completely empty database)
 - **Command:**
   ```bash
-  DATABASE_URL="postgres://neondb_owner:***@.../docmatrix_fresh_migration_test?sslmode=require" npx prisma migrate deploy
+  DATABASE_URL="postgres://neondb_owner:<password>@.../docmatrix_fresh_migration_test?sslmode=require" npx prisma migrate deploy
   ```
 - **Execution Log:**
   ```text
@@ -7383,9 +7383,9 @@ To eliminate database schema drift and migration history corruption safely, two 
 
 | Environment | Database Name | Neon Host | Role / State | Credential Protection |
 | :--- | :--- | :--- | :--- | :--- |
-| **Shared / Production** | `neondb` | `ep-snowy-shape-a1bb2vnd.ap-southeast-1.aws.neon.tech` | **Live Untouched** | Masked: `postgres://neondb_owner:***@.../neondb` |
-| **Test Environment 1** | `docmatrix_fresh_migration_test` | `ep-snowy-shape-a1bb2vnd.ap-southeast-1.aws.neon.tech` | **Fresh Replay Target** | Masked: `postgres://neondb_owner:***@.../docmatrix_fresh_migration_test` |
-| **Test Environment 2** | `docmatrix_repair_verification` | `ep-snowy-shape-a1bb2vnd.ap-southeast-1.aws.neon.tech` | **Pre-Repair Replica Target** | Masked: `postgres://neondb_owner:***@.../docmatrix_repair_verification` |
+| **Shared / Production** | `neondb` | `ep-snowy-shape-a1bb2vnd.ap-southeast-1.aws.neon.tech` | **Live Untouched** | Masked: `postgres://neondb_owner:<password>@.../neondb` |
+| **Test Environment 1** | `docmatrix_fresh_migration_test` | `ep-snowy-shape-a1bb2vnd.ap-southeast-1.aws.neon.tech` | **Fresh Replay Target** | Masked: `postgres://neondb_owner:<password>@.../docmatrix_fresh_migration_test` |
+| **Test Environment 2** | `docmatrix_repair_verification` | `ep-snowy-shape-a1bb2vnd.ap-southeast-1.aws.neon.tech` | **Pre-Repair Replica Target** | Masked: `postgres://neondb_owner:<password>@.../docmatrix_repair_verification` |
 
 *Note: Neon control plane API branching (`neonctl`) requires browser OAuth credentials that are unavailable in CI/agent environments. Complete PostgreSQL database isolation on the same Neon PostgreSQL engine was utilized instead, guaranteeing 100% logical separation without connection or lock contention.*
 
@@ -7397,7 +7397,7 @@ To eliminate database schema drift and migration history corruption safely, two 
 - **Target:** `docmatrix_fresh_migration_test` (completely empty database)
 - **Command:**
   ```bash
-  DATABASE_URL="postgres://neondb_owner:***@.../docmatrix_fresh_migration_test?sslmode=require" npx prisma migrate deploy
+  DATABASE_URL="postgres://neondb_owner:<password>@.../docmatrix_fresh_migration_test?sslmode=require" npx prisma migrate deploy
   ```
 - **Execution Log:**
   ```text

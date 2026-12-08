@@ -3,6 +3,7 @@ import { Injectable, Inject, Logger, Optional, BadRequestException, ServiceUnava
 import { createHash, randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { AccountRequestService } from './account-request.service.js';
 import { AlertingService } from '../common/services/alerting.service.js';
 import { sanitizeEndpointForDisplay, sanitizeSecretString } from '../common/security/log-sanitizer.js';
 
@@ -12,6 +13,7 @@ export class PasswordRecoveryService {
 
   constructor(
     @Inject(PrismaService) private readonly db: PrismaService,
+    @Optional() @Inject(AccountRequestService) private readonly requests?: AccountRequestService,
     @Optional() @Inject(AlertingService) private readonly alerting?: AlertingService,
   ) {}
 
@@ -26,6 +28,9 @@ export class PasswordRecoveryService {
       throw new ServiceUnavailableException('Password recovery URL configuration cannot contain embedded credentials.');
     }
     if (process.env.NODE_ENV === 'production' && (delivery.protocol !== 'https:' || origin.protocol !== 'https:')) throw new ServiceUnavailableException('Secure password recovery delivery is required.');
+    if (this.requests && typeof (this.requests as any).enqueue === 'function') {
+      return this.requests.enqueue('RESET', email);
+    }
     const message = 'If this address has an active account, a password recovery link will be sent.';
     const user = await this.db.user.findUnique({ where: { email: email.trim().toLowerCase() } });
     if (!user?.isActive) return { success: true, message };
