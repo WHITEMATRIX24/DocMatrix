@@ -144,8 +144,8 @@ export const NewPatientPage: React.FC = () => {
       {registeredPatient ? (
         <div className="patient-intake-complete" role="status">
           <CheckCircle2 size={34} />
-          <h2>Patient registered in this session</h2>
-          <p>{registeredPatient.firstName} {registeredPatient.lastName} · {registeredPatient.id}. This prototype keeps records only until the page is refreshed.</p>
+          <h2>Patient registered</h2>
+          <p>{registeredPatient.firstName} {registeredPatient.lastName} · {registeredPatient.id}. Patient record saved to clinic workspace.</p>
           <div className="patient-intake-complete-actions">
             <Link className="patient-intake-secondary" to={`/patients/${registeredPatient.id}`}>Open patient record</Link>
             <Link className="patient-intake-primary" to={`/appointments/new?patientId=${registeredPatient.id}`}>Book appointment</Link>

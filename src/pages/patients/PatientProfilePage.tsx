@@ -353,74 +353,73 @@ export const PatientProfilePage: React.FC = () => {
   const [viewingPlan, setViewingPlan] = useState<TreatmentPlanRecord | null>(null)
   const [printingPlan, setPrintingPlan] = useState<TreatmentPlanRecord | null>(null)
 
+  // Match linked records across URL param, display code (e.g. PAT-001), and backend UUID
+  const patientKeys = useMemo(() => {
+    return new Set(
+      [id, patient?.id, patient?.patientCode, patient?.backendId]
+        .filter((v): v is string => Boolean(v))
+        .map((v) => v.toLowerCase()),
+    )
+  }, [id, patient?.id, patient?.patientCode, patient?.backendId])
+
   // Filter linked records for this patient
   const patientAppointments = useMemo(() => {
     return appointments
-      .filter((a) => a.patientId.toLowerCase() === (id || '').toLowerCase())
+      .filter((a) => Boolean(a.patientId) && patientKeys.has(a.patientId.toLowerCase()))
       .sort((a, b) => b.date.localeCompare(a.date))
-  }, [appointments, id])
+  }, [appointments, patientKeys])
 
   const patientNotes = useMemo(() => {
     return (clinicalNotes as ClinicalNoteRecord[])
       .filter(
         (n) =>
-          n.patientId?.toLowerCase() === (id || '').toLowerCase() ||
-          n.patient?.patientCode?.toLowerCase() === (id || '').toLowerCase() ||
-          (patient?.backendId && n.patientId?.toLowerCase() === patient.backendId.toLowerCase())
+          (n.patientId && patientKeys.has(n.patientId.toLowerCase())) ||
+          (n.patient?.patientCode && patientKeys.has(n.patient.patientCode.toLowerCase()))
       )
       .sort((a, b) => {
         const dateA = a.consultationDate || a.visitDate || a.createdAt || ''
         const dateB = b.consultationDate || b.visitDate || b.createdAt || ''
         return dateB.localeCompare(dateA)
       })
-  }, [clinicalNotes, id, patient?.backendId])
+  }, [clinicalNotes, patientKeys])
 
   const patientInvoices = useMemo(() => {
     return invoices
       .filter(
         (inv) =>
-          Boolean(inv?.patientId) &&
-          (inv.patientId.toLowerCase() === (id || '').toLowerCase() ||
-            Boolean(patient?.backendId && inv.patientId.toLowerCase() === patient.backendId.toLowerCase()))
+          Boolean(inv?.patientId) && patientKeys.has(inv.patientId.toLowerCase())
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  }, [invoices, id, patient?.backendId])
+  }, [invoices, patientKeys])
 
   const patientPlans = useMemo(() => {
     return (treatmentPlans as TreatmentPlanRecord[])
       .filter((plan) =>
-        plan.patientId?.toLowerCase() === (id || '').toLowerCase() ||
-        (patient?.backendId && plan.patientId?.toLowerCase() === patient.backendId.toLowerCase()) ||
-        (plan.patient?.patientCode && plan.patient.patientCode.toLowerCase() === (id || '').toLowerCase())
+        (plan.patientId && patientKeys.has(plan.patientId.toLowerCase())) ||
+        (plan.patient?.patientCode && patientKeys.has(plan.patient.patientCode.toLowerCase()))
       )
-  }, [treatmentPlans, id, patient?.backendId])
+  }, [treatmentPlans, patientKeys])
 
   const patientDocs = useMemo(() => {
     return (patientDocuments as PatientDocumentRecord[])
-      .filter((doc) => doc.patientId.toLowerCase() === (id || '').toLowerCase())
-  }, [patientDocuments, id])
+      .filter((doc) => Boolean(doc.patientId) && patientKeys.has(doc.patientId.toLowerCase()))
+  }, [patientDocuments, patientKeys])
 
   const patientConsentList = useMemo(() => {
-    const keys = new Set(
-      [id, patient?.id, patient?.backendId]
-        .filter((v): v is string => Boolean(v))
-        .map((v) => v.toLowerCase()),
-    )
     return (patientConsents as PatientConsentRecord[]).filter(
       (c) =>
-        (c.patientId && keys.has(c.patientId.toLowerCase())) ||
-        (c.patientUuid && keys.has(c.patientUuid.toLowerCase())),
+        (c.patientId && patientKeys.has(c.patientId.toLowerCase())) ||
+        (c.patientUuid && patientKeys.has(c.patientUuid.toLowerCase())),
     )
-  }, [patientConsents, id, patient?.id, patient?.backendId])
+  }, [patientConsents, patientKeys])
 
   const patientPrescriptions = useMemo(() => {
     return (prescriptions as PrescriptionRecord[]).filter(
       (p) =>
-        p.patientId?.toLowerCase() === (id || '').toLowerCase() ||
-        p.patient?.patientCode?.toLowerCase() === (id || '').toLowerCase() ||
-        (patient?.backendId && p.patientId?.toLowerCase() === patient.backendId.toLowerCase())
+        (p.patientId && patientKeys.has(p.patientId.toLowerCase())) ||
+        (p.patient?.patientCode && patientKeys.has(p.patient.patientCode.toLowerCase()))
     )
-  }, [prescriptions, id, patient?.backendId])
+  }, [prescriptions, patientKeys])
 
   const clinicalTotalCount = patientPrescriptions.length + patientNotes.length + patientPlans.length
   const documentsTotalCount = patientDocs.length + patientConsentList.length
