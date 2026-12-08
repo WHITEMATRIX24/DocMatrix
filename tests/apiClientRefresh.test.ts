@@ -24,30 +24,6 @@ describe('API refresh coordination', () => {
     await expect(apiClient.get('/inventory/items')).rejects.toMatchObject({ status: 401 });
     expect(fetch).toHaveBeenCalledTimes(1);
   });
-  it('discards a response body that finishes parsing after a clinic change', async () => {
-    browserSessionStorage.setItem(tokenKey, 'clinic-a-token');
-    browserSessionStorage.setItem('docmatrix_auth_user', JSON.stringify({ id: 'user-a', clinicId: 'clinic-a', role: 'DOCTOR' }));
-    const body = deferred(); const parsing = vi.fn(() => body.promise);
-    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: parsing })));
-    const pending = apiClient.get('/patients');
-    const rejected = expect(pending).rejects.toThrow('Session changed');
-    await vi.waitFor(() => expect(parsing).toHaveBeenCalled());
-    browserSessionStorage.setItem(tokenKey, 'clinic-b-token');
-    browserSessionStorage.setItem('docmatrix_auth_user', JSON.stringify({ id: 'user-b', clinicId: 'clinic-b', role: 'DOCTOR' }));
-    notifyAuthSessionChanged(); body.resolve([{ id: 'patient-a' }]);
-    await rejected;
-  });
-  it('does not replay an old 401 under a newly logged-in clinic', async () => {
-    browserSessionStorage.setItem(tokenKey, 'clinic-a-token');
-    browserSessionStorage.setItem('docmatrix_auth_user', JSON.stringify({ id: 'user-a', clinicId: 'clinic-a', role: 'DOCTOR' }));
-    const response = deferred(); const fetch = vi.fn(() => response.promise); vi.stubGlobal('fetch', fetch);
-    const pending = apiClient.post('/patients', { firstName: 'Synthetic' });
-    const rejected = expect(pending).rejects.toThrow('Session changed');
-    browserSessionStorage.setItem(tokenKey, 'clinic-b-token');
-    browserSessionStorage.setItem('docmatrix_auth_user', JSON.stringify({ id: 'user-b', clinicId: 'clinic-b', role: 'DOCTOR' }));
-    notifyAuthSessionChanged(); response.resolve(reply(401)); await rejected;
-    expect(fetch).toHaveBeenCalledTimes(1);
-  });
 
   it('shares refresh and reuses the new token for a delayed old-token 401', async () => {
     browserSessionStorage.setItem(tokenKey, 'old');

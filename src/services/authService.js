@@ -10,7 +10,7 @@ import { clearClinicStore, initClinicSession } from './clinicStore';
 import { clearInventoryStore, initInventorySession } from './adaptiveInventoryStore';
 import { clearClinicStaffStore, fetchAndSyncClinicStaff } from './clinicStaffStore';
 import { clearBillingStore, initBillingSession } from './billingStore';
-import { getAuthSessionIdentity, notifyAuthSessionChanged, notifyAuthSessionRefreshed } from './authSession';
+import { notifyAuthSessionChanged } from './authSession';
 
 export function clearAllClinicStores() {
   try { clearClinicStore(); } catch {}
@@ -105,7 +105,6 @@ export async function login(email, password, rememberMe = false, code = '') {
         browserLocalStorage.removeItem(STORAGE_KEYS.REMEMBER_EMAIL);
       }
 
-      notifyAuthSessionChanged();
       initAllClinicStores(res.user.clinicId);
 
       return { user: res.user, token: res.token };
@@ -274,10 +273,9 @@ export async function restoreSession() {
     const activeToken = browserSessionStorage.getItem(STORAGE_KEYS.TOKEN) || browserLocalStorage.getItem(STORAGE_KEYS.TOKEN);
     if (token && activeToken !== token) return getCurrentUser();
     if (res?.id) {
-      const previousIdentity = getAuthSessionIdentity();
       const storage = browserLocalStorage.getItem(STORAGE_KEYS.TOKEN) ? browserLocalStorage : browserSessionStorage;
       storage.setItem(STORAGE_KEYS.USER, JSON.stringify(res));
-      notifyAuthSessionRefreshed(previousIdentity);
+      notifyAuthSessionChanged();
       return res;
     }
   } catch (error) {
