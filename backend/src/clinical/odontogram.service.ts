@@ -64,9 +64,166 @@ export class OdontogramService {
   }
 
   private surfacesSignature(surfaces: string[]): string {
-    return Array.from(new Set(surfaces.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)))
-      .sort()
-      .join('|');
+    return (
+      Array.from(
+        new Set(
+          surfaces
+            .map((s) => String(s || '').trim().toUpperCase())
+            .filter(Boolean),
+        ),
+      )
+        .sort()
+        .join('|') || 'WHOLE'
+    );
+  }
+
+  private async lockOdontogram(tx: any, clinicId: string, odontogramId: string): Promise<void> {
+    await tx.$queryRaw?.(
+      Prisma.sql`SELECT id FROM "PatientOdontogram" WHERE id=${odontogramId} AND "clinicId"=${clinicId} FOR UPDATE`,
+    );
+  }
+
+  private async upsertCompletedConditionTx(
+    tx: any,
+    params: {
+      clinicId: string;
+      odontogramId: string;
+      patientId: string;
+      toothNumber: number;
+      conditionCode: string;
+      conditionName: string;
+      category: string;
+      surfaces: string[];
+      colorHex: string;
+      notes?: string | null;
+      severity?: string | null;
+      appointmentId?: string | null;
+      actor?: AuthenticatedUser;
+      timestamp: Date;
+    },
+  ): Promise<{ record: any; reused: boolean }> {
+    const surfaceKey = this.surfacesSignature(params.surfaces);
+    const siblings = await tx.odontogramCondition.findMany({
+      where: {
+        clinicId: params.clinicId,
+        odontogramId: params.odontogramId,
+        toothNumber: params.toothNumber,
+      },
+    });
+    const dup = siblings.find(
+      (c: any) =>
+        c.conditionCode === params.conditionCode &&
+        c.clinicalState === 'COMPLETED' &&
+        c.status === 'ACTIVE' &&
+        (c.surfaceKey || this.surfacesSignature(c.surfaces || [])) === surfaceKey,
+    );
+
+    if (dup) {
+      const updated = await tx.odontogramCondition.update({
+        where: { id: dup.id },
+        data: {
+          surfaces: params.surfaces,
+          surfaceKey,
+          notes: params.notes || dup.notes,
+          appointmentId: params.appointmentId || dup.appointmentId || null,
+          diagnosedById: params.actor?.id || dup.diagnosedById,
+          diagnosedByName: params.actor?.fullName || dup.diagnosedByName || 'Dentist',
+          diagnosedAt: params.timestamp,
+        },
+      });
+      return { record: updated, reused: true };
+    }
+
+    const created = await tx.odontogramCondition.create({
+      data: {
+        clinicId: params.clinicId,
+        odontogramId: params.odontogramId,
+        patientId: params.patientId,
+        toothNumber: params.toothNumber,
+        toothType: getFdiToothType(params.toothNumber),
+        conditionCode: params.conditionCode,
+        conditionName: params.conditionName,
+        category: params.category,
+        surfaces: params.surfaces,
+        surfaceKey,
+        clinicalState: 'COMPLETED',
+        status: 'ACTIVE',
+        severity: params.severity || null,
+        colorHex: params.colorHex,
+        notes: params.notes || null,
+        appointmentId: params.appointmentId || null,
+        diagnosedById: params.actor?.id || null,
+        diagnosedByName: params.actor?.fullName || 'Dentist',
+        diagnosedAt: params.timestamp,
+      },
+    });
+    return { record: created, reused: false };
+  }
+
+  private validatePeriodontalSiteMap(
+    map: unknown,
+    fieldName: string,
+    min: number,
+    max: number,
+    required: boolean,
+  ): Record<string, number> | null {
+    if (map === undefined) {
+      if (required) {
+        throw new BadRequestException(`${fieldName} measurements are required.`);
+      }
+      return null;
+    }
+    if (typeof map !== 'object' || map === null || Array.isArray(map)) {
+      throw new BadRequestException(`${fieldName} must be an object mapping periodontal sites to mm values.`);
+    }
+    const allowedSites = new Set(['mb', 'b', 'db', 'ml', 'l', 'dl', 'mp', 'p', 'dp', 'mf', 'f', 'df']);
+    const entries = Object.entries(map as Record<string, unknown>);
+    if (entries.length === 0 || entries.length > 12) {
+      throw new BadRequestException(`${fieldName} must contain between 1 and 12 valid periodontal sites.`);
+    }
+    const normalized: Record<string, number> = {};
+    for (const [rawKey, rawNum] of entries) {
+      if (rawKey === '__proto__' || rawKey === 'constructor' || rawKey === 'prototype') {
+        throw new BadRequestException(`Invalid site key in ${fieldName}.`);
+      }
+      const site = rawKey.trim().toLowerCase();
+      if (!allowedSites.has(site)) {
+        throw new BadRequestException(`Invalid periodontal site "${rawKey}" in ${fieldName}.`);
+      }
+      if (typeof rawNum !== 'number' || !Number.isFinite(rawNum)) {
+        throw new BadRequestException(`${fieldName}.${site} must be a valid finite number.`);
+      }
+      if (rawNum < min || rawNum > max) {
+        throw new BadRequestException(`${fieldName}.${site} must be between ${min} and ${max} mm.`);
+      }
+      normalized[site] = rawNum;
+    }
+    return normalized;
+  }
+
+  private validatePeriodontalEntry(dto: SavePeriodontalEntryDto): void {
+    if (!Number.isInteger(dto.toothNumber) || !ALL_FDI_TEETH.includes(dto.toothNumber)) {
+      throw new BadRequestException('Invalid FDI tooth number.');
+    }
+    this.validatePeriodontalSiteMap(dto.pocketDepths, 'pocketDepths', 0, 20, true);
+    this.validatePeriodontalSiteMap(dto.gingivalMargins, 'gingivalMargins', -15, 15, false);
+    this.validatePeriodontalSiteMap(dto.cal, 'cal', 0, 20, false);
+
+    if (dto.recession !== undefined) {
+      if (!Number.isInteger(dto.recession) || dto.recession < 0 || dto.recession > 20) {
+        throw new BadRequestException('recession must be an integer between 0 and 20 mm.');
+      }
+    }
+    if (dto.mobility !== undefined) {
+      if (!Number.isInteger(dto.mobility) || dto.mobility < 0 || dto.mobility > 3) {
+        throw new BadRequestException('mobility must be an integer between 0 and 3.');
+      }
+    }
+    if (dto.furcation !== undefined) {
+      if (!Number.isInteger(dto.furcation) || dto.furcation < 0 || dto.furcation > 3) {
+        throw new BadRequestException('furcation must be an integer between 0 and 3.');
+      }
+    }
   }
 
   private parseDateOrThrow(raw: string | undefined, fieldName: string): Date | null {
@@ -343,42 +500,33 @@ export class OdontogramService {
         appointmentId: dto.appointmentId,
       });
       const odontogram = await this.ensureOdontogram(tx, clinicId, patient.id, actor);
+      await this.lockOdontogram(tx, clinicId, odontogram.id);
       const now = new Date();
       const targetState = dto.clinicalState || 'EXISTING';
+      const surfaceKey = this.surfacesSignature(surfaces);
 
       let created: any;
+      let wasDuplicateReused = false;
       if (targetState === 'COMPLETED') {
-        const existingCompleted = await tx.odontogramCondition.findMany({
-          where: {
-            clinicId,
-            odontogramId: odontogram.id,
-            toothNumber: dto.toothNumber,
-          },
+        const result = await this.upsertCompletedConditionTx(tx, {
+          clinicId,
+          odontogramId: odontogram.id,
+          patientId: patient.id,
+          toothNumber: dto.toothNumber,
+          conditionCode,
+          conditionName,
+          category,
+          surfaces,
+          colorHex,
+          severity: dto.severity || null,
+          notes: dto.notes?.trim() || null,
+          appointmentId: dto.appointmentId || null,
+          actor,
+          timestamp: now,
         });
-        const targetSig = this.surfacesSignature(surfaces);
-        const dup = existingCompleted.find(
-          (c: any) =>
-            c.conditionCode === conditionCode &&
-            c.clinicalState === 'COMPLETED' &&
-            c.status === 'ACTIVE' &&
-            this.surfacesSignature(c.surfaces || []) === targetSig,
-        );
-        if (dup) {
-          created = await tx.odontogramCondition.update({
-            where: { id: dup.id },
-            data: {
-              notes: dto.notes?.trim() || dup.notes,
-              appointmentId: dto.appointmentId || dup.appointmentId || null,
-              diagnosedById: actor?.id || dup.diagnosedById,
-              diagnosedByName: actor?.fullName || dup.diagnosedByName || 'Dentist',
-              diagnosedAt: now,
-            },
-          });
-        }
-      }
-
-      const wasDuplicateReused = Boolean(created);
-      if (!created) {
+        created = result.record;
+        wasDuplicateReused = result.reused;
+      } else {
         created = await tx.odontogramCondition.create({
           data: {
             clinicId,
@@ -390,6 +538,7 @@ export class OdontogramService {
             conditionName,
             category,
             surfaces,
+            surfaceKey,
             clinicalState: targetState,
             status: 'ACTIVE',
             severity: dto.severity || null,
@@ -460,6 +609,7 @@ export class OdontogramService {
       if (!existing) {
         throw new NotFoundException(`Odontogram condition "${conditionId}" not found.`);
       }
+      await this.lockOdontogram(tx, clinicId, existing.odontogramId);
       await this.validateLinkedEntities(tx, clinicId, patient.id, {
         appointmentId: dto.appointmentId,
       });
@@ -467,9 +617,12 @@ export class OdontogramService {
       const nextSurfaces = dto.surfaces
         ? this.normalizeSurfaces(existing.toothNumber, dto.surfaces)
         : existing.surfaces;
+      const nextSurfaceKey = this.surfacesSignature(nextSurfaces);
       const nextState = dto.clinicalState || existing.clinicalState;
       const nextStatus = dto.status || existing.status;
+      const now = new Date();
 
+      let updated: any;
       if (nextState === 'COMPLETED' && nextStatus === 'ACTIVE') {
         const siblings = await tx.odontogramCondition.findMany({
           where: {
@@ -478,32 +631,53 @@ export class OdontogramService {
             toothNumber: existing.toothNumber,
           },
         });
-        const targetSig = this.surfacesSignature(nextSurfaces);
         const dup = siblings.find(
           (c: any) =>
             c.id !== existing.id &&
             c.conditionCode === existing.conditionCode &&
             c.clinicalState === 'COMPLETED' &&
             c.status === 'ACTIVE' &&
-            this.surfacesSignature(c.surfaces || []) === targetSig,
+            (c.surfaceKey || this.surfacesSignature(c.surfaces || [])) === nextSurfaceKey,
         );
         if (dup) {
-          throw new BadRequestException(
-            `An active completed "${existing.conditionCode}" record already exists for tooth #${existing.toothNumber} on matching surfaces.`,
-          );
+          // Reuse existing active COMPLETED record rather than creating or keeping a duplicate.
+          await tx.odontogramCondition.update({
+            where: { id: existing.id },
+            data: {
+              status: 'ARCHIVED',
+              surfaces: nextSurfaces,
+              surfaceKey: nextSurfaceKey,
+            },
+          });
+          updated = await tx.odontogramCondition.update({
+            where: { id: dup.id },
+            data: {
+              surfaces: nextSurfaces,
+              surfaceKey: nextSurfaceKey,
+              ...(dto.severity !== undefined ? { severity: dto.severity } : {}),
+              ...(dto.notes !== undefined ? { notes: dto.notes.trim() || dup.notes } : {}),
+              appointmentId: dto.appointmentId || dup.appointmentId || existing.appointmentId || null,
+              diagnosedById: actor?.id || dup.diagnosedById,
+              diagnosedByName: actor?.fullName || dup.diagnosedByName || 'Dentist',
+              diagnosedAt: now,
+            },
+          });
         }
       }
 
-      const updated = await tx.odontogramCondition.update({
-        where: { id: existing.id },
-        data: {
-          surfaces: nextSurfaces,
-          ...(dto.clinicalState ? { clinicalState: dto.clinicalState } : {}),
-          ...(dto.status ? { status: dto.status } : {}),
-          ...(dto.severity !== undefined ? { severity: dto.severity } : {}),
-          ...(dto.notes !== undefined ? { notes: dto.notes.trim() || null } : {}),
-        },
-      });
+      if (!updated) {
+        updated = await tx.odontogramCondition.update({
+          where: { id: existing.id },
+          data: {
+            surfaces: nextSurfaces,
+            surfaceKey: nextSurfaceKey,
+            ...(dto.clinicalState ? { clinicalState: dto.clinicalState } : {}),
+            ...(dto.status ? { status: dto.status } : {}),
+            ...(dto.severity !== undefined ? { severity: dto.severity } : {}),
+            ...(dto.notes !== undefined ? { notes: dto.notes.trim() || null } : {}),
+          },
+        });
+      }
 
       await tx.odontogramHistory.create({
         data: {
@@ -631,6 +805,7 @@ export class OdontogramService {
       if (!existing) {
         throw new NotFoundException(`Odontogram treatment "${treatmentId}" not found.`);
       }
+      await this.lockOdontogram(tx, clinicId, existing.odontogramId);
 
       await this.validateLinkedEntities(tx, clinicId, patient.id, {
         appointmentId: dto.appointmentId,
@@ -699,57 +874,22 @@ export class OdontogramService {
         if (resultingCode) {
           const def = findConditionDefinition(resultingCode);
           const resolvedCode = def?.code || resultingCode;
-          const targetSig = this.surfacesSignature(nextSurfaces);
-          const existingCompleted = await tx.odontogramCondition.findMany({
-            where: {
-              clinicId,
-              odontogramId: existing.odontogramId,
-              toothNumber: existing.toothNumber,
-            },
-          });
-          const duplicateCondition = existingCompleted.find(
-            (c: any) =>
-              c.conditionCode === resolvedCode &&
-              c.clinicalState === 'COMPLETED' &&
-              c.status === 'ACTIVE' &&
-              this.surfacesSignature(c.surfaces || []) === targetSig,
-          );
           const completionNote = `Completed: ${existing.procedureName}${dto.notes ? ` — ${dto.notes}` : ''}`;
-
-          if (duplicateCondition) {
-            await tx.odontogramCondition.update({
-              where: { id: duplicateCondition.id },
-              data: {
-                notes: completionNote,
-                appointmentId: dto.appointmentId || existing.appointmentId || duplicateCondition.appointmentId || null,
-                diagnosedById: actor?.id || duplicateCondition.diagnosedById,
-                diagnosedByName: actor?.fullName || duplicateCondition.diagnosedByName || 'Dentist',
-                diagnosedAt: completedDate || new Date(),
-              },
-            });
-          } else {
-            await tx.odontogramCondition.create({
-              data: {
-                clinicId,
-                odontogramId: existing.odontogramId,
-                patientId: patient.id,
-                toothNumber: existing.toothNumber,
-                toothType: getFdiToothType(existing.toothNumber),
-                conditionCode: resolvedCode,
-                conditionName: def?.name || existing.procedureName,
-                category: def?.category || 'Restorative',
-                surfaces: nextSurfaces,
-                clinicalState: 'COMPLETED',
-                status: 'ACTIVE',
-                colorHex: def?.colorHex || '#2563eb',
-                notes: completionNote,
-                appointmentId: dto.appointmentId || existing.appointmentId || null,
-                diagnosedById: actor?.id || null,
-                diagnosedByName: actor?.fullName || 'Dentist',
-                diagnosedAt: completedDate || new Date(),
-              },
-            });
-          }
+          await this.upsertCompletedConditionTx(tx, {
+            clinicId,
+            odontogramId: existing.odontogramId,
+            patientId: patient.id,
+            toothNumber: existing.toothNumber,
+            conditionCode: resolvedCode,
+            conditionName: def?.name || existing.procedureName,
+            category: def?.category || 'Restorative',
+            surfaces: nextSurfaces,
+            colorHex: def?.colorHex || '#2563eb',
+            notes: completionNote,
+            appointmentId: dto.appointmentId || existing.appointmentId || null,
+            actor,
+            timestamp: completedDate || new Date(),
+          });
         }
       }
 
@@ -819,6 +959,7 @@ export class OdontogramService {
     dto: SavePeriodontalEntryDto,
     actor?: AuthenticatedUser,
   ) {
+    this.validatePeriodontalEntry(dto);
     const patient = await this.resolvePatient(clinicId, patientIdOrCode);
     return this.prisma.$transaction(async (tx) => {
       const odontogram = await this.ensureOdontogram(tx, clinicId, patient.id, actor);

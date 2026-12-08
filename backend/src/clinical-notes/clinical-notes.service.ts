@@ -5,8 +5,10 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { AuditLogService } from '../common/services/audit-log.service.js';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
 import { CreateClinicalNoteDto } from './dto/create-clinical-note.dto.js';
 import { UpdateClinicalNoteDto } from './dto/update-clinical-note.dto.js';
@@ -16,7 +18,10 @@ import { Prisma } from '@prisma/client';
 
 @Injectable()
 export class ClinicalNotesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly auditLog?: AuditLogService,
+  ) {}
 
   private readonly appointmentSummarySelect = {
     id: true,
@@ -85,6 +90,26 @@ export class ClinicalNotesService {
     }
   }
 
+  private recordClinicalAudit(
+    clinicId: string,
+    user: AuthenticatedUser,
+    action: string,
+    description: string,
+    metadata?: Record<string, unknown>,
+  ): void {
+    this.auditLog?.recordEvent({
+      clinicId,
+      module: 'Clinical',
+      action,
+      actorId: user.id,
+      actorName: user.fullName || (user as any).name || 'Clinician',
+      actorRole: user.role,
+      description,
+      outcome: 'SUCCESS',
+      metadata,
+    });
+  }
+
   /**
    * Concurrency-safe atomic note number generator.
    * Utilizes PostgreSQL atomic row-level lock on ClinicSequence.
@@ -126,6 +151,12 @@ export class ClinicalNotesService {
     dto: CreateClinicalNoteDto,
   ) {
     this.assertAuthorizedDoctor(currentUser);
+    if (!dto.chiefComplaint?.trim()) {
+      throw new BadRequestException('Chief Complaint is required.');
+    }
+    if (!dto.primaryDiagnosis?.trim()) {
+      throw new BadRequestException('Primary Diagnosis is required.');
+    }
     const patient = await this.resolvePatient(clinicId, dto.patientId);
     if (!patient) {
       throw new NotFoundException('Patient not found in this clinic.');
@@ -227,6 +258,18 @@ export class ClinicalNotesService {
         },
         include: this.noteInclude,
       });
+
+      this.recordClinicalAudit(
+        clinicId,
+        currentUser,
+        shouldFinalize ? 'CLINICAL_NOTE_CREATE_FINALIZED' : 'CLINICAL_NOTE_CREATE_DRAFT',
+        `Created clinical note ${created.noteNumber} (${created.status})`,
+        {
+          clinicalNoteId: created.id,
+          patientId: created.patientId,
+          appointmentId: created.appointmentId || null,
+        },
+      );
 
       return created;
     });
@@ -403,6 +446,9 @@ export class ClinicalNotesService {
       data.consultationType = dto.consultationType;
     }
     if (dto.chiefComplaint !== undefined) {
+      if (!dto.chiefComplaint.trim()) {
+        throw new BadRequestException('Chief Complaint cannot be empty.');
+      }
       data.chiefComplaint = dto.chiefComplaint.trim();
     }
     if (dto.symptoms !== undefined) {
@@ -434,6 +480,9 @@ export class ClinicalNotesService {
       data.examinationNotes = dto.examinationNotes.trim() || null;
     }
     if (dto.primaryDiagnosis !== undefined) {
+      if (!dto.primaryDiagnosis.trim()) {
+        throw new BadRequestException('Primary Diagnosis cannot be empty.');
+      }
       data.primaryDiagnosis = dto.primaryDiagnosis.trim();
     }
     if (dto.additionalDiagnoses !== undefined) {
@@ -477,11 +526,25 @@ export class ClinicalNotesService {
       data.patientAdvice = dto.patientAdvice.trim() || null;
     }
 
-    return tx.clinicalNote.update({
+    const updated = await tx.clinicalNote.update({
       where: { id },
       data,
       include: this.noteInclude,
     });
+
+    this.recordClinicalAudit(
+      clinicId,
+      currentUser,
+      'CLINICAL_NOTE_UPDATE_DRAFT',
+      `Updated draft clinical note ${updated.noteNumber}`,
+      {
+        clinicalNoteId: updated.id,
+        patientId: updated.patientId,
+        appointmentId: updated.appointmentId || null,
+      },
+    );
+
+    return updated;
 
     }, { maxWait: 10000, timeout: 20000 });
   }
@@ -512,7 +575,7 @@ export class ClinicalNotesService {
       throw new BadRequestException('Clinical note is already finalized.');
     }
 
-    return tx.clinicalNote.update({
+    const finalized = await tx.clinicalNote.update({
       where: { id },
       data: {
         status: 'FINALIZED',
@@ -522,6 +585,20 @@ export class ClinicalNotesService {
       },
       include: this.noteInclude,
     });
+
+    this.recordClinicalAudit(
+      clinicId,
+      currentUser,
+      'CLINICAL_NOTE_FINALIZED',
+      `Finalized clinical note ${finalized.noteNumber}`,
+      {
+        clinicalNoteId: finalized.id,
+        patientId: finalized.patientId,
+        appointmentId: finalized.appointmentId || null,
+      },
+    );
+
+    return finalized;
 
     }, { maxWait: 10000, timeout: 20000 });
   }
@@ -536,32 +613,53 @@ export class ClinicalNotesService {
     dto: CreateAddendumDto,
   ) {
     this.assertAuthorizedDoctor(currentUser);
-
-    const existing = await this.prisma.clinicalNote.findFirst({
-      where: { id, clinicId },
-    });
-
-    if (!existing) {
-      throw new NotFoundException('Clinical note not found.');
+    const trimmedContent = dto.content?.trim();
+    if (!trimmedContent) {
+      throw new BadRequestException('Addendum content cannot be empty.');
     }
 
-    if (existing.status !== 'FINALIZED') {
-      throw new BadRequestException(
-        'Addenda can only be appended to finalized clinical notes. Please edit the draft directly.',
-      );
-    }
+    return this.prisma.$transaction(async (tx) => {
+      await lockTenantRecord(tx, 'ClinicalNote', clinicId, id);
 
-    const addendum = await this.prisma.clinicalNoteAddendum.create({
-      data: {
-        clinicalNoteId: id,
+      const existing = await tx.clinicalNote.findFirst({
+        where: { id, clinicId },
+      });
+
+      if (!existing) {
+        throw new NotFoundException('Clinical note not found.');
+      }
+
+      if (existing.status !== 'FINALIZED') {
+        throw new BadRequestException(
+          'Addenda can only be appended to finalized clinical notes. Please edit the draft directly.',
+        );
+      }
+
+      const addendum = await tx.clinicalNoteAddendum.create({
+        data: {
+          clinicalNoteId: id,
+          clinicId,
+          authorId: currentUser.id,
+          authorName: currentUser.fullName || (currentUser as any).name || 'Attending Doctor',
+          content: trimmedContent,
+        },
+      });
+
+      this.recordClinicalAudit(
         clinicId,
-        authorId: currentUser.id,
-        authorName: currentUser.fullName || (currentUser as any).name || 'Attending Doctor',
-        content: dto.content.trim(),
-      },
-    });
+        currentUser,
+        'CLINICAL_NOTE_ADDENDUM_CREATED',
+        `Appended addendum to finalized clinical note ${existing.noteNumber}`,
+        {
+          clinicalNoteId: existing.id,
+          addendumId: addendum.id,
+          patientId: existing.patientId,
+          appointmentId: existing.appointmentId || null,
+        },
+      );
 
-    return addendum;
+      return addendum;
+    }, { maxWait: 10000, timeout: 20000 });
   }
 
   /**

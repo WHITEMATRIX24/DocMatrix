@@ -143,6 +143,15 @@ export const ClinicalNotePrintModal: React.FC<ClinicalNotePrintModalProps> = ({
               <p style={{ margin: '2px 0 0' }}>
                 <strong>Consultation Type:</strong> {note.consultationType || 'Routine Consultation'}
               </p>
+              {(note.appointmentId || note.appointment) && (
+                <p style={{ margin: '2px 0 0' }}>
+                  <strong>Linked Appointment:</strong>{' '}
+                  {note.appointment?.startTime
+                    ? note.appointment.startTime.slice(0, 10)
+                    : note.appointment?.date || note.appointmentId}
+                  {note.appointment?.treatmentType ? ` (${note.appointment.treatmentType})` : ''}
+                </p>
+              )}
             </div>
           </div>
 
@@ -284,7 +293,7 @@ export const ClinicalNotePrintModal: React.FC<ClinicalNotePrintModalProps> = ({
               <h3 className="cn-print-section-title">8. Post-Finalization Addenda</h3>
               {note.addenda.map((ad, idx) => (
                 <div key={ad.id || idx} style={{ marginBottom: '6px', fontSize: '12px' }}>
-                  <strong>Addendum #{idx + 1} ({new Date(ad.createdAt).toLocaleString()} by {ad.doctorName || 'Doctor'}):</strong>{' '}
+                  <strong>Addendum #{idx + 1} ({new Date(ad.createdAt).toLocaleString()} by {ad.authorName || ad.doctorName || 'Doctor'}):</strong>{' '}
                   {ad.content}
                 </div>
               ))}

@@ -429,6 +429,7 @@ model OdontogramCondition {
   conditionName   String
   category        String   @default("Pathology")
   surfaces        String[] // ['M','D','B','L','O'] or ['M','D','F','L','I'] or ['WHOLE']
+  surfaceKey      String   @default("WHOLE")
   clinicalState   String   @default("EXISTING") // 'EXISTING' | 'PLANNED' | 'COMPLETED'
   status          String   @default("ACTIVE") // 'ACTIVE' | 'RESOLVED' | 'ARCHIVED'
   severity        String?

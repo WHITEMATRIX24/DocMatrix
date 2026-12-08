@@ -11,19 +11,35 @@ import {
   ThumbsDown,
   UserCheck,
   Calendar,
+  ShieldAlert,
+  ShieldCheck,
+  Play,
+  FileSignature,
 } from 'lucide-react';
 import {
   type TreatmentPlanRecord,
   type TreatmentPlanStageRecord,
   type TreatmentPlanItemRecord,
+  type PatientConsentRecord,
   recordTreatmentPlanAcceptance,
   recordTreatmentPlanRejection,
   updateTreatmentPlanItemStatus,
+  updateTreatmentPlanStatus,
+  upsertPatientConsentRecord,
+  mapRemoteConsent,
+  hasAuthToken,
   useClinicData,
   isDemoSession,
 } from '../../services/clinicStore';
+import {
+  generatePatientConsentApi,
+  inspectSurgicalConsentForProcedure,
+  isSurgicalProcedureClient,
+  matchFrontendConsentTemplate,
+} from '../../services/consentService';
 import { getCurrentUser } from '../../services/authService';
 import { TreatmentPlanContext, TreatmentPlanWorkflow } from './TreatmentPlanWorkflow';
+import { ConsentDocumentModal } from './ConsentDocumentModal';
 import '../../pages/clinical/treatmentPlans.css';
 
 interface TreatmentPlanDetailsModalProps {
@@ -39,12 +55,20 @@ export const TreatmentPlanDetailsModal: React.FC<TreatmentPlanDetailsModalProps>
   onClose,
   onPrint,
 }) => {
-  const { treatmentPlans, patientDocuments } = useClinicData();
+  const {
+    treatmentPlans = [],
+    patientDocuments = [],
+    patientConsents = [],
+    patients = [],
+  } = useClinicData();
   const plan = treatmentPlans.find(p => p.id === initialPlan.id || (initialPlan.backendId && p.id === initialPlan.backendId)) || initialPlan;
   const [activeTab, setActiveTab] = useState<'stages' | 'history' | 'clinical' | 'audit'>('stages');
   const [completedItem, setCompletedItem] = useState<TreatmentPlanItemRecord | null>(null);
   const [mutationError, setMutationError] = useState('');
   const [updatingItem, setUpdatingItem] = useState<string | null>(null);
+  const [updatingPlanStatus, setUpdatingPlanStatus] = useState(false);
+  const [generatingConsentItemId, setGeneratingConsentItemId] = useState<string | null>(null);
+  const [activeConsentModal, setActiveConsentModal] = useState<PatientConsentRecord | null>(null);
   const role = getCurrentUser()?.role || (isDemoSession() ? 'ORGANIZATION_ADMIN' : '');
   const canPlan = ['DOCTOR', 'ORGANIZATION_ADMIN', 'BRANCH_ADMIN'].includes(role);
   const [showAcceptModal, setShowAcceptModal] = useState(false);
@@ -101,6 +125,87 @@ export const TreatmentPlanDetailsModal: React.FC<TreatmentPlanDetailsModalProps>
       progressPct: pct,
     };
   }, [plan.stages]);
+
+  const surgicalConsentSummary = useMemo(() => {
+    const matchedPatient = patients.find(
+      (p) =>
+        p.id === plan.patientId ||
+        p.backendId === plan.patientId ||
+        p.patientCode === plan.patientId ||
+        (plan.patientUuid && (p.backendId === plan.patientUuid || p.id === plan.patientUuid)),
+    );
+    const patientIds = Array.from(
+      new Set(
+        [
+          plan.patientId,
+          plan.patientUuid,
+          plan.patient?.id,
+          plan.patient?.patientCode,
+          matchedPatient?.id,
+          matchedPatient?.backendId,
+          matchedPatient?.patientCode,
+        ].filter((v): v is string => Boolean(v && String(v).trim())),
+      ),
+    );
+    const surgicalItems: Array<{
+      itemId: string;
+      procedureName: string;
+      procedureCode?: string;
+      category: string;
+      toothNumber?: string;
+      state: 'signed' | 'pending' | 'expired' | 'revoked' | 'declined' | 'cancelled' | 'missing';
+      consentId?: string | null;
+    }> = [];
+
+    const stages = plan.stages || [];
+    if (stages.length > 0) {
+      for (const st of stages) {
+        for (const it of st.items || []) {
+          if (it.status === 'CANCELLED') continue;
+          if (isSurgicalProcedureClient({ category: it.category, procedureName: it.procedureName, procedureCode: it.procedureCode })) {
+            const inspected = inspectSurgicalConsentForProcedure({
+              consents: patientConsents,
+              patientIds,
+              procedure: { category: it.category, procedureName: it.procedureName, procedureCode: it.procedureCode },
+              treatmentPlanId: plan.backendId || plan.id,
+            });
+            surgicalItems.push({
+              itemId: it.id,
+              procedureName: it.procedureName,
+              procedureCode: it.procedureCode,
+              category: it.category,
+              toothNumber: it.toothNumber,
+              state: inspected.state,
+              consentId: inspected.consent?.id || null,
+            });
+          }
+        }
+      }
+    } else if (isSurgicalProcedureClient({ category: plan.category, procedureName: plan.procedure || plan.title })) {
+      const inspected = inspectSurgicalConsentForProcedure({
+        consents: patientConsents,
+        patientIds,
+        procedure: { category: plan.category, procedureName: plan.procedure || plan.title },
+        treatmentPlanId: plan.backendId || plan.id,
+      });
+      surgicalItems.push({
+        itemId: plan.id,
+        procedureName: plan.procedure || plan.title || 'Surgical Procedure',
+        category: plan.category || 'Oral Surgery',
+        toothNumber: plan.toothNumber,
+        state: inspected.state,
+        consentId: inspected.consent?.id || null,
+      });
+    }
+
+    const missingOrInvalid = surgicalItems.filter((item) => item.state !== 'signed');
+    return {
+      hasSurgicalProcedures: surgicalItems.length > 0,
+      allSigned: surgicalItems.length === 0 || missingOrInvalid.length === 0,
+      items: surgicalItems,
+      missingOrInvalid,
+    };
+  }, [plan, patientConsents, patients]);
 
   if (!isOpen) return null;
 
@@ -166,6 +271,115 @@ export const TreatmentPlanDetailsModal: React.FC<TreatmentPlanDetailsModalProps>
       if (item && newStatus === 'COMPLETED' && !wasCompleted) setCompletedItem(item);
     } catch (e) { setMutationError(e instanceof Error ? e.message : 'Could not update procedure.'); }
     finally { setUpdatingItem(null); }
+  };
+
+  const handlePlanTransition = async (nextStatus: 'In Progress' | 'Completed') => {
+    if (!canPlan || updatingPlanStatus) return;
+    setMutationError('');
+    setUpdatingPlanStatus(true);
+    try {
+      await updateTreatmentPlanStatus(plan.id, nextStatus);
+    } catch (e) {
+      setMutationError(e instanceof Error ? e.message : `Could not move plan to ${nextStatus}.`);
+    } finally {
+      setUpdatingPlanStatus(false);
+    }
+  };
+
+  const handleGenerateOrOpenConsent = async (item: {
+    itemId: string;
+    procedureName: string;
+    category: string;
+    toothNumber?: string;
+    state: string;
+    consentId?: string | null;
+  }) => {
+    setMutationError('');
+    if (item.consentId && item.state === 'pending') {
+      const existing = patientConsents.find((c) => c.id === item.consentId);
+      if (existing) {
+        setActiveConsentModal(existing);
+        return;
+      }
+    }
+    setGeneratingConsentItemId(item.itemId);
+    try {
+      const targetPatientId = plan.patientUuid || plan.patientId;
+      if (hasAuthToken() && !isDemoSession()) {
+        const res = await generatePatientConsentApi(targetPatientId, {
+          procedureName: item.procedureName,
+          treatmentPlanId: plan.backendId || plan.id,
+          doctorId: plan.doctorId || undefined,
+          doctorName: plan.doctor || undefined,
+          toothNumber: item.toothNumber || undefined,
+        });
+        const mapped = mapRemoteConsent(res);
+        upsertPatientConsentRecord(mapped);
+        setActiveConsentModal(mapped);
+      } else {
+        const tpl = matchFrontendConsentTemplate(item.procedureName);
+        const now = new Date().toISOString();
+        const localConsent: PatientConsentRecord = {
+          id: `cns-${Date.now().toString(36)}`,
+          patientId: plan.patientId,
+          patientUuid: plan.patientUuid,
+          treatmentPlanId: plan.backendId || plan.id,
+          doctorId: plan.doctorId || null,
+          doctorName: plan.doctor || 'Dr. Attending Dentist',
+          procedureName: item.procedureName,
+          toothNumber: item.toothNumber || null,
+          templateId: tpl?.id || null,
+          templateVersion: tpl?.version || 1,
+          documentVersion: 1,
+          consentType: tpl?.title || item.procedureName,
+          status: 'PENDING_SIGNATURE',
+          consentText: tpl?.description || `Informed surgical consent for ${item.procedureName}.`,
+          consentContentSnapshot: tpl
+            ? {
+                title: tpl.title,
+                procedureType: tpl.procedureType,
+                procedureCategory: tpl.procedureCategory,
+                templateVersion: tpl.version,
+                guardianRequiredForMinors: tpl.guardianRequiredForMinors,
+                patient: {
+                  id: plan.patientId,
+                  name: plan.patient ? `${plan.patient.firstName} ${plan.patient.lastName}` : plan.patientId,
+                },
+                procedure: {
+                  name: item.procedureName,
+                  treatmentPlanTitle: plan.title || null,
+                  treatmentPlanNumber: plan.planNumber || null,
+                  toothNumber: item.toothNumber || null,
+                  dentistName: plan.doctor || null,
+                },
+                sections: {
+                  description: tpl.description,
+                  purpose: tpl.purpose,
+                  benefits: tpl.benefits,
+                  risks: tpl.risks,
+                  alternatives: tpl.alternatives,
+                  refusalConsequences: tpl.refusalConsequences,
+                  postProcedureInstructions: tpl.postProcedureInstructions,
+                  patientDeclaration: tpl.patientDeclaration,
+                  dentistDeclaration: tpl.dentistDeclaration,
+                },
+              }
+            : undefined,
+          dateRecorded: now.slice(0, 10),
+          recordedBy: plan.doctor || 'Dr. Attending Dentist',
+          documentRef: '',
+          notes: '',
+          createdAt: now,
+          updatedAt: now,
+        };
+        upsertPatientConsentRecord(localConsent);
+        setActiveConsentModal(localConsent);
+      }
+    } catch (e) {
+      setMutationError(e instanceof Error ? e.message : 'Failed to prepare surgical consent document.');
+    } finally {
+      setGeneratingConsentItemId(null);
+    }
   };
 
   const getStatusClass = (status: TreatmentPlanRecord['status']) => {
@@ -359,7 +573,115 @@ export const TreatmentPlanDetailsModal: React.FC<TreatmentPlanDetailsModalProps>
 
         {/* Tab Navigation */}
         <TreatmentPlanWorkflow plan={plan} completedItem={completedItem} onDismissPrompt={() => setCompletedItem(null)} />
-        {mutationError && <p role="alert">{mutationError}</p>}
+        {surgicalConsentSummary.hasSurgicalProcedures && (
+          <div
+            data-testid={surgicalConsentSummary.allSigned ? 'surgical-consent-verified-banner' : 'surgical-consent-banner'}
+            style={{
+              margin: '10px 24px 0',
+              padding: '10px 14px',
+              borderRadius: '8px',
+              border: surgicalConsentSummary.allSigned
+                ? '1px solid #86efac'
+                : '1px solid #fca5a5',
+              background: surgicalConsentSummary.allSigned ? '#f0fdf4' : '#fef2f2',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {surgicalConsentSummary.allSigned ? (
+                  <ShieldCheck size={17} color="#15803d" />
+                ) : (
+                  <ShieldAlert size={17} color="#b91c1c" />
+                )}
+                <strong style={{ fontSize: '13px', color: surgicalConsentSummary.allSigned ? '#166534' : '#991b1b' }}>
+                  {surgicalConsentSummary.allSigned
+                    ? 'Surgical Consent Verified'
+                    : 'Signed surgical consent required'}
+                </strong>
+              </div>
+              <span style={{ fontSize: '12px', color: surgicalConsentSummary.allSigned ? '#15803d' : '#b91c1c' }}>
+                {surgicalConsentSummary.allSigned
+                  ? 'Valid signed consent is on file for all surgical procedures in this plan.'
+                  : 'A valid, non-expired signed consent is required before starting or completing surgical treatment.'}
+              </span>
+            </div>
+            {!surgicalConsentSummary.allSigned && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                {surgicalConsentSummary.missingOrInvalid.map((item) => (
+                  <div
+                    key={item.itemId}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      padding: '4px 10px',
+                      borderRadius: '6px',
+                      background: '#ffffff',
+                      border: '1px solid #fecaca',
+                      fontSize: '12px',
+                    }}
+                  >
+                    <span style={{ fontWeight: 600, color: '#0f172a' }}>{item.procedureName}</span>
+                    <span style={{ color: '#b91c1c', textTransform: 'capitalize' }}>({item.state})</span>
+                    {canPlan && (
+                      <button
+                        type="button"
+                        data-testid={
+                          item.state === 'pending' && item.consentId
+                            ? 'open-surgical-consent-btn'
+                            : 'generate-surgical-consent-btn'
+                        }
+                        disabled={generatingConsentItemId === item.itemId}
+                        onClick={() => handleGenerateOrOpenConsent(item)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          padding: '4px 10px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          background: '#0b8185',
+                          color: '#ffffff',
+                          fontSize: '11.5px',
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <FileSignature size={12} />
+                        {generatingConsentItemId === item.itemId
+                          ? 'Preparing...'
+                          : item.state === 'pending' && item.consentId
+                            ? 'Sign Pending Consent'
+                            : 'Generate & Sign Consent'}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        {mutationError && (
+          <p
+            role="alert"
+            data-testid="tp-details-error"
+            style={{
+              margin: '10px 24px 0',
+              padding: '10px 14px',
+              borderRadius: '8px',
+              border: '1px solid #fca5a5',
+              background: '#fef2f2',
+              color: '#b91c1c',
+              fontSize: '13px',
+              fontWeight: 600,
+            }}
+          >
+            {mutationError}
+          </p>
+        )}
         <div className="tp-tabs-nav" style={{ display: 'flex', borderBottom: '1px solid var(--line, #e2e8f0)', padding: '0 24px', background: 'var(--surface, #ffffff)' }}>
           <button type="button" onClick={() => setActiveTab('clinical')} aria-pressed={activeTab === 'clinical'}>Clinical Notes &amp; Rx</button>
           <button type="button" onClick={() => setActiveTab('audit')} aria-pressed={activeTab === 'audit'}>Audit Timeline</button>
@@ -542,6 +864,8 @@ export const TreatmentPlanDetailsModal: React.FC<TreatmentPlanDetailsModalProps>
                           <td style={{ fontWeight: 700 }}>₹{item.netFee?.toLocaleString()}</td>
                           <td>
                             <select
+                              aria-label={`Status for ${item.procedureName}`}
+                              data-testid={`tp-item-status-${item.id}`}
                               disabled={!canPlan || Boolean(updatingItem) || plan.status === 'Cancelled'}
                               value={item.status || 'PENDING'}
                               onChange={(e) =>
@@ -684,8 +1008,8 @@ export const TreatmentPlanDetailsModal: React.FC<TreatmentPlanDetailsModalProps>
             </span>
           </div>
 
-          <div style={{ display: 'flex', gap: '10px' }}>
-            {canPlan && plan.status !== 'Cancelled' && !isAccepted && !isCompleted && !isRejected && (
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+            {canPlan && plan.status === 'Proposed' && (
               <>
                 <button
                   type="button"
@@ -708,6 +1032,7 @@ export const TreatmentPlanDetailsModal: React.FC<TreatmentPlanDetailsModalProps>
                 </button>
                 <button
                   type="button"
+                  data-testid="record-acceptance-btn"
                   onClick={() => setShowAcceptModal(true)}
                   style={{
                     display: 'flex',
@@ -726,6 +1051,56 @@ export const TreatmentPlanDetailsModal: React.FC<TreatmentPlanDetailsModalProps>
                   <ThumbsUp size={14} /> Record Patient Acceptance
                 </button>
               </>
+            )}
+
+            {canPlan && plan.status === 'Accepted' && (
+              <button
+                type="button"
+                data-testid="start-treatment-plan-btn"
+                disabled={updatingPlanStatus}
+                onClick={() => handlePlanTransition('In Progress')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '8px 16px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: '#0284c7',
+                  color: '#ffffff',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: updatingPlanStatus ? 'not-allowed' : 'pointer',
+                  opacity: updatingPlanStatus ? 0.7 : 1,
+                }}
+              >
+                <Play size={14} /> {updatingPlanStatus ? 'Starting...' : 'Start Treatment Plan'}
+              </button>
+            )}
+
+            {canPlan && plan.status === 'In Progress' && (
+              <button
+                type="button"
+                data-testid="complete-treatment-plan-btn"
+                disabled={updatingPlanStatus}
+                onClick={() => handlePlanTransition('Completed')}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '8px 16px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: '#16a34a',
+                  color: '#ffffff',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: updatingPlanStatus ? 'not-allowed' : 'pointer',
+                  opacity: updatingPlanStatus ? 0.7 : 1,
+                }}
+              >
+                <CheckCircle2 size={14} /> {updatingPlanStatus ? 'Completing...' : 'Complete Treatment Plan'}
+              </button>
             )}
 
             <button
@@ -979,6 +1354,19 @@ export const TreatmentPlanDetailsModal: React.FC<TreatmentPlanDetailsModalProps>
           </div>
         )}
       </div>
+
+      {activeConsentModal && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 10010 }}>
+          <ConsentDocumentModal
+            consent={activeConsentModal}
+            initialTab="sign"
+            onClose={() => setActiveConsentModal(null)}
+            onUpdated={() => {
+              setMutationError('');
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 };

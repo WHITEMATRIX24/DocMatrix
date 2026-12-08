@@ -417,4 +417,44 @@ describe('ClinicalNotesService', () => {
       }),
     ).rejects.toThrow(BadRequestException);
   });
+
+  // 17. REJECT BLANK OR WHITESPACE-ONLY REQUIRED TEXT AND ADDENDA
+  it('throws BadRequestException when required clinical note text or addendum content is whitespace-only', async () => {
+    prisma.patient.findFirst.mockResolvedValue(mockPatient);
+    prisma.user.findFirst.mockResolvedValue(mockDoctorUser);
+
+    await expect(
+      service.createClinicalNote(mockClinicId, mockDoctorUser, {
+        patientId: 'pt-1001',
+        chiefComplaint: '   ',
+        primaryDiagnosis: 'Pulpitis',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    prisma.clinicalNote.findFirst.mockResolvedValue({
+      id: 'cn-draft',
+      clinicId: mockClinicId,
+      patientId: mockPatient.id,
+      status: 'DRAFT',
+    });
+
+    await expect(
+      service.updateClinicalNote(mockClinicId, mockDoctorUser, 'cn-draft', {
+        chiefComplaint: '   ',
+      }),
+    ).rejects.toThrow(BadRequestException);
+
+    prisma.clinicalNote.findFirst.mockResolvedValue({
+      id: 'cn-final',
+      clinicId: mockClinicId,
+      patientId: mockPatient.id,
+      status: 'FINALIZED',
+    });
+
+    await expect(
+      service.addAddendum(mockClinicId, mockDoctorUser, 'cn-final', {
+        content: '   ',
+      }),
+    ).rejects.toThrow(BadRequestException);
+  });
 });

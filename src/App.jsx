@@ -19,7 +19,12 @@ const MeadowBlush = lazy(() => import('./components/originkit/ui/still-sunset-me
 import { findDemoUserById, DEMO_USERS } from './mocks/auth'
 import { getCurrentUser, restoreSession, logout as authLogout, clearAllClinicStores, initAllClinicStores } from './services/authService'
 import { syncWithBackend, clearClinicStore, initClinicSession, isAuthenticatedClinic } from './services/clinicStore'
-import { AUTH_SESSION_CHANGED, getSafeNextPath } from './services/authSession'
+import {
+  AUTH_SESSION_CHANGED,
+  getSafeNextPath,
+  isInitialSessionRestorePending,
+  onInitialSessionRestoreSettled,
+} from './services/authSession'
 
 export { getSafeNextPath }
 
@@ -806,6 +811,8 @@ export default function App() {
   })
   const [sessionChecked, setSessionChecked] = useState(() => Boolean(currentUser))
 
+  const [sessionRestoring, setSessionRestoring] = useState(() => isInitialSessionRestorePending())
+
   // Refresh cached role/navigation after server-side role changes or revocation.
   useEffect(() => {
     const updateFromSession = () => {
@@ -824,11 +831,22 @@ export default function App() {
       }
     }
     const onFocus = () => checkSession(false)
+    const stopRestoreWatch = isInitialSessionRestorePending()
+      ? onInitialSessionRestoreSettled(() => {
+          updateFromSession()
+          setSessionRestoring(false)
+          setSessionChecked(true)
+        })
+      : (() => {
+          setSessionRestoring(false)
+          return () => {}
+        })()
     window.addEventListener(AUTH_SESSION_CHANGED, updateFromSession)
     window.addEventListener('focus', onFocus)
     const interval = window.setInterval(() => checkSession(false), 60000)
     checkSession(!currentUser)
     return () => {
+      stopRestoreWatch()
       window.removeEventListener(AUTH_SESSION_CHANGED, updateFromSession)
       window.removeEventListener('focus', onFocus)
       window.clearInterval(interval)
@@ -838,8 +856,8 @@ export default function App() {
   // Logged-in clinic user opening /login or /signup goes to safe next path or /dashboard (Problem P2)
   useEffect(() => {
     if (currentUser && !currentUser.isPlatformAdmin && (location.pathname === '/login' || location.pathname === '/signup')) {
-      const params = new URLSearchParams(location.search)
-      navigate(getSafeNextPath(params.get('next')), { replace: true })
+      const next = getSafeNextPath(new URLSearchParams(location.search).get('next'))
+      navigate(next, { replace: true })
     }
   }, [currentUser, location.pathname, location.search, navigate])
 
@@ -1014,6 +1032,7 @@ export default function App() {
       <AppRoutes
         currentUser={currentUser}
         sessionChecked={sessionChecked}
+        sessionRestoring={sessionRestoring}
         onLoginSuccess={handleLoginSuccess}
         onLogout={handleLogout}
         renderLandingPage={(view) => {

@@ -27,6 +27,7 @@ export interface OdontogramConditionRecord {
   conditionName: string
   category: string
   surfaces: string[]
+  surfaceKey?: string
   clinicalState: ClinicalState
   status: ConditionRecordStatus
   severity?: string | null
@@ -224,9 +225,245 @@ export function getSurfacesForTooth(toothNumber: number): { code: ToothSurfaceCo
 
 export function getConditionDef(codeOrName: string): DentalConditionDef | undefined {
   const norm = (codeOrName || '').trim().toUpperCase()
+  if (norm === 'RESTORATION' || norm === 'RESTORED') {
+    return DENTAL_CONDITION_CATALOG.find((c) => c.code === 'FILLING')
+  }
   return DENTAL_CONDITION_CATALOG.find(
     (c) => c.code === norm || c.name.toUpperCase() === norm,
   )
+}
+
+export const PERIODONTAL_SITES = ['mb', 'b', 'db', 'ml', 'l', 'dl'] as const
+export type PeriodontalSiteKey = (typeof PERIODONTAL_SITES)[number]
+const VALID_PERIODONTAL_SITE_SET = new Set([
+  'mb',
+  'b',
+  'db',
+  'ml',
+  'l',
+  'dl',
+  'mp',
+  'p',
+  'dp',
+  'mf',
+  'f',
+  'df',
+])
+
+export const PERIODONTAL_RANGES = {
+  pocketDepth: { min: 0, max: 20, unit: 'mm' },
+  gingivalMargin: { min: -15, max: 15, unit: 'mm' },
+  cal: { min: 0, max: 20, unit: 'mm' },
+  recession: { min: 0, max: 20, unit: 'mm' },
+  mobility: { min: 0, max: 3, unit: 'grade' },
+  furcation: { min: 0, max: 3, unit: 'grade' },
+} as const
+
+export const ALL_VALID_FDI_TEETH = new Set<number>([
+  ...PERMANENT_QUADRANTS.upperRight,
+  ...PERMANENT_QUADRANTS.upperLeft,
+  ...PERMANENT_QUADRANTS.lowerRight,
+  ...PERMANENT_QUADRANTS.lowerLeft,
+  ...PRIMARY_QUADRANTS.upperRight,
+  ...PRIMARY_QUADRANTS.upperLeft,
+  ...PRIMARY_QUADRANTS.lowerRight,
+  ...PRIMARY_QUADRANTS.lowerLeft,
+])
+
+export function parsePeriodontalNumber(
+  raw: unknown,
+  label: string,
+  min: number,
+  max: number,
+  options: { integerOnly?: boolean } = {},
+): number {
+  if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
+    throw new Error(`${label} is required.`)
+  }
+  if (typeof raw === 'boolean') {
+    throw new Error(`${label} must be a valid number between ${min} and ${max}.`)
+  }
+  let numVal: number
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (!/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+      throw new Error(`${label} must contain a valid number without text or invalid characters.`)
+    }
+    numVal = Number(trimmed)
+  } else if (typeof raw === 'number') {
+    numVal = raw
+  } else {
+    throw new Error(`${label} must be a valid finite number.`)
+  }
+
+  if (!Number.isFinite(numVal)) {
+    throw new Error(`${label} must be a valid finite number.`)
+  }
+  if (min >= 0 && numVal < 0) {
+    throw new Error(`${label} cannot be negative (permitted range: ${min} to ${max}).`)
+  }
+  if (numVal < min || numVal > max) {
+    throw new Error(`${label} must be between ${min} and ${max}.`)
+  }
+  if (options.integerOnly && !Number.isInteger(numVal)) {
+    throw new Error(`${label} must be a whole number between ${min} and ${max}.`)
+  }
+  return numVal
+}
+
+function validateSiteMapClient(
+  map: unknown,
+  fieldLabel: string,
+  min: number,
+  max: number,
+  required: boolean,
+): Record<string, number> | undefined {
+  if (map === undefined) {
+    if (required) {
+      throw new Error(`${fieldLabel} measurements are required.`)
+    }
+    return undefined
+  }
+  if (typeof map !== 'object' || map === null || Array.isArray(map)) {
+    throw new Error(`${fieldLabel} must map periodontal sites to numeric mm values.`)
+  }
+  const entries = Object.entries(map as Record<string, unknown>)
+  if (entries.length === 0 || entries.length > 12) {
+    throw new Error(`${fieldLabel} must include between 1 and 12 periodontal site measurements.`)
+  }
+  const clean: Record<string, number> = {}
+  for (const [rawKey, rawVal] of entries) {
+    const site = rawKey.trim().toLowerCase()
+    if (!VALID_PERIODONTAL_SITE_SET.has(site)) {
+      throw new Error(`Invalid periodontal site "${rawKey}" in ${fieldLabel}.`)
+    }
+    clean[site] = parsePeriodontalNumber(rawVal, `${fieldLabel} (${site.toUpperCase()})`, min, max)
+  }
+  return clean
+}
+
+export function validatePeriodontalPayload(payload: {
+  toothNumber: unknown
+  pocketDepths?: unknown
+  gingivalMargins?: unknown
+  cal?: unknown
+  recession?: unknown
+  mobility?: unknown
+  furcation?: unknown
+}): void {
+  const toothNum = parsePeriodontalNumber(payload.toothNumber, 'FDI Tooth Number', 11, 85, {
+    integerOnly: true,
+  })
+  if (!ALL_VALID_FDI_TEETH.has(toothNum)) {
+    throw new Error(`Invalid FDI tooth number: ${toothNum}.`)
+  }
+  validateSiteMapClient(
+    payload.pocketDepths,
+    'Pocket Depth',
+    PERIODONTAL_RANGES.pocketDepth.min,
+    PERIODONTAL_RANGES.pocketDepth.max,
+    true,
+  )
+  validateSiteMapClient(
+    payload.gingivalMargins,
+    'Gingival Margin',
+    PERIODONTAL_RANGES.gingivalMargin.min,
+    PERIODONTAL_RANGES.gingivalMargin.max,
+    false,
+  )
+  validateSiteMapClient(
+    payload.cal,
+    'Clinical Attachment Level (CAL)',
+    PERIODONTAL_RANGES.cal.min,
+    PERIODONTAL_RANGES.cal.max,
+    false,
+  )
+  if (payload.recession !== undefined && payload.recession !== null) {
+    parsePeriodontalNumber(
+      payload.recession,
+      'Recession',
+      PERIODONTAL_RANGES.recession.min,
+      PERIODONTAL_RANGES.recession.max,
+      { integerOnly: true },
+    )
+  }
+  if (payload.mobility !== undefined && payload.mobility !== null) {
+    parsePeriodontalNumber(
+      payload.mobility,
+      'Mobility Grade',
+      PERIODONTAL_RANGES.mobility.min,
+      PERIODONTAL_RANGES.mobility.max,
+      { integerOnly: true },
+    )
+  }
+  if (payload.furcation !== undefined && payload.furcation !== null) {
+    parsePeriodontalNumber(
+      payload.furcation,
+      'Furcation Grade',
+      PERIODONTAL_RANGES.furcation.min,
+      PERIODONTAL_RANGES.furcation.max,
+      { integerOnly: true },
+    )
+  }
+}
+
+function normalizeLocalSurfaces(surfaces?: string[]): string[] {
+  const cleaned = Array.from(
+    new Set((surfaces || []).map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)),
+  )
+  return cleaned.length > 0 ? cleaned : ['WHOLE']
+}
+
+function localSurfaceKey(surfaces?: string[]): string {
+  return normalizeLocalSurfaces(surfaces).slice().sort().join('|')
+}
+
+function upsertLocalCompletedCondition(
+  conditions: OdontogramConditionRecord[],
+  candidate: Omit<OdontogramConditionRecord, 'id' | 'surfaceKey'>,
+  excludeConditionId?: string,
+): { conditions: OdontogramConditionRecord[]; record: OdontogramConditionRecord; reused: boolean } {
+  const targetKey = localSurfaceKey(candidate.surfaces)
+  const existingIdx = conditions.findIndex(
+    (c) =>
+      c.id !== excludeConditionId &&
+      c.toothNumber === candidate.toothNumber &&
+      c.conditionCode === candidate.conditionCode &&
+      c.clinicalState === 'COMPLETED' &&
+      c.status === 'ACTIVE' &&
+      localSurfaceKey(c.surfaces) === targetKey,
+  )
+
+  if (existingIdx >= 0) {
+    const existing = conditions[existingIdx]
+    const updated: OdontogramConditionRecord = {
+      ...existing,
+      surfaces: normalizeLocalSurfaces(candidate.surfaces),
+      surfaceKey: targetKey,
+      notes: candidate.notes || existing.notes,
+      appointmentId: candidate.appointmentId || existing.appointmentId || null,
+      diagnosedByName: candidate.diagnosedByName || existing.diagnosedByName,
+      diagnosedAt: candidate.diagnosedAt,
+      updatedAt: candidate.updatedAt || candidate.diagnosedAt,
+    }
+    const nextList = conditions
+      .map((c, i) => {
+        if (i === existingIdx) return updated
+        if (excludeConditionId && c.id === excludeConditionId) {
+          return { ...c, status: 'ARCHIVED' as const, updatedAt: candidate.updatedAt || candidate.diagnosedAt }
+        }
+        return c
+      })
+    return { conditions: nextList, record: updated, reused: true }
+  }
+
+  const created: OdontogramConditionRecord = {
+    ...candidate,
+    id: `cond-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    surfaces: normalizeLocalSurfaces(candidate.surfaces),
+    surfaceKey: targetKey,
+  }
+  return { conditions: [created, ...conditions], record: created, reused: false }
 }
 
 // ─── Local Per-Patient In-Memory Store (for demo/offline & unit tests) ───────
@@ -334,30 +571,67 @@ export async function addOdontogramCondition(
   const now = new Date().toISOString()
   const current = getOrCreateLocalOdontogram(patientId)
   const def = getConditionDef(payload.conditionCode)
-  const record: OdontogramConditionRecord = {
-    id: `cond-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    toothNumber: payload.toothNumber,
-    toothType: getFdiToothType(payload.toothNumber),
-    conditionCode: def?.code || payload.conditionCode.toUpperCase(),
-    conditionName: def?.name || payload.conditionCode,
-    category: def?.category || 'Pathology',
-    surfaces: payload.surfaces.length > 0 ? payload.surfaces : ['WHOLE'],
-    clinicalState: payload.clinicalState || 'EXISTING',
-    status: 'ACTIVE',
-    severity: payload.severity || null,
-    colorHex: def?.colorHex || '#dc2626',
-    notes: payload.notes?.trim() || null,
-    appointmentId: payload.appointmentId || null,
-    diagnosedByName: doctorName,
-    diagnosedAt: now,
-    createdAt: now,
-    updatedAt: now,
+  const cleanSurfaces = normalizeLocalSurfaces(payload.surfaces)
+  const conditionCode = def?.code || payload.conditionCode.toUpperCase()
+  const conditionName = def?.name || payload.conditionCode
+  const category = def?.category || 'Pathology'
+  const colorHex = def?.colorHex || '#dc2626'
+  const targetState = payload.clinicalState || 'EXISTING'
+
+  let record: OdontogramConditionRecord
+  let nextConditions: OdontogramConditionRecord[]
+  let wasReused = false
+
+  if (targetState === 'COMPLETED') {
+    const res = upsertLocalCompletedCondition(current.conditions, {
+      toothNumber: payload.toothNumber,
+      toothType: getFdiToothType(payload.toothNumber),
+      conditionCode,
+      conditionName,
+      category,
+      surfaces: cleanSurfaces,
+      clinicalState: 'COMPLETED',
+      status: 'ACTIVE',
+      severity: payload.severity || null,
+      colorHex,
+      notes: payload.notes?.trim() || null,
+      appointmentId: payload.appointmentId || null,
+      diagnosedByName: doctorName,
+      diagnosedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    })
+    record = res.record
+    nextConditions = res.conditions
+    wasReused = res.reused
+  } else {
+    record = {
+      id: `cond-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      toothNumber: payload.toothNumber,
+      toothType: getFdiToothType(payload.toothNumber),
+      conditionCode,
+      conditionName,
+      category,
+      surfaces: cleanSurfaces,
+      surfaceKey: localSurfaceKey(cleanSurfaces),
+      clinicalState: targetState,
+      status: 'ACTIVE',
+      severity: payload.severity || null,
+      colorHex,
+      notes: payload.notes?.trim() || null,
+      appointmentId: payload.appointmentId || null,
+      diagnosedByName: doctorName,
+      diagnosedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    }
+    nextConditions = [record, ...current.conditions]
   }
   const hist: OdontogramHistoryRecord = {
     id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     toothNumber: payload.toothNumber,
     surfaces: record.surfaces,
-    action: 'CONDITION_ADDED',
+    action: wasReused ? 'CONDITION_UPDATED' : 'CONDITION_ADDED',
     newValue: { conditionName: record.conditionName, surfaces: record.surfaces, clinicalState: record.clinicalState },
     appointmentId: payload.appointmentId || null,
     changedByName: doctorName,
@@ -372,7 +646,7 @@ export async function addOdontogramCondition(
     treatingDoctorName: doctorName,
     createdAt: current.createdAt || now,
     updatedAt: now,
-    conditions: [record, ...current.conditions],
+    conditions: nextConditions,
     histories: [hist, ...current.histories],
   })
   return record
@@ -397,20 +671,73 @@ export async function updateOdontogramCondition(
   }
   const now = new Date().toISOString()
   const current = getOrCreateLocalOdontogram(patientId)
-  let updatedRecord: OdontogramConditionRecord | null = null
-  const nextConditions = current.conditions.map((c) => {
-    if (c.id !== conditionId) return c
+  const existing = current.conditions.find((c) => c.id === conditionId)
+  if (!existing) throw new Error('Condition not found.')
+
+  const nextSurfaces = payload.surfaces ? normalizeLocalSurfaces(payload.surfaces) : existing.surfaces
+  const nextState = payload.clinicalState || existing.clinicalState
+  const nextStatus = payload.status || existing.status
+  let nextConditions: OdontogramConditionRecord[]
+  let updatedRecord: OdontogramConditionRecord
+
+  if (nextState === 'COMPLETED' && nextStatus === 'ACTIVE') {
+    const dup = current.conditions.find(
+      (c) =>
+        c.id !== existing.id &&
+        c.toothNumber === existing.toothNumber &&
+        c.conditionCode === existing.conditionCode &&
+        c.clinicalState === 'COMPLETED' &&
+        c.status === 'ACTIVE' &&
+        localSurfaceKey(c.surfaces) === localSurfaceKey(nextSurfaces),
+    )
+    if (dup) {
+      const merged = upsertLocalCompletedCondition(
+        current.conditions,
+        {
+          toothNumber: existing.toothNumber,
+          toothType: existing.toothType,
+          conditionCode: existing.conditionCode,
+          conditionName: existing.conditionName,
+          category: existing.category,
+          surfaces: nextSurfaces,
+          clinicalState: 'COMPLETED',
+          status: 'ACTIVE',
+          colorHex: existing.colorHex,
+          notes: payload.notes !== undefined ? payload.notes : existing.notes,
+          appointmentId: existing.appointmentId,
+          diagnosedByName: doctorName,
+          diagnosedAt: now,
+          createdAt: dup.createdAt || now,
+          updatedAt: now,
+        },
+        existing.id,
+      )
+      nextConditions = merged.conditions
+      updatedRecord = merged.record
+    } else {
+      updatedRecord = {
+        ...existing,
+        surfaces: nextSurfaces,
+        surfaceKey: localSurfaceKey(nextSurfaces),
+        clinicalState: nextState,
+        status: nextStatus,
+        ...(payload.notes !== undefined ? { notes: payload.notes } : {}),
+        updatedAt: now,
+      }
+      nextConditions = current.conditions.map((c) => (c.id === conditionId ? updatedRecord : c))
+    }
+  } else {
     updatedRecord = {
-      ...c,
-      ...(payload.surfaces ? { surfaces: payload.surfaces } : {}),
-      ...(payload.clinicalState ? { clinicalState: payload.clinicalState } : {}),
-      ...(payload.status ? { status: payload.status } : {}),
+      ...existing,
+      surfaces: nextSurfaces,
+      surfaceKey: localSurfaceKey(nextSurfaces),
+      clinicalState: nextState,
+      status: nextStatus,
       ...(payload.notes !== undefined ? { notes: payload.notes } : {}),
       updatedAt: now,
     }
-    return updatedRecord
-  })
-  if (!updatedRecord) throw new Error('Condition not found.')
+    nextConditions = current.conditions.map((c) => (c.id === conditionId ? updatedRecord : c))
+  }
   const hist: OdontogramHistoryRecord = {
     id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     toothNumber: (updatedRecord as OdontogramConditionRecord).toothNumber,
@@ -544,27 +871,24 @@ export async function updateOdontogramTreatment(
     const code = payload.resultingConditionCode || inferLocalConditionFromProcedure(existing.procedureName)
     if (code) {
       const def = getConditionDef(code)
-      nextConditions = [
-        {
-          id: `cond-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          toothNumber: existing.toothNumber,
-          toothType: getFdiToothType(existing.toothNumber),
-          conditionCode: def?.code || code,
-          conditionName: def?.name || existing.procedureName,
-          category: def?.category || 'Restorative',
-          surfaces: existing.surfaces,
-          clinicalState: 'COMPLETED',
-          status: 'ACTIVE',
-          colorHex: def?.colorHex || '#2563eb',
-          notes: `Completed: ${existing.procedureName}`,
-          appointmentId: payload.appointmentId || existing.appointmentId || null,
-          diagnosedByName: doctorName,
-          diagnosedAt: now,
-          createdAt: now,
-          updatedAt: now,
-        },
-        ...nextConditions,
-      ]
+      const deduped = upsertLocalCompletedCondition(nextConditions, {
+        toothNumber: existing.toothNumber,
+        toothType: getFdiToothType(existing.toothNumber),
+        conditionCode: def?.code || code,
+        conditionName: def?.name || existing.procedureName,
+        category: def?.category || 'Restorative',
+        surfaces: existing.surfaces,
+        clinicalState: 'COMPLETED',
+        status: 'ACTIVE',
+        colorHex: def?.colorHex || '#2563eb',
+        notes: `Completed: ${existing.procedureName}`,
+        appointmentId: payload.appointmentId || existing.appointmentId || null,
+        diagnosedByName: doctorName,
+        diagnosedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      })
+      nextConditions = deduped.conditions
     }
   }
 
@@ -608,6 +932,7 @@ export async function savePeriodontalEntry(
   },
   doctorName = 'Attending Dentist',
 ): Promise<PeriodontalEntryRecord> {
+  validatePeriodontalPayload(payload)
   if (isAuthenticatedClinic()) {
     return apiClient.post<PeriodontalEntryRecord>(
       `/patients/${encodeURIComponent(patientId)}/odontogram/periodontal`,

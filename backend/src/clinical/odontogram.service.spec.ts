@@ -508,5 +508,50 @@ describe('Patient-Specific Dental Tooth Chart (OdontogramService)', () => {
       { type: 'body', metatype: SavePeriodontalEntryDto },
     );
     expect(valid.pocketDepths.mb).toBe(3);
+
+    // Additional Task 2C invalid periodontal DTO checks
+    for (const badBody of [
+      { toothNumber: 36 },
+      { toothNumber: 36, pocketDepths: {} },
+      { toothNumber: 36, pocketDepths: { mb: -1 } },
+      { toothNumber: 36, pocketDepths: { mb: 'abc' } },
+      { toothNumber: 36, pocketDepths: { mb: 3 }, gingivalMargins: { mb: 18 } },
+      { toothNumber: 36, pocketDepths: { mb: 3 }, mobility: 4 },
+      { toothNumber: 36, pocketDepths: { mb: 3 }, recession: -2 },
+      { toothNumber: -36, pocketDepths: { mb: 3 } },
+    ]) {
+      await expect(
+        pipe.transform(badBody, { type: 'body', metatype: SavePeriodontalEntryDto }),
+      ).rejects.toThrow(BadRequestException);
+    }
+  });
+
+  it('Task 2C: reuses existing active COMPLETED condition when updating a planned condition to COMPLETED', async () => {
+    const existingCompleted = await service.addCondition('clinic-1', 'PAT-A', {
+      toothNumber: 16,
+      conditionCode: 'FILLING',
+      surfaces: ['M', 'O'],
+      clinicalState: 'COMPLETED',
+      notes: 'Original completed',
+    });
+    const plannedSibling = await service.addCondition('clinic-1', 'PAT-A', {
+      toothNumber: 16,
+      conditionCode: 'FILLING',
+      surfaces: ['O', 'M'],
+      clinicalState: 'PLANNED',
+    });
+
+    const merged = await service.updateCondition('clinic-1', 'PAT-A', plannedSibling.id, {
+      clinicalState: 'COMPLETED',
+      notes: 'Merged completion',
+    });
+    expect(merged.id).toBe(existingCompleted.id);
+    expect(merged.notes).toBe('Merged completion');
+
+    const details = await service.getToothDetails('clinic-1', 'PAT-A', 16);
+    const activeCompleted = details.conditions.filter(
+      (c: any) => c.conditionCode === 'FILLING' && c.clinicalState === 'COMPLETED' && c.status === 'ACTIVE',
+    );
+    expect(activeCompleted).toHaveLength(1);
   });
 });

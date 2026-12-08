@@ -1,4 +1,7 @@
 import { checkClinicWorkflows } from './clinic-workflow-checks.mjs';
+import { verifyClinicalNotesTask2A } from './clinical-notes-browser-check.mjs';
+import { verifyTreatmentPlansTask2B } from './treatment-plans-browser-check.mjs';
+import { verifyOdontogramTask2C } from './odontogram-browser-check.mjs';
 import { chromium, expect } from '@playwright/test';
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
@@ -10,7 +13,7 @@ const url = new URL(process.env.BATCH1_DATABASE_URL || '');
 if (url.hostname !== '127.0.0.1' || url.port !== '55440' || url.username !== 'batch_security' || url.searchParams.get('schema') !== 'batch1_security') throw new Error('Browser smoke requires the isolated test cluster.');
 const db = new PrismaClient({ datasources: { db: { url: url.href } } });
 const children = [];
-let browser, page, frontend;
+let browser, page, frontend, api;
 const errors = [];
 const password = randomBytes(18).toString('hex');
 const email = `browser-${randomUUID()}@example.test`;
@@ -35,7 +38,7 @@ try {
   await db.user.create({ data: { clinicId: clinic.id, fullName: 'Synthetic Doctor Owner', email, passwordHash: await bcrypt.hash(password, 10), role: 'ORGANIZATION_ADMIN', isPrimaryContact: true, practitionerVerifiedAt: new Date(), practitionerRegistration: 'SYNTHETIC-VERIFIED' } });
   const patient = await db.patient.create({ data: { clinicId: clinic.id, patientCode: 'browser-patient', firstName: 'Synthetic', lastName: 'Browser Patient', dateOfBirth: new Date('2000-01-01'), mobile: '000' } });
   const consent = await db.patientConsent.create({ data: { clinicId: clinic.id, patientId: patient.id, consentType: 'General', recordedBy: 'Synthetic verifier', status: 'Signed' } });
-  const api = await start(['dist/main.js'], process.cwd()); await ready('http://127.0.0.1:3008', api);
+  api = await start(['dist/main.js'], process.cwd()); await ready('http://127.0.0.1:3008', api);
   env.VITE_API_BASE_URL = 'http://127.0.0.1:3008';
   env.VITE_ALLOW_LOCALHOST_API = 'true';
   const uiBuild = await start(['node_modules/vite/bin/vite.js', 'build', '--outDir', '.verification/browser-dist'], resolve('..'));
@@ -88,7 +91,10 @@ try {
   await page.evaluate(() => { window.print = () => { window.__syntheticPrinted = true; }; });
   await page.getByRole('button', { name: 'Print / Save as PDF' }).click();
   if (!await page.evaluate(() => window.__syntheticPrinted === true)) throw new Error('Prescription print action failed.');
-    await db.user.update({ where: { email }, data: { practitionerVerifiedAt: null, practitionerRegistration: null } });
+  const task2aResult = await verifyClinicalNotesTask2A({ page, db, token, clinicId: clinic.id, apiBase: 'http://127.0.0.1:3008', appBase: 'http://127.0.0.1:5188' });
+  const task2bResult = await verifyTreatmentPlansTask2B({ page, db, token, clinicId: clinic.id, apiBase: 'http://127.0.0.1:3008', appBase: 'http://127.0.0.1:5188' });
+  const task2cResult = await verifyOdontogramTask2C({ page, db, token, apiBase: 'http://127.0.0.1:3008', appBase: 'http://127.0.0.1:5188' });
+  await db.user.update({ where: { email }, data: { practitionerVerifiedAt: null, practitionerRegistration: null } });
   const denied = await page.request.post('http://127.0.0.1:3008/prescriptions', { headers: { Authorization: `Bearer ${token}` }, data: clinicalDraft });
   if (denied.status() !== 403) throw new Error('Unverified owner retained clinical writing access.');
 
@@ -101,9 +107,10 @@ try {
   await page.goto(`http://127.0.0.1:5188${route('set.security')}`, { waitUntil: 'domcontentloaded' });
   await expect(page.getByRole('heading', { name: 'Database recovery verification' })).toBeVisible();
   await page.goto(`http://127.0.0.1:5188${route('set.privacy')}`, { waitUntil: 'domcontentloaded' });
-  await expect(page.getByText('Signed', { exact: true }).first()).toBeVisible();
+  const signedConsentRow = page.locator('tr').filter({ has: page.getByText('Signed', { exact: true }) }).first();
+  await expect(signedConsentRow.getByText('Signed', { exact: true })).toBeVisible();
   page.once('dialog', dialog => dialog.accept());
-  await page.getByRole('button', { name: /withdraw/i }).click();
+  await signedConsentRow.getByRole('button', { name: /withdraw/i }).click();
   await expect(page.getByText('Consent withdrawn successfully.')).toBeVisible();
   if ((await db.patientConsent.findUniqueOrThrow({ where: { id: consent.id } })).status !== 'Revoked') throw new Error('Consent did not persist.');
   await page.goto(`http://127.0.0.1:5188${route('set.data')}`, { waitUntil: 'domcontentloaded' });
@@ -114,13 +121,13 @@ try {
   await download.saveAs(resolve(artifactDir, 'synthetic-record-archive.json'));
   await page.screenshot({ path: resolve(artifactDir, 'record-export.png'), fullPage: true });
   if (errors.length) throw new Error(errors.join('\n'));
-  await writeFile(resolve(artifactDir, 'result.json'), JSON.stringify({ passed: true, checks: ['real login', 'new walk-in patient and appointment survive reload', 'patient list', 'honest recovery status', 'persisted consent withdrawal', 'clinic archive download', 'verified owner clinical draft', 'revoked practitioner access denied', 'unknown patient chart blocked', 'finalized prescription print with saved letterhead'], database: 'isolated synthetic PostgreSQL' }, null, 2));
+  await writeFile(resolve(artifactDir, 'result.json'), JSON.stringify({ passed: true, task2a: task2aResult, task2b: task2bResult, task2c: task2cResult, checks: ['real login', 'new walk-in patient and appointment survive reload', 'patient list', 'honest recovery status', 'persisted consent withdrawal', 'clinic archive download', 'verified owner clinical draft', 'revoked practitioner access denied', 'unknown patient chart blocked', 'finalized prescription print with saved letterhead', 'task2a clinical notes all 10 scenarios with F5 reload & immutability', 'task2b treatment plans all 14 scenarios with F5 reload & surgical consent gate', 'task2c odontogram surfaces, periodontal validation & completed condition dedup'], database: 'isolated synthetic PostgreSQL' }, null, 2));
   console.log('Browser smoke: ten real UI/API/database checks passed, plus ten real HTTP/database clinic workflows.');
 } catch (error) {
   console.error('Verification failure:', error.message);
   const dir = resolve('.verification/browser'); await mkdir(dir, { recursive: true });
   if (page) { await page.screenshot({ path: resolve(dir, 'failure.png'), fullPage: true }).catch(() => {}); console.error('Browser page:', (await page.locator('body').innerText().catch(() => '')).slice(0, 3000)); }
-  console.error('Browser errors:', errors); console.error('Frontend output:', frontend?.output().slice(-5000));
+  console.error('Browser errors:', errors); console.error('API output:', api?.output().slice(-5000)); console.error('Frontend output:', frontend?.output().slice(-5000));
   throw error;
 } finally {
   await browser?.close();

@@ -126,7 +126,7 @@ export default function Login({ onLoginSuccess }) {
     }
     if (user.accountSetupRequired) { navigate('/account-security', { replace: true }); return; }
     const params = new URLSearchParams(location.search)
-    const next = params.get('next') || '/dashboard'
+    const next = getSafeNextPath(params.get('next'))
     navigate(next, { replace: true })
   }
 

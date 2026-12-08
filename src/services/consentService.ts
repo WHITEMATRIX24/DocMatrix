@@ -167,7 +167,7 @@ export const DEFAULT_FRONTEND_CONSENT_TEMPLATES: ConsentTemplateRecord[] = [
     postProcedureInstructions: 'Bite firmly on gauze for 30–45 minutes. Avoid rinsing, spitting, smoking, or using straws for 24 hours.',
     patientDeclaration: DEFAULT_PATIENT_DECLARATION,
     dentistDeclaration: DEFAULT_DENTIST_DECLARATION,
-    content: { aliases: ['tooth extraction (simple)', 'simple extraction', 'd7140'] },
+    content: { aliases: ['tooth extraction (simple)', 'simple extraction', 'extraction, erupted tooth / exposed root', 'd7140'] },
     version: 1,
     isActive: true,
     isReviewed: true,
@@ -188,7 +188,7 @@ export const DEFAULT_FRONTEND_CONSENT_TEMPLATES: ConsentTemplateRecord[] = [
     postProcedureInstructions: 'Maintain firm gauze pressure for 45 minutes. Soft, cool diet for 48 hours. Attend suture removal follow-up.',
     patientDeclaration: DEFAULT_PATIENT_DECLARATION,
     dentistDeclaration: DEFAULT_DENTIST_DECLARATION,
-    content: { aliases: ['surgical extraction', 'surgical extraction / flap elevation', 'd7210'] },
+    content: { aliases: ['surgical extraction', 'surgical extraction / flap elevation', 'surgical extraction, erupted tooth', 'd7210'] },
     version: 1,
     isActive: true,
     isReviewed: true,
@@ -209,7 +209,7 @@ export const DEFAULT_FRONTEND_CONSENT_TEMPLATES: ConsentTemplateRecord[] = [
     postProcedureInstructions: 'Apply cold compress for 24 hours. Avoid smoking and hard/spicy foods for 5–7 days. Return for suture removal.',
     patientDeclaration: DEFAULT_PATIENT_DECLARATION,
     dentistDeclaration: DEFAULT_DENTIST_DECLARATION,
-    content: { aliases: ['surgical wisdom tooth removal', 'wisdom tooth removal', 'impacted third molar removal', 'd7240'] },
+    content: { aliases: ['surgical wisdom tooth removal', 'wisdom tooth removal', 'impacted third molar removal', 'removal of impacted tooth - complete bony', 'd7240'] },
     version: 1,
     isActive: true,
     isReviewed: true,
@@ -230,7 +230,7 @@ export const DEFAULT_FRONTEND_CONSENT_TEMPLATES: ConsentTemplateRecord[] = [
     postProcedureInstructions: 'Avoid chewing on the implant side. Use prescribed chlorhexidine rinse and attend osseointegration reviews.',
     patientDeclaration: DEFAULT_PATIENT_DECLARATION,
     dentistDeclaration: DEFAULT_DENTIST_DECLARATION,
-    content: { aliases: ['dental implant', 'implant placement', 'implant surgery'] },
+    content: { aliases: ['dental implant', 'implant placement', 'implant surgery', 'surgical placement of implant body', 'd6010'] },
     version: 1,
     isActive: true,
     isReviewed: true,
@@ -543,6 +543,152 @@ export function matchFrontendConsentTemplate(
   }
 
   return null
+}
+
+const SURGICAL_PROCEDURE_PATTERN =
+  /\b(oral\s*surgery|implantology|surgical\s+extraction|surgical|surgery|extract|extraction|wisdom\s+tooth|third\s+molar|implant|odontectomy|apicoectomy|gingivectomy|bone\s*graft(?:ing)?|socket\s*preservation|ridge\s*augmentation|sinus\s*lift|sinus\s*augmentation|flap\s*surgery|crown\s*lengthening|frenectomy|biopsy|alveoloplasty|cyst)\b/i
+
+export function isSurgicalProcedureClient(procedure: {
+  category?: string | null
+  procedureName?: string | null
+  procedureCode?: string | null
+}): boolean {
+  const combined = `${procedure.category || ''} ${procedure.procedureName || ''}`.trim()
+  if (SURGICAL_PROCEDURE_PATTERN.test(combined)) return true
+
+  const tpl =
+    matchFrontendConsentTemplate(procedure.procedureName) ||
+    (procedure.procedureCode ? matchFrontendConsentTemplate(procedure.procedureCode) : null)
+  if (tpl && (tpl.procedureCategory === 'Oral Surgery' || /surgery|implant/i.test(tpl.procedureType))) {
+    return true
+  }
+  return false
+}
+
+export interface ConsentMatchResult<T = any> {
+  state: 'signed' | 'pending' | 'expired' | 'revoked' | 'declined' | 'cancelled' | 'missing'
+  consent: T | null
+}
+
+export interface SurgicalConsentCandidate {
+  id?: string
+  patientId?: string | null
+  patientUuid?: string | null
+  treatmentPlanId?: string | null
+  procedureName?: string | null
+  consentType?: string | null
+  consentText?: string | null
+  status?: string | null
+  expiresAt?: string | null
+  revokedAt?: string | null
+  cancelledAt?: string | null
+  declinedAt?: string | null
+  evidenceHash?: string | null
+  signatureData?: string | null
+  patientSignature?: string | null
+  guardianSignature?: string | null
+}
+
+export interface InspectSurgicalConsentParams<T extends SurgicalConsentCandidate = SurgicalConsentCandidate> {
+  consents: T[]
+  patientIds: Array<string | null | undefined>
+  procedure: {
+    category?: string | null
+    procedureName?: string | null
+    procedureCode?: string | null
+  }
+  treatmentPlanId?: string | null
+}
+
+export function inspectSurgicalConsentForProcedure<T extends SurgicalConsentCandidate>(
+  params: InspectSurgicalConsentParams<T>,
+): ConsentMatchResult<T> {
+  const patientKeySet = new Set(
+    params.patientIds
+      .filter((v): v is string => Boolean(v && v.trim()))
+      .map((v) => v.trim().toLowerCase()),
+  )
+  const rawName = (params.procedure.procedureName || '').trim()
+  const tpl =
+    matchFrontendConsentTemplate(rawName) ||
+    (params.procedure.procedureCode ? matchFrontendConsentTemplate(params.procedure.procedureCode) : null)
+
+  const candidates = new Set(
+    [rawName, tpl?.procedureType, tpl?.title, ...(tpl?.content?.aliases || [])]
+      .filter((v): v is string => Boolean(v && v.trim()))
+      .map((v) => v.trim().toLowerCase()),
+  )
+
+  const nowMs = Date.now()
+  const matchesForProcedure = params.consents.filter((c) => {
+    const cPatients = [c.patientId, c.patientUuid]
+      .filter((v): v is string => Boolean(v && v.trim()))
+      .map((v) => v.trim().toLowerCase())
+    if (patientKeySet.size > 0 && !cPatients.some((p) => patientKeySet.has(p))) {
+      return false
+    }
+    if (params.treatmentPlanId && c.treatmentPlanId && c.treatmentPlanId !== params.treatmentPlanId) {
+      return false
+    }
+    const cProc = (c.procedureName || '').trim().toLowerCase()
+    const cType = (c.consentType || '').trim().toLowerCase()
+    const cText = (c.consentText || '').trim().toLowerCase()
+    if (candidates.has(cProc) || candidates.has(cType)) return true
+    if (rawName && cText.includes(rawName.toLowerCase())) return true
+    if (tpl?.procedureType && cText.includes(tpl.procedureType.toLowerCase())) return true
+    return false
+  })
+
+  if (matchesForProcedure.length === 0) {
+    return { state: 'missing', consent: null }
+  }
+
+  for (const c of matchesForProcedure) {
+    const status = c.status || ''
+    const isExpired =
+      status === 'EXPIRED' || (c.expiresAt ? new Date(c.expiresAt).getTime() <= nowMs : false)
+    const isRevoked = status === 'Revoked' || Boolean(c.revokedAt)
+    const isCancelled = status === 'CANCELLED' || Boolean(c.cancelledAt)
+    const isDeclined = status === 'DECLINED' || status === 'Declined' || Boolean(c.declinedAt)
+    const hasSigOrEvidence = Boolean(
+      c.signatureData || c.patientSignature || c.guardianSignature || c.evidenceHash,
+    )
+    if (
+      isConsentSignedOrCompleted(status) &&
+      !isExpired &&
+      !isRevoked &&
+      !isCancelled &&
+      !isDeclined &&
+      hasSigOrEvidence
+    ) {
+      return { state: 'signed', consent: c }
+    }
+  }
+
+  const firstPending = matchesForProcedure.find((c) => isConsentPending(c.status || undefined))
+  if (firstPending) return { state: 'pending', consent: firstPending }
+
+  const firstExpired = matchesForProcedure.find(
+    (c) => c.status === 'EXPIRED' || (c.expiresAt ? new Date(c.expiresAt).getTime() <= nowMs : false),
+  )
+  if (firstExpired) return { state: 'expired', consent: firstExpired }
+
+  const firstRevoked = matchesForProcedure.find((c) => c.status === 'Revoked' || Boolean(c.revokedAt))
+  if (firstRevoked) return { state: 'revoked', consent: firstRevoked }
+
+  const firstDeclined = matchesForProcedure.find(
+    (c) => c.status === 'DECLINED' || c.status === 'Declined' || Boolean(c.declinedAt),
+  )
+  if (firstDeclined) return { state: 'declined', consent: firstDeclined }
+
+  return { state: 'cancelled', consent: matchesForProcedure[0] || null }
+}
+
+export function findValidSurgicalConsentForProcedure<T extends SurgicalConsentCandidate>(
+  params: InspectSurgicalConsentParams<T>,
+): T | null {
+  const result = inspectSurgicalConsentForProcedure(params)
+  return result.state === 'signed' ? result.consent : null
 }
 
 // API wrappers

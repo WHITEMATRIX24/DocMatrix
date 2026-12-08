@@ -364,6 +364,49 @@ describe.skipIf(!url)(
           },
         }),
       ).rejects.toThrow();
+
+      // 6. Addendum persists separately with author & timestamp without mutating finalized note body or links
+      const addendumRes = await request(app.getHttpServer())
+        .post(`/clinical-notes/${note1Res.body.id}/addenda`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ content: 'Post-finalization radiograph confirms clean apex.' })
+        .expect(201);
+      expect(addendumRes.body.clinicalNoteId).toBe(note1Res.body.id);
+      expect(addendumRes.body.authorId).toBe(doctor.id);
+      expect(addendumRes.body.authorName).toBe('Dr. PostgreSQL Tester');
+      expect(addendumRes.body.createdAt).toBeTruthy();
+
+      await request(app.getHttpServer())
+        .post(`/clinical-notes/${note1Res.body.id}/addenda`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ content: '   ' })
+        .expect(400);
+
+      const reread = await request(app.getHttpServer())
+        .get(`/clinical-notes/${note1Res.body.id}`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      expect(reread.body.status).toBe('FINALIZED');
+      expect(reread.body.chiefComplaint).toBe('Severe pain #46');
+      expect(reread.body.primaryDiagnosis).toBe('Pulpitis');
+      expect(reread.body.appointmentId).toBe(apptA1.id);
+      expect(reread.body.patientId).toBe(patientA.id);
+      expect(reread.body.addenda).toHaveLength(1);
+      expect(reread.body.addenda[0].content).toBe('Post-finalization radiograph confirms clean apex.');
+      expect(reread.body.addenda[0].authorName).toBe('Dr. PostgreSQL Tester');
+
+      // Direct second finalize or draft-edit attempts stay blocked
+      await request(app.getHttpServer())
+        .post(`/clinical-notes/${note1Res.body.id}/finalize`)
+        .set('Authorization', `Bearer ${token}`)
+        .expect(400);
+
+      // Clean addendum cannot be added to a remaining draft note
+      await request(app.getHttpServer())
+        .post(`/clinical-notes/${note2Res.body.id}/addenda`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ content: 'Should fail on draft' })
+        .expect(400);
     });
   },
 );

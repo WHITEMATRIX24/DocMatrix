@@ -365,5 +365,205 @@ describe('TreatmentPlansService', () => {
       expect(createData.subtotal.toString()).toBe('1800');
     });
   });
+
+  describe('Task 2B — Validation, Lifecycle Transitions & Surgical Consent Gate', () => {
+    it('rejects duplicate stage numbers, blank names, and duplicate procedures within a stage', async () => {
+      prisma.patient.findFirst.mockResolvedValue(mockPatient);
+
+      await expect(
+        service.createTreatmentPlan(mockClinicId, mockDoctorUser, {
+          patientId: 'pat-101',
+          title: '   ',
+          stages: [
+            {
+              stageNumber: 1,
+              name: 'Stage 1',
+              items: [{ procedureName: 'Scaling', category: 'Preventive', unitFee: 1000 }],
+            },
+          ],
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.createTreatmentPlan(mockClinicId, mockDoctorUser, {
+          patientId: 'pat-101',
+          title: 'Multi-Stage Plan',
+          stages: [
+            {
+              stageNumber: 1,
+              name: 'Stage 1',
+              items: [{ procedureName: 'Scaling', category: 'Preventive', unitFee: 1000 }],
+            },
+            {
+              stageNumber: 1,
+              name: 'Duplicate Stage',
+              items: [{ procedureName: 'Composite Filling', category: 'Restorative', unitFee: 1500 }],
+            },
+          ],
+        }),
+      ).rejects.toThrow(/Duplicate stage number/);
+
+      await expect(
+        service.createTreatmentPlan(mockClinicId, mockDoctorUser, {
+          patientId: 'pat-101',
+          title: 'Duplicate Procedure Plan',
+          stages: [
+            {
+              stageNumber: 1,
+              name: 'Stage 1',
+              items: [
+                { procedureName: 'Composite Filling', category: 'Restorative', toothNumber: '16', surface: 'O', unitFee: 1500 },
+                { procedureName: 'Composite Filling', category: 'Restorative', toothNumber: '16', surface: 'O', unitFee: 1500 },
+              ],
+            },
+          ],
+        }),
+      ).rejects.toThrow(/Duplicate procedure/);
+    });
+
+    it('rejects status escalation via updateTreatmentPlan and incomplete plan completion via updatePlanStatus', async () => {
+      const acceptedPlan = {
+        id: 'tp-uuid-1',
+        clinicId: mockClinicId,
+        planNumber: 'TP-1001',
+        patientId: mockPatient.id,
+        status: TreatmentPlanStatus.ACCEPTED,
+        currentVersion: 1,
+        stages: [
+          {
+            id: 'stage-1',
+            status: 'PLANNED',
+            items: [
+              { id: 'item-1', procedureName: 'Adult Dental Prophylaxis / Scaling', category: 'Preventive', status: 'PENDING' },
+            ],
+          },
+        ],
+      };
+
+      prisma.treatmentPlan.findFirst.mockResolvedValue(acceptedPlan);
+      await expect(
+        service.updateTreatmentPlan(mockClinicId, mockDoctorUser, 'tp-uuid-1', {
+          status: TreatmentPlanStatus.COMPLETED,
+        }),
+      ).rejects.toThrow(/status transition workflow/i);
+
+      const activePlan = { ...acceptedPlan, status: TreatmentPlanStatus.IN_PROGRESS };
+      prisma.treatmentPlan.findFirst.mockResolvedValue(activePlan);
+      prisma.treatmentPlanStage.findMany.mockResolvedValue(activePlan.stages);
+      prisma.clinic = { findUnique: vi.fn().mockResolvedValue({ clinicalConfig: {} }) };
+      prisma.patientConsent = { findFirst: vi.fn() };
+      prisma.$transaction = vi.fn(async (cb) =>
+        cb({
+          $queryRaw: vi.fn().mockResolvedValue([{ id: 'tp-uuid-1' }]),
+          clinic: prisma.clinic,
+          patientConsent: prisma.patientConsent,
+          treatmentPlan: prisma.treatmentPlan,
+          treatmentPlanStage: prisma.treatmentPlanStage,
+          treatmentPlanItem: prisma.treatmentPlanItem,
+          treatmentPlanHistory: prisma.treatmentPlanHistory,
+        }),
+      );
+
+      await expect(
+        service.updatePlanStatus(mockClinicId, mockDoctorUser, 'tp-uuid-1', {
+          status: TreatmentPlanStatus.COMPLETED,
+        }),
+      ).rejects.toThrow(/until all required procedures and stages are completed/i);
+    });
+
+    it('blocks surgical plan start & completion without signed consent, and allows non-surgical plans without consent', async () => {
+      prisma.clinic = { findUnique: vi.fn().mockResolvedValue({ clinicalConfig: {} }) };
+      prisma.patientConsent = { findFirst: vi.fn().mockResolvedValue(null) };
+      prisma.$transaction = vi.fn(async (cb) =>
+        cb({
+          $queryRaw: vi.fn().mockResolvedValue([{ id: 'tp-surg-1' }]),
+          clinic: prisma.clinic,
+          patientConsent: prisma.patientConsent,
+          treatmentPlan: prisma.treatmentPlan,
+          treatmentPlanStage: prisma.treatmentPlanStage,
+          treatmentPlanItem: prisma.treatmentPlanItem,
+          treatmentPlanHistory: prisma.treatmentPlanHistory,
+        }),
+      );
+
+      const surgicalPlan = {
+        id: 'tp-surg-1',
+        clinicId: mockClinicId,
+        planNumber: 'TP-2001',
+        patientId: mockPatient.id,
+        status: TreatmentPlanStatus.ACCEPTED,
+        currentVersion: 1,
+        stages: [
+          {
+            id: 'stage-s1',
+            status: 'PLANNED',
+            items: [
+              {
+                id: 'item-s1',
+                procedureCode: 'D7240',
+                procedureName: 'Removal of Impacted Tooth - Complete Bony',
+                category: 'Oral Surgery',
+                status: 'PENDING',
+              },
+            ],
+          },
+        ],
+      };
+
+      prisma.treatmentPlan.findFirst.mockResolvedValue(surgicalPlan);
+      prisma.treatmentPlanStage.findMany.mockResolvedValue(surgicalPlan.stages);
+
+      await expect(
+        service.updatePlanStatus(mockClinicId, mockDoctorUser, 'tp-surg-1', {
+          status: TreatmentPlanStatus.IN_PROGRESS,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      const inProgressSurgical = {
+        ...surgicalPlan,
+        status: TreatmentPlanStatus.IN_PROGRESS,
+        stages: [{ ...surgicalPlan.stages[0], status: 'COMPLETED', items: [{ ...surgicalPlan.stages[0].items[0], status: 'COMPLETED' }] }],
+      };
+      prisma.treatmentPlan.findFirst.mockResolvedValue(inProgressSurgical);
+      prisma.treatmentPlanStage.findMany.mockResolvedValue(inProgressSurgical.stages);
+
+      await expect(
+        service.updatePlanStatus(mockClinicId, mockDoctorUser, 'tp-surg-1', {
+          status: TreatmentPlanStatus.COMPLETED,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Non-surgical plan passes IN_PROGRESS cleanly without consent
+      const nonSurgical = {
+        id: 'tp-ns-1',
+        clinicId: mockClinicId,
+        planNumber: 'TP-2002',
+        patientId: mockPatient.id,
+        status: TreatmentPlanStatus.ACCEPTED,
+        currentVersion: 1,
+        stages: [
+          {
+            id: 'stage-n1',
+            status: 'PLANNED',
+            items: [
+              { id: 'item-n1', procedureCode: 'D1110', procedureName: 'Adult Dental Prophylaxis / Scaling', category: 'Preventive', status: 'PENDING' },
+            ],
+          },
+        ],
+      };
+      prisma.treatmentPlan.findFirst
+        .mockResolvedValueOnce(nonSurgical)
+        .mockResolvedValueOnce(nonSurgical)
+        .mockResolvedValueOnce({ ...nonSurgical, status: TreatmentPlanStatus.IN_PROGRESS });
+      prisma.treatmentPlanStage.findMany.mockResolvedValue(nonSurgical.stages);
+      prisma.treatmentPlan.update.mockResolvedValue({ ...nonSurgical, status: TreatmentPlanStatus.IN_PROGRESS });
+      prisma.treatmentPlanHistory.create.mockResolvedValue({ id: 'h1' });
+
+      const started = await service.updatePlanStatus(mockClinicId, mockDoctorUser, 'tp-ns-1', {
+        status: TreatmentPlanStatus.IN_PROGRESS,
+      });
+      expect(started?.status).toBe(TreatmentPlanStatus.IN_PROGRESS);
+    });
+  });
 });
 
