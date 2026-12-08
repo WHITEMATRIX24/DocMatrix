@@ -304,10 +304,7 @@ export class ReportsService {
       this.prisma.appointment.findMany({
         where: {
           clinicId,
-          OR: [
-            { startTime: { gte: apptWindowStart } },
-            { date: { gte: apptWindowStart } },
-          ],
+          startTime: { gte: apptWindowStart },
         },
         include: {
           doctor: { select: { id: true, fullName: true } },

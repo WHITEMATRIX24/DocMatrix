@@ -1,5 +1,5 @@
 import { canClinic, getPermissionUser, type ClinicOperation } from '@/services/permissions'
-import React, { useEffect, useMemo } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   AlertCircle,
@@ -13,7 +13,8 @@ import {
   Tag,
   Wallet,
 } from 'lucide-react'
-import { invoiceBalance, syncWithBackend, useClinicData } from '@/services/clinicStore'
+import { invoiceBalance, isAuthenticatedClinic, isDemoSession, syncWithBackend, useClinicData } from '@/services/clinicStore'
+import { billingApi } from '@/services/billingApi'
 import { syncBillingMasterData } from '@/services/billingStore'
 import { inr, localDate, usePayments } from './BillingShared'
 import './billing.css'
@@ -35,23 +36,55 @@ export default function BillingWorkspace({ activeFeatureId, children }: { active
   const navigate = useNavigate()
   const { invoices } = useClinicData()
   const payments = usePayments(invoices)
+  const [serverSummary, setServerSummary] = useState<{
+    todayCollected?: number
+    dues?: number
+    openCount?: number
+  } | null>(null)
 
   useEffect(() => {
     syncBillingMasterData().catch((e) => console.warn('[BillingWorkspace] syncBillingMasterData error:', e))
     syncWithBackend().catch((e) => console.warn('[BillingWorkspace] syncWithBackend error:', e))
-  }, [])
+
+    if (isAuthenticatedClinic() && !isDemoSession()) {
+      let active = true
+      const today = localDate()
+      Promise.all([
+        billingApi.getDashboard().catch(() => null),
+        billingApi.getDailyCollections({ date: today }).catch(() => null),
+      ]).then(([dash, daily]) => {
+        if (!active) return
+        const outstanding = dash?.metrics?.outstandingBalance
+        const counts = dash?.metrics?.statusCounts
+        const openCount = counts
+          ? Number(counts.ISSUED || 0) + Number(counts.PARTIALLY_PAID || 0)
+          : undefined
+        const todayCollected = daily?.netCollections
+        if (outstanding !== undefined || todayCollected !== undefined) {
+          setServerSummary({
+            ...(outstanding !== undefined ? { dues: Number(outstanding) } : {}),
+            ...(openCount !== undefined ? { openCount } : {}),
+            ...(todayCollected !== undefined ? { todayCollected: Number(todayCollected) } : {}),
+          })
+        }
+      })
+      return () => { active = false }
+    }
+  }, [invoices.length])
 
   const stats = useMemo(() => {
     const today = localDate()
     const month = today.slice(0, 7)
     const openInvoices = invoices.filter((inv) => invoiceBalance(inv) > 0)
+    const clientToday = payments.filter((p) => localDate(p.receivedAt) === today).reduce((s, p) => s + p.amount, 0)
+    const clientDues = openInvoices.reduce((s, inv) => s + invoiceBalance(inv), 0)
     return {
-      todayCollected: payments.filter((p) => localDate(p.receivedAt) === today).reduce((s, p) => s + p.amount, 0),
-      dues: openInvoices.reduce((s, inv) => s + invoiceBalance(inv), 0),
-      openCount: openInvoices.length,
+      todayCollected: invoices.length > 0 ? clientToday : (serverSummary?.todayCollected ?? clientToday),
+      dues: invoices.length > 0 ? clientDues : (serverSummary?.dues ?? clientDues),
+      openCount: invoices.length > 0 ? openInvoices.length : (serverSummary?.openCount ?? openInvoices.length),
       monthBilled: invoices.filter((inv) => inv.status !== 'Void' && localDate(inv.createdAt).startsWith(month)).reduce((s, inv) => s + inv.amount, 0),
     }
-  }, [invoices, payments])
+  }, [invoices, payments, serverSummary])
 
   const selected = activeFeatureId === 'bill.invoice-new' ? 'bill.invoices' : activeFeatureId
 

@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react'
 import { Routes, Route, Navigate, useLocation, Outlet } from 'react-router-dom'
 import { OPERATION_ROLES, canClinic } from '@/services/permissions'
+import { getSafeNextPath } from '@/services/authSession'
 import { FEATURE_REGISTRY } from '@/features/registry'
 import { LAUNCH_PAGE_MAP } from '@/features/pageMap'
 import AreaPage from '@/pages/areas/AreaPage'
@@ -49,10 +50,11 @@ const PageFallback = () => (
 )
 
 // Protected Route Guard (Problem P2 & Decision D4)
-function ProtectedRoute({ currentUser, allowedRoles, children }) {
+function ProtectedRoute({ currentUser, sessionChecked = true, allowedRoles, children }) {
   const location = useLocation()
 
   if (!currentUser) {
+    if (!sessionChecked) return <PageFallback />
     const next = encodeURIComponent(location.pathname + location.search)
     return <Navigate to={`/login?next=${next}`} replace />
   }
@@ -69,15 +71,22 @@ function ProtectedRoute({ currentUser, allowedRoles, children }) {
   return children
 }
 
+function AuthenticatedRedirect() {
+  const { search } = useLocation()
+  const params = new URLSearchParams(search)
+  return <Navigate to={getSafeNextPath(params.get('next'))} replace />
+}
+
 export function AppRoutes({
   currentUser,
+  sessionChecked = true,
   onLoginSuccess,
   onLogout,
   renderLandingPage
 }) {
   return (
     <Routes>
-      <Route path="/account-security" element={currentUser ? <Suspense fallback={<PageFallback />}><AccountSecurity /></Suspense> : <Navigate to="/login" replace />} />
+      <Route path="/account-security" element={currentUser ? <Suspense fallback={<PageFallback />}><AccountSecurity /></Suspense> : !sessionChecked ? <PageFallback /> : <Navigate to="/login" replace />} />
       <Route path="/verify-email" element={<Suspense fallback={<PageFallback />}><VerifyEmail /></Suspense>} />
       <Route path="/reset-password" element={<Suspense fallback={<PageFallback />}><ResetPassword /></Suspense>} />
       <Route path="/admin" element={<Suspense fallback={<PageFallback />}><PlatformAdminPage /></Suspense>} />
@@ -85,14 +94,14 @@ export function AppRoutes({
       {/* 1. Public Landing Page */}
       <Route path="/" element={renderLandingPage()} />
 
-      {/* 2. Public Authentication Views (Logged-in clinic users redirect to /dashboard) */}
+      {/* 2. Public Authentication Views (Logged-in clinic users redirect to safe next path or /dashboard) */}
       <Route
         path="/login"
-        element={currentUser && !currentUser.isPlatformAdmin ? <Navigate to="/dashboard" replace /> : renderLandingPage('login')}
+        element={currentUser && !currentUser.isPlatformAdmin ? <AuthenticatedRedirect /> : renderLandingPage('login')}
       />
       <Route
         path="/signup"
-        element={currentUser && !currentUser.isPlatformAdmin ? <Navigate to="/dashboard" replace /> : renderLandingPage('signup')}
+        element={currentUser && !currentUser.isPlatformAdmin ? <AuthenticatedRedirect /> : renderLandingPage('signup')}
       />
       <Route path="/forgot-password" element={<Suspense fallback={<PageFallback />}><ForgotPassword /></Suspense>} />
       <Route path="/solutions/:id" element={renderLandingPage('solution')} />
@@ -106,7 +115,7 @@ export function AppRoutes({
       {/* 4. Protected Clinic Layout & Submodules (Persistent Shell) */}
       <Route
         element={
-          <ProtectedRoute currentUser={currentUser}>
+          <ProtectedRoute currentUser={currentUser} sessionChecked={sessionChecked}>
             <StaffPortal user={currentUser} onLogout={onLogout}>
               <Outlet />
             </StaffPortal>

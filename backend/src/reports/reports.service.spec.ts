@@ -489,5 +489,15 @@ describe('ReportsService', () => {
         expect.objectContaining({ take: 5000 }),
       );
     });
+
+    it('filters appointments by startTime instead of nonexistent date column', async () => {
+      await reportsService.getSummaryReport(mockClinicId, mockOwnerUser, {});
+      const call = prisma.appointment.findMany.mock.calls.at(-1)?.[0];
+      expect(call?.where).toEqual({
+        clinicId: mockClinicId,
+        startTime: { gte: expect.any(Date) },
+      });
+      expect(JSON.stringify(call?.where)).not.toContain('"date"');
+    });
   });
 });

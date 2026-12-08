@@ -19,21 +19,9 @@ const MeadowBlush = lazy(() => import('./components/originkit/ui/still-sunset-me
 import { findDemoUserById, DEMO_USERS } from './mocks/auth'
 import { getCurrentUser, restoreSession, logout as authLogout, clearAllClinicStores, initAllClinicStores } from './services/authService'
 import { syncWithBackend, clearClinicStore, initClinicSession, isAuthenticatedClinic } from './services/clinicStore'
-import { AUTH_SESSION_CHANGED } from './services/authSession'
+import { AUTH_SESSION_CHANGED, getSafeNextPath } from './services/authSession'
 
-export function getSafeNextPath(rawNext) {
-  if (!rawNext) return '/dashboard'
-  try {
-    const decoded = decodeURIComponent(rawNext)
-    if (!decoded.startsWith('/') || /[\\\x00-\x20\x7f]/.test(decoded)) return '/dashboard'
-    const base = new URL('https://docmatrix.invalid')
-    const target = new URL(decoded, base)
-    if (target.origin === base.origin && !target.pathname.startsWith('//')) {
-      return `${target.pathname}${target.search}${target.hash}`
-    }
-  } catch { }
-  return '/dashboard'
-}
+export { getSafeNextPath }
 
 // Authentic Clinical Healthcare Imagery (Zero Bank/ATM Reference)
 const clinicalImagery = {
@@ -816,6 +804,7 @@ export default function App() {
     } catch { }
     return null
   })
+  const [sessionChecked, setSessionChecked] = useState(() => Boolean(currentUser))
 
   // Refresh cached role/navigation after server-side role changes or revocation.
   useEffect(() => {
@@ -825,28 +814,34 @@ export default function App() {
       setCurrentUser(previous => JSON.stringify(previous) === JSON.stringify(user) ? previous : user)
     }
     let checking = false
-    const checkSession = async () => {
-      if (checking || !isAuthenticatedClinic() || document.hidden) return
+    const checkSession = async (initial = false) => {
+      if (checking) return
+      if (!initial && (!isAuthenticatedClinic() || document.hidden)) return
       checking = true
-      try { await restoreSession(); updateFromSession() } finally { checking = false }
+      try { await restoreSession(); updateFromSession() } finally {
+        checking = false
+        if (initial) setSessionChecked(true)
+      }
     }
+    const onFocus = () => checkSession(false)
     window.addEventListener(AUTH_SESSION_CHANGED, updateFromSession)
-    window.addEventListener('focus', checkSession)
-    const interval = window.setInterval(checkSession, 60000)
-    checkSession()
+    window.addEventListener('focus', onFocus)
+    const interval = window.setInterval(() => checkSession(false), 60000)
+    checkSession(!currentUser)
     return () => {
       window.removeEventListener(AUTH_SESSION_CHANGED, updateFromSession)
-      window.removeEventListener('focus', checkSession)
+      window.removeEventListener('focus', onFocus)
       window.clearInterval(interval)
     }
   }, [])
 
-  // Logged-in clinic user opening /login or /signup goes to /dashboard (Problem P2)
+  // Logged-in clinic user opening /login or /signup goes to safe next path or /dashboard (Problem P2)
   useEffect(() => {
     if (currentUser && !currentUser.isPlatformAdmin && (location.pathname === '/login' || location.pathname === '/signup')) {
-      navigate('/dashboard', { replace: true })
+      const params = new URLSearchParams(location.search)
+      navigate(getSafeNextPath(params.get('next')), { replace: true })
     }
-  }, [currentUser, location.pathname, navigate])
+  }, [currentUser, location.pathname, location.search, navigate])
 
   // Background sync clinic data with backend when session is authenticated
   useEffect(() => {
@@ -1018,6 +1013,7 @@ export default function App() {
       <DemoBanner />
       <AppRoutes
         currentUser={currentUser}
+        sessionChecked={sessionChecked}
         onLoginSuccess={handleLoginSuccess}
         onLogout={handleLogout}
         renderLandingPage={(view) => {

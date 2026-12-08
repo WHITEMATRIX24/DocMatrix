@@ -115,6 +115,7 @@ export interface AdaptiveInventoryState {
   doctorPreferences: DoctorAdaptivePreference[]
   consumptionHistory: DoctorHistoricalConsumption[]
   deductionAuditLog: ConfirmedMaterialDeduction[]
+  syncError?: string | null
 }
 
 export const getInventoryClinicId = (): string | null => {
@@ -355,12 +356,19 @@ export async function syncInventoryWithBackend() {
     if (Array.isArray(backendItems)) {
       state = {
         ...state,
-        items: backendItems
+        items: backendItems,
+        syncError: null,
       }
       emitChange()
     }
-  } catch (err) {
-    // Graceful offline fallback
+  } catch (err: any) {
+    if (contextVersion === getClinicMutationVersion()) {
+      state = {
+        ...state,
+        syncError: err?.message || 'Unable to load inventory items from server.',
+      }
+      emitChange()
+    }
   }
 
   try {
@@ -374,8 +382,14 @@ export async function syncInventoryWithBackend() {
       }
       emitChange()
     }
-  } catch (err) {
-    // Graceful offline fallback
+  } catch (err: any) {
+    if (contextVersion === getClinicMutationVersion() && !state.syncError) {
+      state = {
+        ...state,
+        syncError: err?.message || 'Unable to load inventory movement logs.',
+      }
+      emitChange()
+    }
   }
 }
 

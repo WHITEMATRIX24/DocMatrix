@@ -2092,7 +2092,7 @@ export const syncWithBackend = async (): Promise<void> => {
       allowed('clinical.read') ? apiClient.get<any[]>('/clinical-notes') : [],
       allowed('treatment.read') ? apiClient.get<any>('/treatment-plans')
         : allowed('billing.invoice.read') ? apiClient.get<any[]>('/billing/treatment-plans') : [],
-      allowed('billing.invoice.read') ? billingApi.getInvoices({ limit: 500 }) : { data: [] },
+      allowed('billing.invoice.read') ? billingApi.getAllInvoices(500) : { data: [] },
       allowed('appointment.read') ? apiClient.get<any>('/appointments/scheduling-config') : {},
     ]);
 
@@ -4800,14 +4800,14 @@ export const resetStoreForTesting = () => {
 // 10. ONLINE / MISSED ENQUIRIES ACTIONS
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const addEnquiry = (enquiry: {
+export const addEnquiry = async (enquiry: {
   name: string
   phone?: string
   email?: string
   request: string
   status?: 'PENDING' | 'CONTACTED' | 'CONVERTED' | 'DISMISSED'
   notes?: string
-}): EnquiryRecord => {
+}): Promise<EnquiryRecord> => {
   const newEnquiry: EnquiryRecord = {
     id: `enq-${Date.now()}`,
     name: enquiry.name.trim(),
@@ -4823,21 +4823,27 @@ export const addEnquiry = (enquiry: {
   emitChange();
 
   if (hasAuthToken()) {
-    apiClient.post('/enquiries', {
-      name: newEnquiry.name,
-      phone: newEnquiry.phone,
-      email: newEnquiry.email,
-      request: newEnquiry.request,
-      status: newEnquiry.status,
-      notes: newEnquiry.notes,
-    }).then((created: any) => {
+    try {
+      const payload = {
+        name: newEnquiry.name,
+        ...(newEnquiry.phone ? { phone: newEnquiry.phone } : {}),
+        ...(newEnquiry.email ? { email: newEnquiry.email } : {}),
+        request: newEnquiry.request,
+        status: newEnquiry.status,
+        ...(newEnquiry.notes ? { notes: newEnquiry.notes } : {}),
+      };
+      const created: any = await apiClient.post('/enquiries', payload);
       if (created?.id && created.id !== newEnquiry.id) {
         enquiriesState = enquiriesState.map((e) => (e.id === newEnquiry.id ? { ...e, id: created.id } : e));
         emitChange();
+        return { ...newEnquiry, id: created.id };
       }
-    }).catch((err) => {
+    } catch (err) {
+      enquiriesState = enquiriesState.filter((e) => e.id !== newEnquiry.id);
+      emitChange();
       console.warn('[clinicStore] addEnquiry failed on backend:', err);
-    });
+      throw err;
+    }
   }
 
   return newEnquiry;

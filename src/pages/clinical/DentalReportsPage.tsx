@@ -80,6 +80,7 @@ export const DentalReportsPage: React.FC = () => {
   const [isGenerating, setIsGenerating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccessMessage, setSaveSuccessMessage] = useState<string | null>(null);
+  const [reportError, setReportError] = useState<string | null>(null);
 
   // View / Edit Modes
   const [activeViewMode, setActiveViewMode] = useState<'preview' | 'edit'>('preview');
@@ -139,6 +140,7 @@ export const DentalReportsPage: React.FC = () => {
     if (!selectedPatient) return;
     setIsGenerating(true);
     setSaveSuccessMessage(null);
+    setReportError(null);
 
     let start = customStartDate;
     let end = customEndDate;
@@ -171,8 +173,9 @@ export const DentalReportsPage: React.FC = () => {
       setEditableSummary(result.executiveSummary);
       setEditableSections(result.sections || []);
       setActiveViewMode('preview');
-    } catch (err) {
+    } catch (err: any) {
       console.error('[DentalReports] Failed to generate report:', err);
+      setReportError(err?.message || 'Unable to generate dental report. Please try again.');
     } finally {
       setIsGenerating(false);
     }
@@ -190,6 +193,7 @@ export const DentalReportsPage: React.FC = () => {
     if (!reportData || !selectedPatient) return;
     setIsSaving(true);
     setSaveSuccessMessage(null);
+    setReportError(null);
 
     const payloadToSave: DentalReportData = {
       ...reportData,
@@ -220,9 +224,12 @@ export const DentalReportsPage: React.FC = () => {
         if (isSavedDrawerOpen) {
           loadSavedReports();
         }
+      } else {
+        setReportError('Report could not be saved to patient records.');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('[DentalReports] Failed to save report:', err);
+      setReportError(err?.message || 'Unable to save dental report. Please try again.');
     } finally {
       setIsSaving(false);
     }
@@ -655,6 +662,24 @@ export const DentalReportsPage: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {reportError && (
+            <div
+              role="alert"
+              className="dr-no-print"
+              style={{
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                color: '#991b1b',
+                padding: '10px 14px',
+                borderRadius: '8px',
+                fontSize: '13.5px',
+                marginBottom: '12px',
+              }}
+            >
+              {reportError}
+            </div>
+          )}
 
           {/* Save Success Banner */}
           {saveSuccessMessage && (

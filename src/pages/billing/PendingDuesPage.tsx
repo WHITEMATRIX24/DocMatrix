@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, Phone, Search } from 'lucide-react'
-import { invoiceBalance, invoicePaidAmount, useClinicData, type InvoiceRecord } from '@/services/clinicStore'
+import { invoiceBalance, invoicePaidAmount, isAuthenticatedClinic, isDemoSession, useClinicData, type InvoiceRecord } from '@/services/clinicStore'
+import { billingApi } from '@/services/billingApi'
 import {
   InvoiceDrawer,
   PaymentDialog,
@@ -45,6 +46,11 @@ export const PendingDuesPage: React.FC = () => {
   const [query, setQuery] = useState('')
   const [payingId, setPayingId] = useState<string | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!isAuthenticatedClinic() || isDemoSession()) return
+    billingApi.getPendingDues().catch(() => null)
+  }, [invoices.length])
 
   const open = useMemo(
     () =>

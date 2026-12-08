@@ -154,8 +154,8 @@ export const PrivacySettingsPage: React.FC = () => {
       setExportFeedback(`Patient record package downloaded for ${matched ? `${matched.firstName} ${matched.lastName}` : patientExportId}.`)
       setPatientExportId('')
       setTimeout(() => setExportFeedback(null), 5000)
-    } catch {
-      setExportError('Failed to generate patient export bundle. Please verify your connection.')
+    } catch (error: any) {
+      setExportError(error?.message || 'Failed to generate patient export bundle.')
     } finally {
       setExporting(false)
     }
@@ -448,13 +448,14 @@ export const PrivacySettingsPage: React.FC = () => {
 
             <form onSubmit={handlePatientDataExport} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: 'var(--text-strong, #334155)', marginBottom: '4px' }}>
-                  Patient Identifier (Code / Phone / Name)
+                <label htmlFor="privacy-patient-export-id" style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, color: 'var(--text-strong, #334155)', marginBottom: '4px' }}>
+                  Patient ID or Patient Code
                 </label>
                 <input
+                  id="privacy-patient-export-id"
                   type="text"
                   required
-                  placeholder="e.g. PT-1002 or +91 98765 00000"
+                  placeholder="e.g. PT-1002 or exact patient ID"
                   value={patientExportId}
                   onChange={(e) => setPatientExportId(e.target.value)}
                   style={{
@@ -471,7 +472,7 @@ export const PrivacySettingsPage: React.FC = () => {
               </div>
 
               {exportError && (
-                <div style={{ color: 'var(--tone-red, #dc2626)', fontSize: '13px', marginTop: '10px' }}>
+                <div role="alert" style={{ color: 'var(--tone-red, #dc2626)', fontSize: '13px', marginTop: '10px' }}>
                   {exportError}
                 </div>
               )}

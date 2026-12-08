@@ -80,12 +80,13 @@ function clearStoredCredentials() {
  */
 export async function login(email, password, rememberMe = false, code = '') {
   const cleanEmail = email.trim().toLowerCase();
+  const cleanCode = code.trim();
 
   try {
     const res = await apiClient.post('/auth/login', {
       email: cleanEmail,
       password,
-      ...(code ? { code } : {}),
+      ...(cleanCode ? { code: cleanCode } : {}),
     });
 
     if (res?.token && res?.user) {
@@ -111,7 +112,9 @@ export async function login(email, password, rememberMe = false, code = '') {
   } catch (apiErr) {
     const isTest = typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test';
     if (!isTest) {
-      throw new Error(apiErr.message || 'Incorrect email or password');
+      throw Object.assign(new Error(apiErr.message || 'Incorrect email or password'), {
+        status: apiErr.status,
+      });
     }
 
     // Demo account fallback strictly for headless/offline unit testing (Vitest)
@@ -169,7 +172,12 @@ export async function login(email, password, rememberMe = false, code = '') {
  * or initializing tenant stores.
  */
 export async function loginPlatformAdmin(email, password, code = '') {
-  const res = await apiClient.post('/auth/platform-login', { email: email.trim().toLowerCase(), password, ...(code ? { code } : {}) });
+  const cleanCode = code.trim();
+  const res = await apiClient.post('/auth/platform-login', {
+    email: email.trim().toLowerCase(),
+    password,
+    ...(cleanCode ? { code: cleanCode } : {}),
+  });
   if (!res?.token || res?.user?.isPlatformAdmin !== true) {
     throw Object.assign(new Error('Platform administrator access is required.'), { status: 403 });
   }

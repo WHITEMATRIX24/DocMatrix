@@ -1,5 +1,5 @@
 import { browserLocalStorage, browserSessionStorage } from '@/services/browserStorage';
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   ShieldCheck, Lock, Smartphone, Database, CheckCircle2,
   AlertCircle, Key, RefreshCw, LogOut, Laptop, Check, AlertTriangle
@@ -26,6 +26,22 @@ export const SecurityPage: React.FC = () => {
       return null
     }
   })()
+
+  const [mfaEnabled, setMfaEnabled] = useState<boolean>(Boolean(currentUser?.mfaEnabled))
+
+  useEffect(() => {
+    const token =
+      (typeof browserSessionStorage !== 'undefined' ? browserSessionStorage.getItem('docmatrix_auth_token') : null) ||
+      (typeof browserLocalStorage !== 'undefined' ? browserLocalStorage.getItem('docmatrix_auth_token') : null)
+    if (!token) return
+    let active = true
+    apiClient.get<{ mfaEnabled?: boolean }>('/auth/me').then((profile) => {
+      if (active && typeof profile?.mfaEnabled === 'boolean') {
+        setMfaEnabled(profile.mfaEnabled)
+      }
+    }).catch(() => {})
+    return () => { active = false }
+  }, [])
 
   // Detect current client device
   const userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : 'DocMatrix Secure Client'
@@ -219,7 +235,7 @@ export const SecurityPage: React.FC = () => {
                   alignItems: 'center',
                   gap: '6px',
                   marginBottom: '4px',
-                  color: newPassword.length >= 8 ? 'var(--tone-green, #059669)' : 'var(--text-muted, #64748b)'
+                  color: newPassword.length >= 12 && new TextEncoder().encode(newPassword).length <= 72 ? 'var(--tone-green, #059669)' : 'var(--text-muted, #64748b)'
                 }}>
                   <Check size={13} /> At least 12 characters
                 </div>
@@ -291,13 +307,13 @@ export const SecurityPage: React.FC = () => {
               <span style={{
                 fontSize: '11px',
                 fontWeight: 700,
-                color: 'var(--teal-primary, #0369a1)',
-                background: 'var(--teal-tint, rgba(0, 136, 145, 0.12))',
-                border: '1px solid var(--teal-border, rgba(0, 136, 145, 0.25))',
+                color: mfaEnabled ? 'var(--tone-green, #059669)' : 'var(--text-muted, #64748b)',
+                background: mfaEnabled ? 'rgba(5, 150, 105, 0.12)' : 'var(--surface-sunken, #f1f5f9)',
+                border: mfaEnabled ? '1px solid rgba(5, 150, 105, 0.25)' : '1px solid var(--line, #cbd5e1)',
                 padding: '3px 8px',
                 borderRadius: '4px'
               }}>
-                Enabled for Admins
+                {mfaEnabled ? 'Enabled' : 'Not enabled'}
               </span>
             </div>
           </div>

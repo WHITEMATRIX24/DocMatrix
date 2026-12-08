@@ -1,13 +1,14 @@
 // Hot reload trigger
 import React, { useState, useEffect, useRef } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
-import { Mail, ArrowRight } from 'lucide-react'
+import { Mail, ArrowRight, KeyRound } from 'lucide-react'
 import {
   login,
   isAuthenticated,
   getCurrentUser,
   getRememberedEmail
 } from '@/services/authService'
+import { getSafeNextPath } from '@/services/authSession'
 import PasswordInput from '@/components/PasswordInput'
 import AuthBanner from '@/components/AuthBanner'
 import Spinner from '@/components/Spinner'
@@ -20,6 +21,8 @@ export default function Login({ onLoginSuccess }) {
   // Form input states
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [mfaCode, setMfaCode] = useState('')
+  const [mfaRequired, setMfaRequired] = useState(false)
   const [rememberMe, setRememberMe] = useState(false)
 
   // Validation error states
@@ -32,6 +35,7 @@ export default function Login({ onLoginSuccess }) {
   // Refs for accessibility and auto-focusing on invalid fields
   const emailInputRef = useRef(null)
   const passwordInputRef = useRef(null)
+  const mfaInputRef = useRef(null)
   const backgroundVideoRef = useRef(null)
 
   useEffect(() => {
@@ -64,9 +68,10 @@ export default function Login({ onLoginSuccess }) {
   useEffect(() => {
     const user = getCurrentUser()
     if (isAuthenticated() && !user?.isPlatformAdmin) {
-      navigate('/dashboard', { replace: true })
+      const params = new URLSearchParams(location.search)
+      navigate(getSafeNextPath(params.get('next')), { replace: true })
     }
-  }, [navigate])
+  }, [location.search, navigate])
 
   // Pre-fill remembered email (Requirement 6)
   useEffect(() => {
@@ -96,6 +101,10 @@ export default function Login({ onLoginSuccess }) {
       newErrors.password = 'Password must be at least 8 characters'
     }
 
+    if (mfaRequired && !mfaCode.trim()) {
+      newErrors.mfaCode = 'Please enter your authenticator or recovery code'
+    }
+
     setErrors(newErrors)
 
     // Requirement 12: First invalid field gets focus after failed submit
@@ -103,6 +112,8 @@ export default function Login({ onLoginSuccess }) {
       emailInputRef.current.focus()
     } else if (newErrors.password && passwordInputRef.current) {
       passwordInputRef.current.focus()
+    } else if (newErrors.mfaCode && mfaInputRef.current) {
+      mfaInputRef.current.focus()
     }
 
     return Object.keys(newErrors).length === 0
@@ -129,10 +140,15 @@ export default function Login({ onLoginSuccess }) {
     setLoading(true)
     try {
       // Requirement 4 & 5: Mock auth with demo account
-      const { user } = await login(email, password, rememberMe)
+      const { user } = await login(email, password, rememberMe, mfaCode.trim())
       handleAuthSuccess(user)
     } catch (err) {
-      setAuthError(err.message || 'Incorrect email or password')
+      const msg = err?.message || 'Incorrect email or password'
+      if (/authenticator or recovery code|verification code|code already used/i.test(msg)) {
+        setMfaRequired(true)
+        setTimeout(() => mfaInputRef.current?.focus(), 0)
+      }
+      setAuthError(msg)
     } finally {
       setLoading(false)
     }
@@ -203,6 +219,11 @@ export default function Login({ onLoginSuccess }) {
                   value={email}
                   onChange={(e) => {
                     setEmail(e.target.value)
+                    if (mfaRequired) {
+                      setMfaRequired(false)
+                      setMfaCode('')
+                      setErrors((prev) => ({ ...prev, mfaCode: '' }))
+                    }
                     if (errors.email) setErrors((prev) => ({ ...prev, email: '' }))
                     if (authError) setAuthError('')
                   }}
@@ -247,6 +268,42 @@ export default function Login({ onLoginSuccess }) {
                 </p>
               )}
             </div>
+
+            {mfaRequired && (
+              <div className="input-field-group">
+                <label htmlFor="login-mfa-code" className="input-field-label">
+                  Authenticator or recovery code
+                </label>
+                <div className={`auth-input-container ${errors.mfaCode ? 'is-invalid' : ''}`}>
+                  <span className="auth-field-icon" aria-hidden="true">
+                    <KeyRound size={18} />
+                  </span>
+                  <input
+                    ref={mfaInputRef}
+                    id="login-mfa-code"
+                    name="code"
+                    type="text"
+                    value={mfaCode}
+                    onChange={(e) => {
+                      setMfaCode(e.target.value)
+                      if (errors.mfaCode) setErrors((prev) => ({ ...prev, mfaCode: '' }))
+                      if (authError) setAuthError('')
+                    }}
+                    placeholder="6-digit code or 20-character recovery code"
+                    className="auth-text-input"
+                    autoComplete="one-time-code"
+                    maxLength={20}
+                    disabled={loading}
+                    required
+                  />
+                </div>
+                {errors.mfaCode && (
+                  <p className="field-error-msg" role="alert" aria-live="polite">
+                    {errors.mfaCode}
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Remember Me & Forgot Password Row */}
             <div className="form-meta-row">

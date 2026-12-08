@@ -37,6 +37,7 @@ try {
   const consent = await db.patientConsent.create({ data: { clinicId: clinic.id, patientId: patient.id, consentType: 'General', recordedBy: 'Synthetic verifier', status: 'Signed' } });
   const api = await start(['dist/main.js'], process.cwd()); await ready('http://127.0.0.1:3008', api);
   env.VITE_API_BASE_URL = 'http://127.0.0.1:3008';
+  env.VITE_ALLOW_LOCALHOST_API = 'true';
   const uiBuild = await start(['node_modules/vite/bin/vite.js', 'build', '--outDir', '.verification/browser-dist'], resolve('..'));
   await new Promise((done, fail) => { uiBuild.child.once('exit', code => code === 0 ? done() : fail(new Error('Synthetic UI build failed: ' + uiBuild.output()))); });
   frontend = await start(['node_modules/vite/bin/vite.js', 'preview', '--outDir', '.verification/browser-dist', '--host', '127.0.0.1', '--port', '5188', '--strictPort'], resolve('..')); await ready('http://127.0.0.1:5188', frontend);

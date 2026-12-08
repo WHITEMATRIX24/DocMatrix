@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react'
 import { Download, ListOrdered, Search } from 'lucide-react'
 import { useClinicData, type PaymentMode } from '@/services/clinicStore'
-import { InvoiceDrawer, findPatient, inr, localDate, patientLabel, prettyDate, usePayments } from './BillingShared'
+import { InvoiceDrawer, PAYMENT_MODES, findPatient, inr, localDate, patientLabel, prettyDate, usePayments } from './BillingShared'
 
 const csvCell = (v: string | number) => `"${String(v).replace(/"/g, '""')}"`
 
@@ -51,7 +51,7 @@ export const PaymentsHistoryPage: React.FC = () => {
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search patient, invoice or UPI/card ref" />
         </label>
         <div className="bill-segment" role="group" aria-label="Filter by mode">
-          {(['All', 'Cash', 'Card', 'UPI'] as const).map((m) => (
+          {(['All', ...PAYMENT_MODES.map((m) => m.id)] as const).map((m) => (
             <button key={m} className={mode === m ? 'is-on' : ''} onClick={() => setMode(m)}>{m}</button>
           ))}
         </div>

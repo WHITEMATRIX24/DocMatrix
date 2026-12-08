@@ -513,10 +513,6 @@ export const reportsApi = {
     )
   },
 
-  getInventoryReport: async (): Promise<InventoryReportResponse> => {
-    return apiClient.get<InventoryReportResponse>('/reports/inventory')
-  },
-
   markPatientContacted: async (
     patientId: string
   ): Promise<{ patientId: string; patientUUID?: string; contacted: boolean; contactedAt: string }> => {

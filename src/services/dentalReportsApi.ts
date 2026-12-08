@@ -228,6 +228,9 @@ export async function generateDentalReport(
       return report;
     }
   } catch (err) {
+    if (hasAuthToken()) {
+      throw err;
+    }
     console.warn('[DentalReportsApi] Backend generation failed, synthesizing via client fallback:', err);
   }
 

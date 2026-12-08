@@ -288,14 +288,14 @@ describe('DocMatrix Architecture, Navigation & Security Validation', () => {
   })
 
   // 9. ROUTE GUARDS & ROLE RESTRICTIONS (Decision D4)
-  it('redirects anonymous users to /login?next=... and logged-in users away from /login', () => {
+  it('redirects anonymous users to /login?next=... and logged-in users away from /login', async () => {
     // Anonymous to /dashboard
     const { unmount: unmountDash } = render(
       <MemoryRouter initialEntries={['/dashboard']}>
         <App />
       </MemoryRouter>
     )
-    expect(screen.getByText(/Sign in to access your clinic portal/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Sign in to access your clinic portal/i)).toBeInTheDocument()
     unmountDash()
 
     // Logged-in admin to /login -> redirects to /dashboard

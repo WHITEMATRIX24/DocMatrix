@@ -333,6 +333,7 @@ export async function toggleServiceActive(id: string) {
       commit({
         services: snapshot.services.map((s) => (s.id === id ? { ...s, active: current.active } : s)),
       })
+      throw err
     }
   }
 }

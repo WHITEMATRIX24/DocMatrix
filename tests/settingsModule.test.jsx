@@ -169,7 +169,7 @@ describe('DocMatrix — Complete Settings & Configuration Module Suite', () => {
     )
 
     expect(screen.getByText(/Plans & Subscription Management/i)).toBeInTheDocument()
-    expect(screen.getByText(/DocMatrix Solo Practice Edition/i)).toBeInTheDocument()
+    expect(screen.getByText(/Loading subscription details/i)).toBeInTheDocument()
     expect(screen.getByText(/Available Clinical Editions/i)).toBeInTheDocument()
   })
 

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight } from 'lucide-react'
 import { invoiceBalance, useClinicData } from '@/services/clinicStore'
-import { InvoiceDrawer, PAYMENT_MODES, StatusPill, findPatient, inr, localDate, patientLabel, prettyDate, usePayments } from './BillingShared'
+import { InvoiceDrawer, PAYMENT_MODES, StatusPill, findPatient, getPaymentModeIcon, inr, localDate, patientLabel, prettyDate, summarizePaymentsByMode, usePayments } from './BillingShared'
 
 export default function BillingOverviewPage() {
   const { invoices, patients } = useClinicData()
@@ -11,15 +11,15 @@ export default function BillingOverviewPage() {
   const open = invoices.find((inv) => inv.id === openId)
 
   const today = localDate()
-  const todayByMode = useMemo(() => {
-    const totals: Record<string, number> = { Cash: 0, Card: 0, UPI: 0 }
-    payments.filter((p) => localDate(p.receivedAt) === today).forEach((p) => {
-      const modeKey = totals[p.mode] !== undefined ? p.mode : 'UPI'
-      totals[modeKey] += p.amount
-    })
-    return totals
-  }, [payments, today])
-  const todayTotal = Object.values(todayByMode).reduce((a, b) => a + b, 0)
+  const { byMode: todayByMode, extraModes } = useMemo(
+    () => summarizePaymentsByMode(payments.filter((p) => localDate(p.receivedAt) === today)),
+    [payments, today],
+  )
+  const todayTotal = Object.values(todayByMode).reduce((a, b) => a + b.amount, 0)
+  const modeEntries = [
+    ...PAYMENT_MODES.map(({ id, icon }) => ({ id, icon })),
+    ...extraModes.map((id) => ({ id, icon: getPaymentModeIcon(id) })),
+  ]
 
   const topDues = useMemo(
     () => invoices.filter((inv) => invoiceBalance(inv) > 0).sort((a, b) => invoiceBalance(b) - invoiceBalance(a)).slice(0, 5),
@@ -34,11 +34,11 @@ export default function BillingOverviewPage() {
           <Link to="/billing/collection">Cash-up <ArrowRight size={13} /></Link>
         </header>
         <div className="bill-mode-bars">
-          {PAYMENT_MODES.map(({ id, icon: Icon }) => (
+          {modeEntries.map(({ id, icon: Icon }) => (
             <div key={id} className="bill-mode-bar">
               <span><Icon size={14} /> {id}</span>
-              <div className="bill-bar-track"><div className="bill-bar-fill" style={{ width: todayTotal ? `${(todayByMode[id] / todayTotal) * 100}%` : 0 }} /></div>
-              <strong>{inr(todayByMode[id])}</strong>
+              <div className="bill-bar-track"><div className="bill-bar-fill" style={{ width: todayTotal ? `${(todayByMode[id].amount / todayTotal) * 100}%` : 0 }} /></div>
+              <strong>{inr(todayByMode[id].amount)}</strong>
             </div>
           ))}
         </div>
