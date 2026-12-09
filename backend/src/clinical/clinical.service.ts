@@ -1783,7 +1783,6 @@ export class ClinicalService {
   }
 
   async getAllClinicConsents(clinicId: string) {
-    await this.backfillUpcomingAppointmentConsents(clinicId);
     const consents = await this.prisma.patientConsent.findMany({
       where: { clinicId },
       include: {

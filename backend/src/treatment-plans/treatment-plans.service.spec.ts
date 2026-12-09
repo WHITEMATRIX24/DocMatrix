@@ -447,6 +447,49 @@ describe('TreatmentPlansService', () => {
         }),
       ).rejects.toThrow(/status transition workflow/i);
 
+      await expect(
+        service.updateTreatmentPlan(mockClinicId, mockDoctorUser, 'tp-uuid-1', {
+          stages: [
+            {
+              name: 'Replacement Stage',
+              stageNumber: 1,
+              items: [
+                {
+                  procedureName: 'Scaling',
+                  category: 'Periodontics',
+                  unitFee: 500,
+                },
+              ],
+            },
+          ],
+        }),
+      ).rejects.toThrow(/accepted/i);
+      expect(prisma.treatmentPlanStage.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.treatmentEstimateRevision.create).not.toHaveBeenCalled();
+      expect(prisma.treatmentPlan.update).not.toHaveBeenCalled();
+
+      await expect(
+        service.updateTreatmentPlan(mockClinicId, mockDoctorUser, 'tp-uuid-1', {
+          status: TreatmentPlanStatus.PROPOSED,
+          stages: [
+            {
+              name: 'Replacement Stage',
+              stageNumber: 1,
+              items: [
+                {
+                  procedureName: 'Scaling',
+                  category: 'Periodontics',
+                  unitFee: 500,
+                },
+              ],
+            },
+          ],
+        }),
+      ).rejects.toThrow(/accepted/i);
+      expect(prisma.treatmentPlanStage.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.treatmentEstimateRevision.create).not.toHaveBeenCalled();
+      expect(prisma.treatmentPlan.update).not.toHaveBeenCalled();
+
       const activePlan = { ...acceptedPlan, status: TreatmentPlanStatus.IN_PROGRESS };
       prisma.treatmentPlan.findFirst.mockResolvedValue(activePlan);
       prisma.treatmentPlanStage.findMany.mockResolvedValue(activePlan.stages);

@@ -44,7 +44,7 @@ describe.skipIf(!url)('Audit fixes on PostgreSQL', () => {
   });
   it('preserves stages after patient acceptance', async () => {
     const plan = await db.treatmentPlan.create({ data: { clinicId: clinic.id, patientId: patient.id, doctorId: doctor.id, doctorName: doctor.fullName, planNumber: 'AUDIT-ACCEPTED', title: 'Synthetic', status: 'ACCEPTED' } });
-    await expect(new TreatmentPlansService(db as any).updateTreatmentPlan(clinic.id, doctor, plan.id, { stages: [{ name: 'Replacement', stageNumber: 1, items: [{ procedureName: 'Scaling', unitFee: 500 }] }] })).rejects.toThrow();
+    await expect(new TreatmentPlansService(db as any).updateTreatmentPlan(clinic.id, doctor, plan.id, { stages: [{ name: 'Replacement', stageNumber: 1, items: [{ procedureName: 'Scaling', category: 'Periodontics', unitFee: 500 }] }] })).rejects.toThrow();
     expect((await db.treatmentPlan.findUniqueOrThrow({ where: { id: plan.id } })).status).toBe('ACCEPTED');
   });
   it('permits approved prices while rejecting front-desk manual prices and discounts', async () => {

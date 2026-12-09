@@ -563,12 +563,15 @@ export class TreatmentPlansService {
     }
 
     const willReviseStages = Boolean(dto.stages && dto.stages.length > 0);
+    if (willReviseStages && existing.status === TreatmentPlanStatus.ACCEPTED) {
+      throw new BadRequestException(
+        'Cannot replace treatment stages after the patient has accepted the treatment plan.',
+      );
+    }
+
     const allowedStatusOnEdit =
       !dto.status ||
       dto.status === existing.status ||
-      (willReviseStages &&
-        existing.status === TreatmentPlanStatus.ACCEPTED &&
-        dto.status === TreatmentPlanStatus.PROPOSED) ||
       (existing.status === TreatmentPlanStatus.REJECTED &&
         dto.status === TreatmentPlanStatus.PROPOSED);
     if (!allowedStatusOnEdit) {
@@ -579,12 +582,28 @@ export class TreatmentPlansService {
 
     return this.prisma.$transaction(async (tx) => {
       await lockTenantRecord(tx, 'TreatmentPlan', clinicId, existing.id);
+      const locked = await tx.treatmentPlan.findFirst({
+        where: { id: existing.id, clinicId },
+        include: { stages: { include: { items: true } } },
+      });
+      const current = locked || existing;
+
+      if (current.status === TreatmentPlanStatus.COMPLETED || current.status === TreatmentPlanStatus.CANCELLED) {
+        throw new BadRequestException(
+          `Cannot edit treatment plan #${current.planNumber} because it is already marked as ${current.status}.`,
+        );
+      }
 
       if (willReviseStages) {
-        const hasCompletedItem = (existing.stages || []).some((st: any) =>
+        if (current.status === TreatmentPlanStatus.ACCEPTED) {
+          throw new BadRequestException(
+            'Cannot replace treatment stages after the patient has accepted the treatment plan.',
+          );
+        }
+        const hasCompletedItem = (current.stages || []).some((st: any) =>
           (st.items || []).some((it: any) => it.status === TreatmentPlanItemStatus.COMPLETED),
         );
-        if (existing.status === TreatmentPlanStatus.IN_PROGRESS && hasCompletedItem) {
+        if (current.status === TreatmentPlanStatus.IN_PROGRESS && hasCompletedItem) {
           throw new BadRequestException(
             'Cannot replace treatment stages after procedures in this active plan have already been completed.',
           );
@@ -712,12 +731,7 @@ export class TreatmentPlansService {
         });
       }
 
-      const nextStatus =
-        dto.status ||
-        (newVersion > existing.currentVersion &&
-        existing.status === TreatmentPlanStatus.ACCEPTED
-          ? TreatmentPlanStatus.PROPOSED
-          : existing.status);
+      const nextStatus = dto.status || current.status;
 
       await tx.treatmentPlan.update({
         where: { id: existing.id },

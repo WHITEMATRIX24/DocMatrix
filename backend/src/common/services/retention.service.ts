@@ -59,6 +59,7 @@ export class RetentionService {
             },
           },
           documents: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true, createdAt: true } },
+          toothConditions: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true } },
         } });
       this.cursor = rows.length === 100 ? rows[rows.length - 1].id : undefined;
       const now = new Date();
@@ -96,6 +97,7 @@ export class RetentionService {
             latestOdontogram?.histories?.[0]?.changedAt?.getTime() || 0,
             latestOdontogram?.periodontal?.[0]?.recordedAt?.getTime() || 0,
             pAny.documents?.[0]?.updatedAt?.getTime() || pAny.documents?.[0]?.createdAt?.getTime() || 0,
+            pAny.toothConditions?.[0]?.updatedAt?.getTime() || 0,
           ),
         );
         if (!retentionDue({ ...patient, lastVisit: lastClinicalActivityAt }, (patient.clinic.extendedSettings || {}) as any, now)) continue;

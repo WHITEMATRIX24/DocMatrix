@@ -16,6 +16,7 @@ describe('RetentionService clinical activity tracking (A08)', () => {
     prescriptions: [],
     treatmentPlans: [],
     odontograms: [],
+    toothConditions: [],
     documents: [],
   };
 
@@ -82,5 +83,25 @@ describe('RetentionService clinical activity tracking (A08)', () => {
         data: expect.objectContaining({ action: 'RETENTION_ARCHIVED' }),
       }),
     );
+  });
+
+  it('retains patients with recent ToothCondition activity and prevents premature archival', async () => {
+    const recent = new Date();
+    recent.setUTCFullYear(recent.getUTCFullYear() - 2);
+    const { svc, db, updateMany } = makeService([
+      {
+        ...basePatient,
+        toothConditions: [{ updatedAt: recent }],
+      },
+    ]);
+    await svc.runBatch();
+    expect(db.patient.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        include: expect.objectContaining({
+          toothConditions: { orderBy: { updatedAt: 'desc' }, take: 1, select: { updatedAt: true } },
+        }),
+      }),
+    );
+    expect(updateMany).not.toHaveBeenCalled();
   });
 });

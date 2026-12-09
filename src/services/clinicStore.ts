@@ -1381,6 +1381,7 @@ let syncStatusState: SyncStatus = 'IDLE';
 let syncErrorState: string | null = null;
 let lastSyncTimeState: string | null = null;
 let currentSyncVersion = 0;
+let inFlightSyncPromise: Promise<void> | null = null;
 let mutationContextVersion = 0;
 let localSequence = 0;
 const nextLocalId = (prefix: string): string => {
@@ -1694,6 +1695,7 @@ export const initClinicSession = (clinicId?: string) => {
 export const clearClinicStore = () => {
   mutationContextVersion++;
   currentSyncVersion++;
+  inFlightSyncPromise = null;
   inFlightAppointmentInvoiceCreates.clear();
   const currentKey = getStorageKey();
   removeFromStorage(currentKey);
@@ -2252,7 +2254,7 @@ export const mapRemoteTreatmentPlan = (
  * Synchronize local clinic store with DocMatrix NestJS/PostgreSQL backend.
  * Overwrites with authoritative database records; never appends mock data.
  */
-export const syncWithBackend = async (): Promise<void> => {
+export const syncWithBackend = async (options?: { force?: boolean }): Promise<void> => {
   if (isDemoSession()) {
     syncStatusState = 'SYNCHRONIZED';
     syncErrorState = null;
@@ -2269,6 +2271,11 @@ export const syncWithBackend = async (): Promise<void> => {
   }
 
   if (pendingAppointmentMutations.size) return;
+
+  if (!options?.force && inFlightSyncPromise) {
+    return inFlightSyncPromise;
+  }
+
   const syncVersion = ++currentSyncVersion;
   syncStatusState = 'LOADING';
   syncErrorState = null;
@@ -2277,7 +2284,8 @@ export const syncWithBackend = async (): Promise<void> => {
   const user = getPermissionUser();
   const allowed = (operation: Parameters<typeof canClinic>[1]) => canClinic(user, operation);
 
-  try {
+  const runSync = async (): Promise<void> => {
+    try {
     const [
       remotePatients,
       remoteAppts,
@@ -2496,6 +2504,15 @@ export const syncWithBackend = async (): Promise<void> => {
     emitChange();
     console.warn('[clinicStore] syncWithBackend failed:', err);
   }
+  };
+
+  const promise = runSync().finally(() => {
+    if (inFlightSyncPromise === promise) {
+      inFlightSyncPromise = null;
+    }
+  });
+  inFlightSyncPromise = promise;
+  return promise;
 };
 
 export const reportPersistenceFailure = (operation: string, error: any) => {
@@ -2511,7 +2528,7 @@ export const dismissSyncError = (): void => {
 };
 
 export const retrySync = async (): Promise<void> => {
-  return syncWithBackend();
+  return syncWithBackend({ force: true });
 };
 
 export const getSyncStatus = (): { status: SyncStatus; error: string | null; lastSyncTime: string | null } => {
