@@ -1633,6 +1633,7 @@ export const initClinicSession = (clinicId?: string) => {
   setAppointmentScheduleConfig();
   mutationContextVersion++;
   currentSyncVersion++;
+  inFlightSyncPromise = null;
   const isAuth = isAuthenticatedClinic();
   const storageKey = isAuth && clinicId ? `docmatrix_clinic_data_${clinicId}` : (isAuth ? getStorageKey() : STORAGE_KEYS.DATA);
   const loaded = isAuth ? emptySnapshot : loadFromStorage<StoredClinicSnapshot>(storageKey, demoSnapshot);
