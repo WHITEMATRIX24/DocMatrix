@@ -164,11 +164,6 @@ export const NewPatientPage: React.FC = () => {
           </nav>
 
           <div className="patient-intake-content" ref={stepContent}>
-            <div className="patient-intake-section-heading">
-              <div><span className="patient-intake-section-number">{step + 1}</span><div><h2>{steps[step].title}</h2><p>{steps[step].subtitle}</p></div></div>
-              <span>Step {step + 1} of {steps.length}</span>
-            </div>
-
             <div className="patient-intake-step-panel" data-step="0" hidden={step !== 0}>
               <div className="patient-intake-fields">
                 <div className="patient-intake-id"><span>Patient ID</span><strong>Assigned when registration is saved</strong><small>System generated</small></div>

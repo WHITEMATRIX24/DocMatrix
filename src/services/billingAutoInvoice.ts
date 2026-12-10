@@ -2,6 +2,8 @@ import {
   getClinicSnapshot,
   createItemisedInvoice,
   DENTAL_TREATMENTS,
+  hasAuthToken,
+  isDemoSession,
   onAppointmentCompleted,
   type AppointmentRecord,
   type ClinicalNoteRecord,
@@ -10,6 +12,7 @@ import {
   type PatientRecord,
   type TreatmentType,
 } from './clinicStore'
+import { canClinic, getPermissionUser } from './permissions'
 import {
   getBillingSnapshot,
   effectivePrice,
@@ -429,9 +432,38 @@ export function autoGenerateInvoiceForConsultation(
 
   // 6. Non-billable verification:
   // "If no billable treatment is recorded, do not generate an empty invoice."
-  const billableItems = lineItems.filter(
+  let billableItems = lineItems.filter(
     (it) => it.unitPrice > 0 || Boolean(it.serviceId)
   )
+
+  // In authenticated live sessions, respect backend billing & tariff permissions so
+  // completing an appointment does not trigger 403 banners for unlisted procedures or non-billing roles.
+  if (hasAuthToken() && !isDemoSession()) {
+    const user = getPermissionUser()
+    if (user && !canClinic(user, 'billing.invoice.create')) {
+      return {
+        invoice: null,
+        isNew: false,
+        status: 'no_treatment',
+        message: 'Auto-invoicing skipped for this role.',
+      }
+    }
+    const canUseManualPrice = user
+      ? ['ORGANIZATION_ADMIN', 'BRANCH_ADMIN', 'ACCOUNTANT'].includes(user.role || '')
+      : false
+    if (!canUseManualPrice) {
+      const approvedServiceIds = new Set(services.map((s) => s.id))
+      billableItems = billableItems.filter((it) => Boolean(it.serviceId && approvedServiceIds.has(it.serviceId)))
+      if (billableItems.length === 0) {
+        return {
+          invoice: null,
+          isNew: false,
+          status: 'no_treatment',
+          message: 'No matching approved service tariff found. Automatic draft invoice skipped.',
+        }
+      }
+    }
+  }
 
   if (billableItems.length === 0) {
     return {
