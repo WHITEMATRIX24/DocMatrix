@@ -808,6 +808,7 @@ export const TreatmentPlanDetailsModal: React.FC<TreatmentPlanDetailsModalProps>
                       </span>
                     </div>
 
+                  <div className="dmx-table-scroll">
                   <table className="tp-stage-items-table">
                     <thead>
                       <tr>
@@ -902,6 +903,7 @@ export const TreatmentPlanDetailsModal: React.FC<TreatmentPlanDetailsModalProps>
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               );
             })}

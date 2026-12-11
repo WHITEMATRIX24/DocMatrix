@@ -200,7 +200,7 @@ export const ToothChartPage: React.FC = () => {
             <span className="pat-badge is-primary">FDI #{selectedTooth}</span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '20px', alignItems: 'start' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))', gap: '20px', alignItems: 'start' }}>
             {/* Condition chips */}
             <div>
               <label style={{ fontSize: '12.5px', fontWeight: 600, display: 'block', marginBottom: '6px' }}>
@@ -249,10 +249,10 @@ export const ToothChartPage: React.FC = () => {
               <label style={{ fontSize: '12.5px', fontWeight: 600, display: 'block', marginBottom: '6px' }}>
                 Clinical Findings &amp; Notes
               </label>
-              <div style={{ display: 'flex', gap: '8px' }}>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                 <input
                   className="pat-form-input"
-                  style={{ flex: 1 }}
+                  style={{ flex: '1 1 180px', minWidth: 0 }}
                   placeholder="e.g. Occlusal pit and fissure decay..."
                   value={toothNote}
                   onChange={(e) => setToothNote(e.target.value)}

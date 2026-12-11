@@ -74,7 +74,7 @@
 .dr-patient-search-box {
   position: relative;
   flex: 1;
-  min-width: 280px;
+  min-width: min(280px, 100%);
 }
 
 .dr-search-icon {
@@ -459,7 +459,7 @@
   background: #ffffff;
   border: 1px solid #cbd5e1;
   border-radius: 12px;
-  padding: 40px;
+  padding: clamp(16px, 4vw, 40px);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
   min-height: 800px;
   position: relative;
@@ -470,6 +470,7 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
+  flex-wrap: wrap;
   border-bottom: 2px solid #0d9488;
   padding-bottom: 20px;
   margin-bottom: 24px;
@@ -655,6 +656,8 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 16px;
   padding-top: 24px;
   border-top: 1px solid #e2e8f0;
   page-break-inside: avoid;
@@ -662,7 +665,7 @@
 
 .dr-doc-signoff-doc {
   text-align: right;
-  min-width: 240px;
+  min-width: min(240px, 100%);
 }
 
 .dr-doc-sign-line {

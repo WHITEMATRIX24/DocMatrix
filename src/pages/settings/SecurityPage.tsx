@@ -100,7 +100,7 @@ export const SecurityPage: React.FC = () => {
   }
 
   return (
-    <div style={{ maxWidth: '1000px', margin: '0 auto', padding: '32px 24px', fontFamily: 'inherit' }} data-testid="feature-page-set.security">
+    <div className="dmx-settings-shell" style={{ maxWidth: '1000px', margin: '0 auto', fontFamily: 'inherit' }} data-testid="feature-page-set.security">
       <p><a href="/account-security">Set up two-step verification and verify email</a></p>
       {/* Header */}
       <header style={{ marginBottom: '24px' }}>
@@ -115,7 +115,7 @@ export const SecurityPage: React.FC = () => {
         </p>
       </header>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '24px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: '24px' }}>
         {/* Left Column: Change Password */}
         <div>
           <div style={{

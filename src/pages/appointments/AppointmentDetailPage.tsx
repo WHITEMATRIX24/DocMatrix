@@ -604,7 +604,7 @@ export const AppointmentDetailPage: React.FC = () => {
 
       {/* Dedicated Clinical Notes Section for This Appointment */}
       <div className="appointment-history-box" style={{ marginBottom: '16px' }}>
-        <div className="history-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+        <div className="history-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '10px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <FileText size={15} />
             <h4 style={{ margin: 0 }}>Clinical Notes ({appointmentClinicalNotes.length})</h4>
@@ -639,6 +639,7 @@ export const AppointmentDetailPage: React.FC = () => {
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
+                    flexWrap: 'wrap',
                     gap: '12px',
                     padding: '10px 12px',
                     borderRadius: '8px',

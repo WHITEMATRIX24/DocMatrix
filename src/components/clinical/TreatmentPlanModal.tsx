@@ -1273,7 +1273,7 @@ export const TreatmentPlanModal: React.FC<TreatmentPlanModalProps> = ({
             </div>
 
             {/* Bottom Row: Clinical Notes & Estimate Summary */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '16px' }}>
+            <div className="dmx-responsive-grid-2" style={{ gap: '16px' }}>
               <div>
                 <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>
                   Clinical Treatment Notes / Prognosis

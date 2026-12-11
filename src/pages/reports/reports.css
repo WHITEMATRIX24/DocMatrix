@@ -256,6 +256,9 @@
   .rpt-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rpt-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@media (max-width: 480px) {
+  .rpt-legend { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 820px) {
   .rpt-range { padding: 12px 16px; }
   .rpt-content { padding: 16px !important; }

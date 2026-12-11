@@ -103,6 +103,7 @@ export const DailyCollectionPage: React.FC = () => {
       <article className="bill-card">
         <h2 className="bill-section-title">Received ({dayPayments.length})</h2>
         {dayPayments.length ? (
+          <div className="bill-table-wrap">
           <table className="bill-table bill-table-compact">
             <tbody>
               {dayPayments.map((p) => (
@@ -115,6 +116,7 @@ export const DailyCollectionPage: React.FC = () => {
               ))}
             </tbody>
           </table>
+          </div>
         ) : <p className="bill-muted">No payments on this day.</p>}
       </article>
     </div>

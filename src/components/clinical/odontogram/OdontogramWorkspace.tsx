@@ -1491,7 +1491,7 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
                 <div style={{ fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
                   Pocket Depths (mm, 0–20)
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: '8px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(70px, 100%), 1fr))', gap: '8px' }}>
                   {[
                     { key: 'mb', label: 'MB', val: perioMb, set: setPerioMb },
                     { key: 'b', label: 'B', val: perioB, set: setPerioB },
@@ -1523,7 +1523,7 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
                 <div style={{ fontSize: '12.5px', fontWeight: 700, marginBottom: '6px' }}>
                   Gingival Margins (mm, -15 to 15)
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: '8px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(70px, 100%), 1fr))', gap: '8px' }}>
                   {[
                     { key: 'mb', label: 'MB', val: perioGmMb, set: setPerioGmMb },
                     { key: 'b', label: 'B', val: perioGmB, set: setPerioGmB },
@@ -1672,7 +1672,7 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
           {(odontogram?.treatments || []).length === 0 ? (
             <div className="odo-empty-state">No tooth-specific treatments planned yet. Select a tooth on the Odontogram tab and click Add Treatment.</div>
           ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '10px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(300px, 100%), 1fr))', gap: '10px' }}>
               {odontogram!.treatments.map((t) => (
                 <div key={t.id} className="odo-item-card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1713,7 +1713,7 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
               <label style={{ fontSize: '12.5px', fontWeight: 600 }}>Compare Current Chart Against:</label>
               <select
                 className="pat-form-select"
-                style={{ width: 'auto', minWidth: '220px' }}
+                style={{ width: 'auto', minWidth: 'min(220px, 100%)', maxWidth: '100%' }}
                 value={compareDateIso}
                 onChange={(e) => setCompareDateIso(e.target.value)}
                 data-testid="odo-history-compare-select"
@@ -1726,7 +1726,7 @@ export const OdontogramWorkspace: React.FC<OdontogramWorkspaceProps> = ({
             </div>
 
             {comparison ? (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', marginTop: '6px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(220px, 100%), 1fr))', gap: '10px', marginTop: '6px' }}>
                 <div className="odo-item-card">
                   <strong>Previous Conditions ({comparison.previousConditions.length})</strong>
                   {comparison.previousConditions.map((c) => (

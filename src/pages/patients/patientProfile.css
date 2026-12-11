@@ -16,7 +16,7 @@
 .pat-search-wrap {
   position: relative;
   flex: 1;
-  min-width: 280px;
+  min-width: min(280px, 100%);
 }
 
 .pat-search-icon {
@@ -556,13 +556,13 @@
 /* Overview Cards Grid */
 .pat-grid-2 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   gap: 18px;
 }
 
 .pat-grid-3 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -877,7 +877,7 @@
 /* ── Documents & Scans Grid ── */
 .pat-docs-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -1443,8 +1443,12 @@
 }
 
 @media (max-width: 560px) {
+  .pat-tab-content { padding: 14px; }
   .pat-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .pat-form-row.pat-form-row-3 { grid-template-columns: 1fr; }
+  .pat-form-row,
+  .pat-form-row.pat-form-row-3 { grid-template-columns: minmax(0, 1fr); }
+  .pat-dl-row { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .pat-dl-row dd { text-align: left; }
   .pat-activity-top { flex-direction: column; gap: 2px; }
   .pat-money-row .pat-btn { margin-left: 0; width: 100%; justify-content: center; }
 }

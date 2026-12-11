@@ -729,7 +729,7 @@ export const NewAppointmentPage: React.FC = () => {
 
               {/* Right Column: Date Info, Priority, Time Slots and Availability */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                <div className="dmx-responsive-grid-2">
                   <label className="form-field">
                     <span>Selected Date</span>
                     <input

@@ -538,6 +538,7 @@ html.dm-theme-transition *::after {
 .dmx-stage {
   min-width: 0;
   min-height: 100vh;
+  min-height: 100dvh;
   margin-left: calc(var(--rail-collapsed) + var(--gutter) * 2);
   display: flex;
   flex-direction: column;
@@ -1762,7 +1763,7 @@ html.dm-theme-transition *::after {
 .dmx-grid-lower { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; }
 
 /* Activity chart */
-.dmx-chart { position: relative; height: 230px; padding: 0 0 0 26px; }
+.dmx-chart { position: relative; height: 230px; padding: 0 0 0 26px; overflow-x: auto; overflow-y: hidden; }
 
 .dmx-chart-grid {
   position: absolute;
@@ -1788,8 +1789,9 @@ html.dm-theme-transition *::after {
   position: relative;
   height: 100%;
   display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
-  gap: 10px;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(26px, 1fr);
+  gap: 8px;
 }
 
 .dmx-bar { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 10px; }
@@ -2063,13 +2065,18 @@ html.dm-theme-transition *::after {
   @keyframes dmx-fade { from { opacity: 0; } }
 
   .dmx-stage { margin-left: 0; }
-  .dmx-topbar { margin-left: var(--gutter); padding-left: 8px; max-width: calc(100% - var(--gutter) * 2); }
+  .dmx-topbar {
+    margin-left: max(var(--gutter), env(safe-area-inset-left));
+    margin-right: max(var(--gutter), env(safe-area-inset-right));
+    padding-left: 8px;
+    max-width: calc(100% - var(--gutter) * 2);
+  }
   .dmx-top-warning { margin: 12px var(--gutter) 0 var(--gutter); }
   .dmx-menu-btn { display: grid; }
   .dmx-breadcrumb { display: none; }
   .dmx-lang-btn { display: none; }
-  .dmx-main { padding: 20px var(--gutter) 140px; }
-  .dmx-notifications { width: min(340px, calc(100vw - 32px)); right: -52px; }
+  .dmx-main { padding: 20px max(var(--gutter), env(safe-area-inset-right)) calc(120px + env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left)); }
+  .dmx-notifications { width: min(340px, calc(100vw - 24px)); right: 0; }
 }
 
 @media (max-width: 680px) {
@@ -2095,7 +2102,10 @@ html.dm-theme-transition *::after {
 }
 
 @media (max-width: 420px) {
-  .dmx-kpi-body strong { font-size: 34px; }
+  .dmx-topbar { gap: 6px; padding: 0 8px; }
+  .dmx-topbar-right { gap: 6px; }
+  .dmx-kpi-grid { grid-template-columns: minmax(0, 1fr); }
+  .dmx-kpi-body strong { font-size: 32px; }
   .dmx-chip { display: none; }
 }
 

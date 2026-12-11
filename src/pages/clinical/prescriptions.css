@@ -1486,9 +1486,10 @@
 
 /* Modal body */
 .rxt-body {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  max-height: 560px;
-  padding: 20px 24px;
+  padding: clamp(14px, 2.2vw, 20px) clamp(14px, 2.5vw, 24px);
   background: #f8fafc;
 }
 
@@ -1499,7 +1500,7 @@
 
 .rxt-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr));
   gap: 18px;
 }
 

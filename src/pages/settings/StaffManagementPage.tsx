@@ -256,7 +256,7 @@ export const StaffManagementPage: React.FC = () => {
   }, [staff, searchQuery, selectedRole, statusFilter])
 
   return (
-    <div style={{ maxWidth: '1100px', margin: '0 auto', padding: '32px 24px', fontFamily: 'inherit' }} data-testid="feature-page-set.staff">
+    <div className="dmx-settings-shell" style={{ maxWidth: '1100px', margin: '0 auto', fontFamily: 'inherit' }} data-testid="feature-page-set.staff">
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '24px', flexWrap: 'wrap', gap: '16px' }}>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--teal-primary, #008891)', fontSize: '11px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
@@ -386,7 +386,8 @@ export const StaffManagementPage: React.FC = () => {
         background: 'var(--surface-raised, #ffffff)',
         border: '1px solid var(--line, #e2e8f0)',
         borderRadius: '12px',
-        overflow: 'hidden',
+        overflowX: 'auto',
+        overflowY: 'hidden',
         boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
       }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13.5px' }}>

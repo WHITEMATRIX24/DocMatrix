@@ -494,7 +494,7 @@ export const ConsentDocumentModal: React.FC<ConsentDocumentModalProps> = ({
           {activeView === 'document' && (
             <>
               {/* Patient & Appointment Info Grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))', gap: '12px' }}>
                 <div style={{ padding: '12px 14px', borderRadius: '8px', background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '12.5px' }}>
                   <div style={{ fontWeight: 700, marginBottom: '6px', color: '#0f172a' }}>Patient Details</div>
                   <div><strong>Name:</strong> {patientDisplayName}</div>
@@ -721,7 +721,7 @@ export const ConsentDocumentModal: React.FC<ConsentDocumentModalProps> = ({
                 </form>
               ) : (
                 <form onSubmit={handleGuardianSign} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <div className="dmx-responsive-grid-2" style={{ gap: '10px' }}>
                     <div className="pat-form-group">
                       <label>Guardian / Representative Full Name *</label>
                       <input

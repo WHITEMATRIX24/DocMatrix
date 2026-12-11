@@ -725,7 +725,7 @@ export default function AdminDashboard({
                     </div>
                   </div>
 
-                  <div className="pa-platform-grid" style={{ gridTemplateColumns: '1.2fr 1fr' }}>
+                  <div className="pa-platform-grid">
                     <div className="pa-glass-tile">
                       <h3>Top Registered Dental Clinics</h3>
                       {sortedClinics.length ? (

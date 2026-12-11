@@ -25,12 +25,13 @@
   background: var(--odo-surface);
   border: 1px solid var(--odo-line);
   border-radius: 16px;
-  padding: 20px 22px;
+  padding: clamp(12px, 2vw, 20px) clamp(12px, 2.2vw, 22px);
   display: flex;
   flex-direction: column;
   gap: 16px;
   color: var(--odo-text-strong);
   box-shadow: 0 2px 10px -4px rgba(15, 23, 42, 0.05);
+  min-width: 0;
 }
 
 :root[data-theme="dark"] .odo-workspace,

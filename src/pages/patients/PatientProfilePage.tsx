@@ -1308,6 +1308,8 @@ export const PatientProfilePage: React.FC = () => {
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '10px',
                         padding: '12px 14px',
                         borderRadius: '8px',
                         border: '1px solid var(--line, #e2e8f0)',
@@ -1899,7 +1901,7 @@ export const PatientProfilePage: React.FC = () => {
 
             {documentsSubTab === 'consents' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
               <div>
                 <h3 style={{ margin: '0 0 4px 0', fontSize: '16px', fontWeight: 700, color: 'var(--text-main, #0f172a)' }}>
                   Informed Consent & Regulatory Records
@@ -1909,7 +1911,7 @@ export const PatientProfilePage: React.FC = () => {
                 </p>
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
                 <div style={{ fontSize: '12px', color: '#059669', display: 'flex', alignItems: 'center', gap: '5px' }}>
                   <CheckCircle2 size={14} /> ABDM & Digital Consent Compliant
                 </div>

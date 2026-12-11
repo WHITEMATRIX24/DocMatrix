@@ -190,6 +190,8 @@
 
 .bill-segment {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   padding: 3px;
   gap: 2px;
   border: 1px solid var(--line, #e2e8f0);
@@ -916,6 +918,7 @@
 .bill-cancel-summary-strip {
   display: flex;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 12px 14px;
   border-radius: 10px;

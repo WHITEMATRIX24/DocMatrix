@@ -162,7 +162,7 @@ export const PrivacySettingsPage: React.FC = () => {
   }
 
   return (
-    <div style={{ maxWidth: '1050px', margin: '0 auto', padding: '32px 24px', fontFamily: 'inherit' }} data-testid="feature-page-set.privacy">
+    <div className="dmx-settings-shell" style={{ maxWidth: '1050px', margin: '0 auto', fontFamily: 'inherit' }} data-testid="feature-page-set.privacy">
       {/* Header */}
       <header style={{ marginBottom: '24px' }}>
         <span style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.06em', color: 'var(--teal-primary, #008891)', textTransform: 'uppercase' }}>
@@ -193,7 +193,7 @@ export const PrivacySettingsPage: React.FC = () => {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '24px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: '24px' }}>
         {/* Left Column: Consent Templates */}
         <div>
           <div style={{

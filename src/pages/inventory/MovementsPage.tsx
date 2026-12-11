@@ -84,7 +84,7 @@ export const MovementsPage: React.FC = () => {
       <div className="unified-inventory-card">
         {/* Unified Card Header Toolbar */}
         <div className="unified-table-toolbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: '280px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: 'min(280px, 100%)', flexWrap: 'wrap' }}>
             <div className="unified-search-wrap">
               <Search size={15} style={{ position: 'absolute', left: '12px', color: 'var(--text-faint, #94a3b8)', pointerEvents: 'none' }} />
               <input

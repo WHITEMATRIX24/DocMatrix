@@ -227,7 +227,7 @@ export const ConsentTemplatesPage: React.FC = () => {
       {loading ? (
         <div style={{ padding: '30px', textAlign: 'center', color: '#64748b' }}>Loading consent templates…</div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))', gap: '14px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(340px, 100%), 1fr))', gap: '14px' }}>
           {filtered.map((tpl) => (
             <div
               key={tpl.id}
@@ -305,7 +305,7 @@ export const ConsentTemplatesPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSave} style={{ overflowY: 'auto', padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+              <div className="dmx-responsive-grid-2" style={{ gap: '10px' }}>
                 <div className="pat-form-group">
                   <label>Procedure Name *</label>
                   <input className="pat-form-input" value={form.procedureType || ''} onChange={(e) => setForm({ ...form, procedureType: e.target.value })} required />

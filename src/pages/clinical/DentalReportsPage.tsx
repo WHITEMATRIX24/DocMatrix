@@ -503,7 +503,7 @@ export const DentalReportsPage: React.FC = () => {
             )}
 
             {dateRange === 'custom' && activeReportType !== 'CONSULTATION' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '14px' }}>
+              <div className="dmx-responsive-grid-2" style={{ gap: '8px', marginBottom: '14px' }}>
                 <div>
                   <label className="dr-form-label" style={{ fontSize: '11px' }}>
                     From
@@ -884,6 +884,7 @@ export const DentalReportsPage: React.FC = () => {
 
                       {/* Render Table Data if available */}
                       {sec.tableData && sec.tableData.length > 0 && (
+                        <div className="dmx-table-scroll">
                         <table className="dr-doc-table">
                           <thead>
                             <tr>
@@ -904,6 +905,7 @@ export const DentalReportsPage: React.FC = () => {
                             ))}
                           </tbody>
                         </table>
+                        </div>
                       )}
                     </div>
                   ))}
