@@ -3,6 +3,7 @@ import React from 'react';
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react';
 import StaffManagementPage from '../src/pages/settings/StaffManagementPage';
+import ClinicProfilePage from '../src/pages/settings/ClinicProfilePage';
 import AbdmFacilitySection from '../src/features/abdm/AbdmFacilitySection';
 import { apiClient } from '../src/services/apiClient';
 import { STORAGE_KEYS } from '../src/services/authService';
@@ -123,4 +124,35 @@ describe('Staff HPR ID field', () => {
     await waitFor(() => expect(apiClient.patch).toHaveBeenCalled());
     expect(apiClient.patch.mock.calls[0][1]).not.toHaveProperty('hprId');
   });
+});
+
+describe('AbdmFacilitySection demo mode and page visibility', () => {
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); browserSessionStorage.clear(); browserLocalStorage.clear(); });
+
+  it('demo mode never calls the backend and keeps values in the session', async () => {
+    const get = vi.spyOn(apiClient, 'get');
+    const put = vi.spyOn(apiClient, 'put');
+    const { unmount } = render(<AbdmFacilitySection demo />);
+    expect(await screen.findByText('Not yet connected to ABDM')).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText(/HFR facility ID/), { target: { value: 'IN0410' } });
+    fireEvent.change(screen.getByLabelText(/HIP ID/), { target: { value: 'hip-1' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save ABDM settings/ }));
+    expect(await screen.findByText('ABDM facility identifiers saved.')).toBeInTheDocument();
+    unmount();
+    render(<AbdmFacilitySection demo />);
+    await waitFor(() => expect(screen.getByLabelText(/HIP ID/)).toHaveValue('hip-1'));
+    expect(get).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it.each([['ORGANIZATION_ADMIN', true], ['BRANCH_ADMIN', true], ['DOCTOR', false], ['RECEPTIONIST', false]])(
+    'clinic profile shows the ABDM section for %s: %s', async (role, visible) => {
+      browserSessionStorage.setItem(STORAGE_KEYS.USER, JSON.stringify({ id: 'u1', role, clinicId: 'c1' }));
+      browserSessionStorage.setItem(STORAGE_KEYS.TOKEN, 'synthetic-access');
+      vi.spyOn(apiClient, 'get').mockImplementation(async (p) => (p.includes('abdm-facility') ? { configured: false } : { id: 'c1', name: 'Clinic' }));
+      render(<ClinicProfilePage />);
+      await screen.findByRole('button', { name: /Save Profile/i });
+      if (visible) expect(await screen.findByRole('region', { name: 'ABDM facility settings' })).toBeInTheDocument();
+      else expect(screen.queryByRole('region', { name: 'ABDM facility settings' })).not.toBeInTheDocument();
+    });
 });

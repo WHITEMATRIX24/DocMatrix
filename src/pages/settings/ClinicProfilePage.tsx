@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { apiClient } from '@/services/apiClient'
 import { isDemoSession } from '@/services/clinicStore'
+import { getCurrentUser } from '@/services/authService'
 import AbdmFacilitySection from '@/features/abdm/AbdmFacilitySection'
 
 interface ClinicData {
@@ -645,7 +646,7 @@ export const ClinicProfilePage: React.FC = () => {
           </div>
         </div>
       </form>
-      {!isDemo && <AbdmFacilitySection />}
+      {['ORGANIZATION_ADMIN', 'BRANCH_ADMIN'].includes(getCurrentUser()?.role) && <AbdmFacilitySection demo={isDemo} />}
     </div>
   )
 }

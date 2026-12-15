@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Save, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import { abdmApi, type AbdmFacilitySettings } from '@/services/abdmApi';
+import { browserSessionStorage } from '@/services/browserStorage';
 import { validateBridgeId, validateHfrId, validateHipId } from './abdmIds';
 
 interface FormState { hfrFacilityId: string; hipId: string; bridgeId: string }
@@ -20,7 +21,26 @@ export function describeSaveError(err: any): string {
   return err?.message || 'Could not save ABDM settings.';
 }
 
-export default function AbdmFacilitySection() {
+const DEMO_KEY = 'docmatrix-demo-abdm-facility';
+
+/** Demo sessions never call the backend; values live in session storage only. */
+const demoApi = {
+  async getFacility(): Promise<AbdmFacilitySettings> {
+    try {
+      const raw = browserSessionStorage.getItem(DEMO_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch { /* fall through to empty */ }
+    return { configured: false, hfrFacilityId: null, hipId: null, bridgeId: null, registeredAt: null };
+  },
+  async saveFacility(input: { hfrFacilityId: string; hipId: string; bridgeId?: string | null }): Promise<AbdmFacilitySettings> {
+    const saved = { configured: true, hfrFacilityId: input.hfrFacilityId, hipId: input.hipId, bridgeId: input.bridgeId ?? null, registeredAt: null };
+    browserSessionStorage.setItem(DEMO_KEY, JSON.stringify(saved));
+    return saved;
+  },
+};
+
+export default function AbdmFacilitySection({ demo = false }: { demo?: boolean }) {
+  const api = demo ? demoApi : abdmApi;
   const [saved, setSaved] = useState<FormState>(EMPTY);
   const [form, setForm] = useState<FormState>(EMPTY);
   const [loading, setLoading] = useState(true);
@@ -33,7 +53,7 @@ export default function AbdmFacilitySection() {
     setLoading(true);
     setLoadError(null);
     try {
-      const data = await abdmApi.getFacility();
+      const data = await api.getFacility();
       const f = toForm(data);
       setSaved(f);
       setForm(f);
@@ -42,7 +62,7 @@ export default function AbdmFacilitySection() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [api]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -66,7 +86,7 @@ export default function AbdmFacilitySection() {
     setSaving(true);
     setFeedback(null);
     try {
-      const result = await abdmApi.saveFacility({
+      const result = await api.saveFacility({
         hfrFacilityId: form.hfrFacilityId.trim(),
         hipId: form.hipId.trim(),
         bridgeId: form.bridgeId.trim() || null,
@@ -102,7 +122,15 @@ export default function AbdmFacilitySection() {
 
   return (
     <section aria-label="ABDM facility settings" style={{ marginTop: '24px', padding: '24px', background: '#fff', border: '1px solid var(--line, #e2e8f0)', borderRadius: '12px' }}>
-      <h2 style={{ fontSize: '18px', fontWeight: 700, margin: 0 }}>ABDM facility identifiers</h2>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+        <h2 style={{ fontSize: '18px', fontWeight: 700, margin: 0 }}>ABDM facility identifiers</h2>
+        <span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 8px', borderRadius: '999px', background: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1' }}>
+          Not yet connected to ABDM
+        </span>
+      </div>
+      {demo && (
+        <p style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)', margin: '6px 0 0' }}>Demo mode: values are kept in this browser tab only.</p>
+      )}
       <p style={{ fontSize: '13px', color: 'var(--text-muted, #64748b)', margin: '6px 0 16px' }}>
         DocMatrix is not yet connected to ABDM. These identifiers are only stored for the upcoming integration; saving them does not register or certify your clinic.
       </p>
