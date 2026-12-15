@@ -431,7 +431,7 @@ Data request: POST /api/abdm/callbacks/health-information/hip/request
 - Respect legal hold: skip any `PatientDocument` where `Patient.legalHold = true`
 - Strip all clinic-internal fields (invoices, billing notes) before building the bundle
 - Validate bundles against the NRCeS IG before push (use HL7 FHIR Validator in CI)
-- **Status:** `backend/src/abdm/fhir/prescription-bundle.mapper.ts` builds the PrescriptionRecord document Bundle (Composition first, SNOMED 440545006, HPR and HFR identifiers only when configured, finalised prescriptions only). It is a draft: medicines are text only with no drug coding, and it has not been run through the HL7 validator, so profile conformance is unproven.
+- **Status:** `backend/src/abdm/fhir/prescription-bundle.mapper.ts` builds the PrescriptionRecord document Bundle (Composition first, SNOMED 440545006, HPR and HFR identifiers only when configured, finalised prescriptions only). Shared builders are in `fhir-common.ts`; `opconsult-bundle.mapper.ts` builds the OPConsultRecord from a finalised `ClinicalNote` (chief complaint, examination, diagnoses, procedure, follow-up). OPConsult section codes for Chief complaints and Physical exam are unconfirmed, and `historyNotes`, `materialsUsed`, `treatmentRecommendations`, `referralNotes` and `painSeverity` are not mapped yet (team to decide). Both are drafts: prescription medicines are text only with no drug coding, and it has not been run through the HL7 validator, so profile conformance is unproven.
 
 ---
 

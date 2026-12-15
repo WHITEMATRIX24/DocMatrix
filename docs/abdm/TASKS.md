@@ -29,7 +29,7 @@
 | P4-1 | Care context creation on finalised note/prescription | Shameer | 4 | P3-4 | Not started |
 | P4-2 | Patient discovery + link-confirm callbacks | Shameer | 4 | P4-1 | Not started |
 | P4-3 | Consent artefact notify + storage + expiry | Shameer | 4 | P2-4 | In progress: storage, revoke, expiry and enforcement service done; mapping the gateway notify body and replying to it wait for P1-2 |
-| P4-4 | FHIR mappers: Prescription, OPConsult, DiagnosticReport | Shameer | 4 | P4-1 | In progress: Prescription mapper drafted (not yet run through the HL7 validator); OPConsult and DiagnosticReport not started |
+| P4-4 | FHIR mappers: Prescription, OPConsult, DiagnosticReport | Shameer | 4 | P4-1 | In progress: Prescription and OPConsult mappers drafted (neither run through the HL7 validator yet); DiagnosticReport not started |
 | P4-5 | ECDH (Fidelius) encryption + data push + notify | Shameer | 4 | P4-3, P4-4 | Not started |
 | P4-6 | Linked-records tab on patient profile | Aavani | 4 | P4-1 | Not started |
 | P5-1 | Unit + isolated-Postgres tests for all ABDM services | Both | 5 | P3, P4 | Not started |

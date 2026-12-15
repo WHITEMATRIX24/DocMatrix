@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { FhirMappingError, NRCES, entry, idOf, makeRefs, organizationResource, patientResource, practitionerResource, type ClinicInput, type DoctorInput, type PatientInput } from './fhir-common.js';
 
 /**
  * Builds an ABDM "PrescriptionRecord" FHIR document Bundle from a finalised
@@ -9,9 +10,6 @@ import { randomUUID } from 'node:crypto';
  * (DESIGN.md §7). Profile URLs and the SNOMED code come from the IG v6.5.0
  * PrescriptionRecord page. Medications carry text only: no drug coding yet.
  */
-const NRCES = 'https://nrces.in/ndhm/fhir/r4/StructureDefinition';
-const HPR_SYSTEM = 'https://doctor.ndhm.gov.in';
-
 export interface PrescriptionBundleInput {
   prescription: {
     id: string;
@@ -32,23 +30,12 @@ export interface PrescriptionBundleInput {
       instructions: string | null;
     }>;
   };
-  patient: {
-    patientCode: string;
-    firstName: string;
-    lastName: string;
-    gender: string;
-    dateOfBirth: Date | null;
-    mobile: string;
-    countryCode: string;
-  };
-  doctor: { fullName: string; hprId: string | null };
-  clinic: { name: string; hfrFacilityId: string | null };
+  patient: PatientInput;
+  doctor: DoctorInput;
+  clinic: ClinicInput;
 }
 
-export class PrescriptionMappingError extends Error {}
-
-const GENDER: Record<string, string> = { MALE: 'male', FEMALE: 'female', OTHER: 'other' };
-const day = (d: Date) => d.toISOString().slice(0, 10);
+export class PrescriptionMappingError extends FhirMappingError {}
 
 export function buildPrescriptionBundle(
   input: PrescriptionBundleInput,
@@ -61,47 +48,20 @@ export function buildPrescriptionBundle(
   }
   if (rx.items.length === 0) throw new PrescriptionMappingError('A prescription needs at least one medicine.');
 
-  const ref = () => `urn:uuid:${newId()}`;
+  const ref = makeRefs(newId);
   const patientUrl = ref();
   const doctorUrl = ref();
   const orgUrl = ref();
   const compositionUrl = ref();
   const requests = rx.items.map((item) => ({ item, url: ref() }));
 
-  const patientRes = {
-    resourceType: 'Patient',
-    id: patientUrl.slice(9),
-    meta: { profile: [`${NRCES}/Patient`] },
-    identifier: [{ type: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0203', code: 'MR' }] }, value: patient.patientCode }],
-    name: [{ text: `${patient.firstName} ${patient.lastName}`.trim() }],
-    gender: GENDER[patient.gender] ?? 'unknown',
-    ...(patient.dateOfBirth && { birthDate: day(patient.dateOfBirth) }),
-    telecom: [{ system: 'phone', value: `${patient.countryCode}${patient.mobile}` }],
-  };
-
-  const practitionerRes = {
-    resourceType: 'Practitioner',
-    id: doctorUrl.slice(9),
-    meta: { profile: [`${NRCES}/Practitioner`] },
-    ...(doctor.hprId && {
-      identifier: [{ type: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0203', code: 'MD' }] }, system: HPR_SYSTEM, value: doctor.hprId }],
-    }),
-    name: [{ text: doctor.fullName }],
-  };
-
-  const orgRes = {
-    resourceType: 'Organization',
-    id: orgUrl.slice(9),
-    meta: { profile: [`${NRCES}/Organization`] },
-    ...(clinic.hfrFacilityId && {
-      identifier: [{ system: 'https://facility.ndhm.gov.in', value: clinic.hfrFacilityId }],
-    }),
-    name: clinic.name,
-  };
+  const patientRes = patientResource(patientUrl, patient);
+  const practitionerRes = practitionerResource(doctorUrl, doctor);
+  const orgRes = organizationResource(orgUrl, clinic);
 
   const requestRes = requests.map(({ item, url }) => ({
     resourceType: 'MedicationRequest',
-    id: url.slice(9),
+    id: idOf(url),
     meta: { profile: [`${NRCES}/MedicationRequest`] },
     status: 'active',
     intent: 'order',
@@ -122,7 +82,7 @@ export function buildPrescriptionBundle(
 
   const composition = {
     resourceType: 'Composition',
-    id: compositionUrl.slice(9),
+    id: idOf(compositionUrl),
     meta: { profile: [`${NRCES}/PrescriptionRecord`] },
     identifier: { system: 'https://docmatrix.invalid/prescription-number', value: rx.prescriptionNumber },
     status: 'final',
@@ -141,7 +101,6 @@ export function buildPrescriptionBundle(
     ],
   };
 
-  const entry = (fullUrl: string, resource: Record<string, unknown>) => ({ fullUrl, resource });
   return {
     resourceType: 'Bundle',
     id: rx.id,
