@@ -489,6 +489,7 @@ Add corresponding keys to `backend/.env.example` with blank values and a comment
 | Q3 | Scan & Share: should the reception queue be a new page or a modal/widget on the appointments page? | Aavani | _Pending_ |
 | Q4 | For HPR ID: is dentist self-registration enough for M2, or does NHA require HPR-verified practitioners for data push? | Both | _Pending_ |
 | Q5 | ABHA address: allow custom address selection, or always use the first suggestion? | Aavani | _Pending_ |
+| Q6 | Data-transfer encryption (P4-5): how do we implement the Fidelius ECDH scheme safely? Community guides agree on 32-byte nonces, XOR of both nonces, HKDF-SHA256 (salt = first 20 bytes) and AES-256-GCM (IV = last 12 bytes), but describe the curve inconsistently (Weierstrass-form Curve25519 with 65-byte uncompressed public keys versus standard X25519, which Node supports natively). Not implemented: it cannot be checked without the official Fidelius CLI test vectors or sandbox access, and wrong crypto that only round-trips against itself would be worse than none. Plan: use the official Fidelius reference (CLI or library) and its test vectors. | Shameer | _Pending_ |
 
 ---
 
