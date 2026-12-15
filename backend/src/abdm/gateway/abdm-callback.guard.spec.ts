@@ -98,7 +98,8 @@ describe('AbdmCallbackGuard', () => {
 
   it('rejects missing Authorization or REQUEST-ID', async () => {
     const t = token(s.key.privateKey);
-    for (const headers of [{}, ok, { authorization: `Bearer ${t}` }, { ...ok, authorization: t }]) {
+    const cases: Array<Record<string, string>> = [{}, ok, { authorization: `Bearer ${t}` }, { ...ok, authorization: t }];
+    for (const headers of cases) {
       await expect(s.guard.canActivate(ctx(headers).context)).rejects.toBeInstanceOf(
         UnauthorizedException,
       );

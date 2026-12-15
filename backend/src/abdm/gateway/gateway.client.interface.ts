@@ -15,14 +15,25 @@ export interface AbdmRequestResult {
   body: unknown;
 }
 
+/** Per-call context. `clinicId` is required so no call can forget the tenant. */
+export interface AbdmCallOptions {
+  /**
+   * The clinic this call is made for; stored on the request log for tenant
+   * isolation. Use null only for calls that belong to no clinic.
+   */
+  clinicId: string | null;
+  /** Override the generated REQUEST-ID (e.g. to correlate a known callback). */
+  requestId?: string;
+}
+
 export interface IAbdmGatewayClient {
   post(
     url: string,
     payload: unknown,
-    requestId?: string,
+    options: AbdmCallOptions,
   ): Promise<AbdmRequestResult>;
 
-  get(url: string, requestId?: string): Promise<AbdmRequestResult>;
+  get(url: string, options: AbdmCallOptions): Promise<AbdmRequestResult>;
 
   /** Cached gateway access token (exposed for testing). */
   getAccessToken(): Promise<string>;

@@ -285,18 +285,25 @@ export interface AbdmRequestResult {
   body: unknown;       // gateway response body, null on 202
 }
 
+/** Per-call context. clinicId is REQUIRED so no call can forget the tenant. */
+export interface AbdmCallOptions {
+  clinicId: string | null;   // clinic the call is made for; null only if it belongs to none
+  requestId?: string;        // override the generated REQUEST-ID
+}
+
 export interface IAbdmGatewayClient {
   /**
    * Send an authenticated POST to the ABDM gateway.
    * Automatically handles token caching and standard headers.
-   * Logs the request to AbdmGatewayRequest.
+   * Logs the request (operation, status, HTTP code, clinicId; never bodies)
+   * to AbdmGatewayRequest, and does not send it if it cannot be logged.
    */
-  post(url: string, payload: unknown, requestId?: string): Promise<AbdmRequestResult>;
+  post(url: string, payload: unknown, options: AbdmCallOptions): Promise<AbdmRequestResult>;
 
   /**
    * Send an authenticated GET.
    */
-  get(url: string, requestId?: string): Promise<AbdmRequestResult>;
+  get(url: string, options: AbdmCallOptions): Promise<AbdmRequestResult>;
 
   /**
    * Fetch or return a cached access token (exposed for testing only).
@@ -494,3 +501,4 @@ Add corresponding keys to `backend/.env.example` with blank values and a comment
 | _fill in_ | AbdmGatewayClient interface agreed | _Both_ |
 | 2026-12-15 | Prisma models approved (with the refinements in §3.1); migration `20261215120000_abdm_foundation` created and tested on an isolated database | Shameer (approved), implemented by Claude |
 | 2026-12-15 | `AbdmGatewayRequest` usage: outgoing calls stored under their REQUEST-ID; inbound callback ids stored as `inbound:<REQUEST-ID>` so the two can never collide; replayed callbacks get 409; no request/response bodies stored (only operation, status, HTTP code) | Shameer (approved), implemented by Claude |
+| 2026-12-15 | Gateway client interface changed: `post/get` take a required `AbdmCallOptions { clinicId (string or null); requestId? }` instead of a bare `requestId`; the clinic is stored on each `AbdmGatewayRequest` row. Still awaiting Aavani sign-off on the whole interface (P1-4) | Shameer (requested), implemented by Claude |

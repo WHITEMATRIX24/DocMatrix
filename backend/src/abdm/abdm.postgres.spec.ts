@@ -97,11 +97,19 @@ describe.skipIf(!url)('ABDM schema on a migration-created PostgreSQL database', 
   it('request log: records outgoing calls, stores only the outcome, and detects inbound replays', async () => {
     const log = new AbdmGatewayRequestLog(db as never);
     const requestId = randomUUID();
-    await log.recordOutbound(requestId, 'POST /links/add');
+    await log.recordOutbound(requestId, 'POST /links/add', clinicA.id);
     await log.markOutbound(requestId, 'PENDING', 202);
     const row = await db.abdmGatewayRequest.findUniqueOrThrow({ where: { requestId } });
-    expect(row).toMatchObject({ operation: 'POST /links/add', status: 'PENDING', payload: null, response: { httpStatus: 202 } });
-    await expect(log.recordOutbound(requestId, 'POST /links/add')).rejects.toMatchObject({ code: 'P2002' });
+    expect(row).toMatchObject({ clinicId: clinicA.id, operation: 'POST /links/add', status: 'PENDING', payload: null, response: { httpStatus: 202 } });
+    await expect(log.recordOutbound(requestId, 'POST /links/add', clinicA.id)).rejects.toMatchObject({ code: 'P2002' });
+
+    // a call that belongs to no clinic is stored with a null clinic
+    const clinicless = randomUUID();
+    await log.recordOutbound(clinicless, 'POST /session', null);
+    expect((await db.abdmGatewayRequest.findUniqueOrThrow({ where: { requestId: clinicless } })).clinicId).toBeNull();
+
+    // the foreign key stops a request being tagged with a clinic that does not exist
+    await expect(log.recordOutbound(randomUUID(), 'POST /x', randomUUID())).rejects.toMatchObject({ code: 'P2003' });
 
     // an inbound id equal to an outbound id is not a replay (namespaced)
     await expect(log.claimInbound(requestId, 'POST /abdm/callbacks/x')).resolves.toBe(true);

@@ -15,6 +15,8 @@ const config: AbdmConfig = {
   callbackBaseUrl: 'https://tunnel.example.test',
 };
 
+const CTX = { clinicId: 'clinic-1' };
+
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
     status,
@@ -29,7 +31,7 @@ function make(
   extra: { now?: () => number } = {},
 ) {
   const queue = [...responses];
-  const fetchImpl = vi.fn(async () => {
+  const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => {
     const next = queue.shift();
     if (!next) throw new Error('unexpected fetch call');
     if (next instanceof Error) throw next;
@@ -53,12 +55,12 @@ const headersOf = (fetchImpl: ReturnType<typeof vi.fn>, call: number) =>
 describe('AbdmGatewayClient', () => {
   it('refuses to run when the integration is disabled', async () => {
     const client = new AbdmGatewayClient({ ...config, enabled: false });
-    await expect(client.post('/x', {})).rejects.toThrow(/disabled/);
+    await expect(client.post('/x', {}, CTX)).rejects.toThrow(/disabled/);
   });
 
   it('fetches a token, sends standard headers and returns the result', async () => {
     const { client, fetchImpl } = make([tokenResponse(), json(200, { ok: 1 })]);
-    const result = await client.post('/things', { a: 1 }, 'req-1');
+    const result = await client.post('/things', { a: 1 }, { ...CTX, requestId: 'req-1' });
 
     expect(result).toEqual({ requestId: 'req-1', status: 200, body: { ok: 1 } });
     expect(fetchImpl.mock.calls[0][0]).toBe('https://gateway.example.test/session');
@@ -77,7 +79,7 @@ describe('AbdmGatewayClient', () => {
       json(200, {}),
       json(200, {}),
     ]);
-    await Promise.all([client.post('/a', {}), client.post('/b', {}), client.get('/c')]);
+    await Promise.all([client.post('/a', {}, CTX), client.post('/b', {}, CTX), client.get('/c', CTX)]);
     const sessionCalls = fetchImpl.mock.calls.filter((c) =>
       String(c[0]).endsWith('/session'),
     );
@@ -90,9 +92,9 @@ describe('AbdmGatewayClient', () => {
       [tokenResponse('tok-1', 100), json(200, {}), tokenResponse('tok-2', 100), json(200, {})],
       { now: () => t },
     );
-    await client.post('/a', {});
+    await client.post('/a', {}, CTX);
     t += 50_000; // 50s later, inside the 60s skew window
-    await client.post('/b', {});
+    await client.post('/b', {}, CTX);
     expect(headersOf(fetchImpl, 3).Authorization).toBe('Bearer tok-2');
   });
 
@@ -103,7 +105,7 @@ describe('AbdmGatewayClient', () => {
       tokenResponse('new'),
       json(200, { ok: true }),
     ]);
-    const result = await client.post('/a', {});
+    const result = await client.post('/a', {}, CTX);
     expect(result.status).toBe(200);
     expect(headersOf(fetchImpl, 3).Authorization).toBe('Bearer new');
   });
@@ -115,7 +117,7 @@ describe('AbdmGatewayClient', () => {
       tokenResponse(),
       json(401, {}),
     ]);
-    expect((await client.post('/a', {})).status).toBe(401);
+    expect((await client.post('/a', {}, CTX)).status).toBe(401);
   });
 
   it('retries 503 with backoff then succeeds', async () => {
@@ -125,7 +127,7 @@ describe('AbdmGatewayClient', () => {
       json(503, {}),
       json(200, { ok: true }),
     ]);
-    expect((await client.post('/a', {})).status).toBe(200);
+    expect((await client.post('/a', {}, CTX)).status).toBe(200);
     expect(sleep).toHaveBeenCalledTimes(2);
     expect(sleep).toHaveBeenNthCalledWith(1, 500);
     expect(sleep).toHaveBeenNthCalledWith(2, 1000);
@@ -138,14 +140,14 @@ describe('AbdmGatewayClient', () => {
       new Error('boom'),
       new Error('boom'),
     ]);
-    const error = await client.post('/a', {}).catch((e: Error) => e);
+    const error = await client.post('/a', {}, CTX).catch((e: Error) => e);
     expect(error).toBeInstanceOf(AbdmGatewayError);
     expect((error as Error).message).not.toContain('super-secret-value');
   });
 
   it('returns a null body for 202 Accepted', async () => {
     const { client } = make([tokenResponse(), new Response(null, { status: 202 })]);
-    expect(await client.post('/a', {}, 'r')).toEqual({
+    expect(await client.post('/a', {}, { ...CTX, requestId: 'r' })).toEqual({
       requestId: 'r',
       status: 202,
       body: null,
@@ -169,7 +171,7 @@ describe('AbdmGatewayClient', () => {
         claimInbound: vi.fn(),
       };
       const queue = [...responses];
-      const fetchImpl = vi.fn(async () => {
+      const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => {
         const next = queue.shift();
         if (!next) throw new Error('unexpected fetch call');
         if (next instanceof Error) throw next;
@@ -189,9 +191,9 @@ describe('AbdmGatewayClient', () => {
         json(503, {}),
         new Response(null, { status: 202 }),
       ]);
-      await client.post('/links/add', { secret: 'patient data' }, 'req-1');
+      await client.post('/links/add', { secret: 'patient data' }, { ...CTX, requestId: 'req-1' });
       expect(log.recordOutbound).toHaveBeenCalledTimes(1);
-      expect(log.recordOutbound).toHaveBeenCalledWith('req-1', 'POST /links/add');
+      expect(log.recordOutbound).toHaveBeenCalledWith('req-1', 'POST /links/add', 'clinic-1');
       expect(log.markOutbound).toHaveBeenCalledWith('req-1', 'PENDING', 202);
       // bodies are never passed to the log
       expect(JSON.stringify(log.recordOutbound.mock.calls)).not.toContain('patient data');
@@ -199,35 +201,54 @@ describe('AbdmGatewayClient', () => {
 
     it('marks other 2xx as ACKNOWLEDGED and errors as FAILED', async () => {
       const a = withLog([tokenResponse(), json(200, {})]);
-      await a.client.get('/x', 'r1');
+      await a.client.get('/x', { ...CTX, requestId: 'r1' });
       expect(a.log.markOutbound).toHaveBeenCalledWith('r1', 'ACKNOWLEDGED', 200);
 
       const b = withLog([tokenResponse(), json(400, {})]);
-      await b.client.get('/x', 'r2');
+      await b.client.get('/x', { ...CTX, requestId: 'r2' });
       expect(b.log.markOutbound).toHaveBeenCalledWith('r2', 'FAILED', 400);
 
       const c = withLog([tokenResponse(), new Error('net'), new Error('net'), new Error('net')]);
-      await expect(c.client.get('/x', 'r3')).rejects.toBeInstanceOf(AbdmGatewayError);
+      await expect(c.client.get('/x', { ...CTX, requestId: 'r3' })).rejects.toBeInstanceOf(AbdmGatewayError);
       expect(c.log.markOutbound).toHaveBeenCalledWith('r3', 'FAILED', null);
     });
 
     it('does not send when the call cannot be recorded (e.g. duplicate REQUEST-ID)', async () => {
       const { client, log, fetchImpl } = withLog([tokenResponse(), json(200, {})]);
       log.recordOutbound.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: 'P2002' }));
-      await expect(client.post('/x', {}, 'dup')).rejects.toThrow(/not sent/);
+      await expect(client.post('/x', {}, { ...CTX, requestId: 'dup' })).rejects.toThrow(/not sent/);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it('passes the clinic of each call to the log, and accepts an explicit null', async () => {
+      const a = withLog([tokenResponse(), json(200, {})]);
+      await a.client.get('/x', { clinicId: 'clinic-9', requestId: 'c9' });
+      expect(a.log.recordOutbound).toHaveBeenCalledWith('c9', 'GET /x', 'clinic-9');
+
+      const b = withLog([tokenResponse(), json(200, {})]);
+      await b.client.get('/x', { clinicId: null, requestId: 'c0' });
+      expect(b.log.recordOutbound).toHaveBeenCalledWith('c0', 'GET /x', null);
+    });
+
+    it('refuses a call that does not state a clinicId, without sending or recording it', async () => {
+      const { client, log, fetchImpl } = withLog([tokenResponse(), json(200, {})]);
+      const untyped = client as unknown as { get(url: string, o?: unknown): Promise<unknown> };
+      await expect(untyped.get('/x')).rejects.toThrow(/clinicId/);
+      await expect(untyped.get('/x', {})).rejects.toThrow(/clinicId/);
+      expect(log.recordOutbound).not.toHaveBeenCalled();
       expect(fetchImpl).not.toHaveBeenCalled();
     });
 
     it('still returns the result when updating the log fails', async () => {
       const { client, log } = withLog([tokenResponse(), json(200, { ok: 1 })]);
       log.markOutbound.mockRejectedValueOnce(new Error('db down'));
-      await expect(client.get('/x', 'r')).resolves.toMatchObject({ status: 200 });
+      await expect(client.get('/x', { ...CTX, requestId: 'r' })).resolves.toMatchObject({ status: 200 });
     });
   });
 
   it('rejects non-https absolute URLs', async () => {
     const { client, fetchImpl } = make([]);
-    await expect(client.get('http://evil.example.test/x')).rejects.toThrow(/https/);
+    await expect(client.get('http://evil.example.test/x', CTX)).rejects.toThrow(/https/);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

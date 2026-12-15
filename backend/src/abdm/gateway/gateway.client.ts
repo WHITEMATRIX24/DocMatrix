@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import type { AbdmConfig } from '../abdm.config.js';
 import type { AbdmOutboundStatus, IAbdmRequestLog } from './gateway-request.log.js';
 import type {
+  AbdmCallOptions,
   AbdmRequestResult,
   IAbdmGatewayClient,
 } from './gateway.client.interface.js';
@@ -89,13 +90,13 @@ export class AbdmGatewayClient implements IAbdmGatewayClient {
   post(
     url: string,
     payload: unknown,
-    requestId: string = randomUUID(),
+    options: AbdmCallOptions,
   ): Promise<AbdmRequestResult> {
-    return this.send('POST', url, requestId, payload);
+    return this.send('POST', url, options, payload);
   }
 
-  get(url: string, requestId: string = randomUUID()): Promise<AbdmRequestResult> {
-    return this.send('GET', url, requestId);
+  get(url: string, options: AbdmCallOptions): Promise<AbdmRequestResult> {
+    return this.send('GET', url, options);
   }
 
   private assertEnabled(): void {
@@ -173,16 +174,21 @@ export class AbdmGatewayClient implements IAbdmGatewayClient {
   private async send(
     method: 'GET' | 'POST',
     pathOrUrl: string,
-    requestId: string,
+    options: AbdmCallOptions,
     payload?: unknown,
   ): Promise<AbdmRequestResult> {
     this.assertEnabled();
+    if (options?.clinicId === undefined) {
+      // Guards plain-JS or `any` callers; the type already requires it.
+      throw new AbdmGatewayError('ABDM calls must state a clinicId (or null)');
+    }
+    const requestId = options.requestId ?? randomUUID();
     const url = this.resolve(pathOrUrl);
 
     if (this.requestLog) {
       const operation = `${method} ${new URL(url).pathname}`;
       try {
-        await this.requestLog.recordOutbound(requestId, operation);
+        await this.requestLog.recordOutbound(requestId, operation, options.clinicId);
       } catch {
         // Without a record the callback could not be correlated: do not send.
         throw new AbdmGatewayError(

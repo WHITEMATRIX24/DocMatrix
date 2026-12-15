@@ -12,8 +12,15 @@ export type AbdmOutboundStatus = 'PENDING' | 'ACKNOWLEDGED' | 'FAILED';
  * they can contain patient data.
  */
 export interface IAbdmRequestLog {
-  /** Records an outgoing call before it is sent. Throws if it cannot be recorded. */
-  recordOutbound(requestId: string, operation: string): Promise<void>;
+  /**
+   * Records an outgoing call before it is sent, tagged with the clinic it is
+   * made for (null if none). Throws if it cannot be recorded.
+   */
+  recordOutbound(
+    requestId: string,
+    operation: string,
+    clinicId: string | null,
+  ): Promise<void>;
   /** Stores the result of an outgoing call (status + HTTP code only). */
   markOutbound(
     requestId: string,
@@ -34,9 +41,13 @@ export const INBOUND_PREFIX = 'inbound:';
 export class AbdmGatewayRequestLog implements IAbdmRequestLog {
   constructor(private readonly prisma: PrismaService) {}
 
-  async recordOutbound(requestId: string, operation: string): Promise<void> {
+  async recordOutbound(
+    requestId: string,
+    operation: string,
+    clinicId: string | null,
+  ): Promise<void> {
     await this.prisma.abdmGatewayRequest.create({
-      data: { requestId, operation, status: 'PENDING' },
+      data: { requestId, operation, clinicId, status: 'PENDING' },
     });
   }
 
