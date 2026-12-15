@@ -5,6 +5,7 @@ import { AbdmCallbackController } from './abdm-callback.controller.js';
 import { AbdmCallbackGuard } from './gateway/abdm-callback.guard.js';
 import { AbdmFacilityController } from './facility/abdm-facility.controller.js';
 import { AbdmFacilityService } from './facility/abdm-facility.service.js';
+import { AbdmConsentService } from './consent/abdm-consent.service.js';
 import { AbdmGatewayClient } from './gateway/gateway.client.js';
 import { ABDM_GATEWAY_CLIENT } from './gateway/gateway.client.interface.js';
 import {
@@ -45,6 +46,7 @@ import {
     },
     AbdmCallbackGuard,
     AbdmFacilityService,
+    AbdmConsentService,
   ],
   exports: [ABDM_CONFIG, ABDM_GATEWAY_CLIENT],
 })

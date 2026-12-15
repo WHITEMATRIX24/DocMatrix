@@ -28,7 +28,7 @@
 | P3-7 | HFR facility ID + HPR ID fields in clinic/staff settings | Aavani | 3 | P2-3 | Backend and frontend built by Shameer; in review (Aavani to review the screens) |
 | P4-1 | Care context creation on finalised note/prescription | Shameer | 4 | P3-4 | Not started |
 | P4-2 | Patient discovery + link-confirm callbacks | Shameer | 4 | P4-1 | Not started |
-| P4-3 | Consent artefact notify + storage + expiry | Shameer | 4 | P2-4 | Not started |
+| P4-3 | Consent artefact notify + storage + expiry | Shameer | 4 | P2-4 | In progress: storage, revoke, expiry and enforcement service done; mapping the gateway notify body and replying to it wait for P1-2 |
 | P4-4 | FHIR mappers: Prescription, OPConsult, DiagnosticReport | Shameer | 4 | P4-1 | Not started |
 | P4-5 | ECDH (Fidelius) encryption + data push + notify | Shameer | 4 | P4-3, P4-4 | Not started |
 | P4-6 | Linked-records tab on patient profile | Aavani | 4 | P4-1 | Not started |
