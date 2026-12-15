@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { apiClient } from '@/services/apiClient'
 import { isDemoSession } from '@/services/clinicStore'
+import AbdmFacilitySection from '@/features/abdm/AbdmFacilitySection'
 
 interface ClinicData {
   id: string
@@ -644,6 +645,7 @@ export const ClinicProfilePage: React.FC = () => {
           </div>
         </div>
       </form>
+      {!isDemo && <AbdmFacilitySection />}
     </div>
   )
 }

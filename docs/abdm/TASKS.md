@@ -25,7 +25,7 @@
 | P3-4 | Link ABHA to patient (endpoint + badge on profile) | Aavani | 3 | P2-3, P3-2 | Not started |
 | P3-5 | Scan & Share callback + reception queue UI | Aavani | 3 | P2-4 | Not started |
 | P3-6 | ABHA card download (PNG/PDF) | Aavani | 3 | P3-4 | Not started |
-| P3-7 | HFR facility ID + HPR ID fields in clinic/staff settings | Aavani | 3 | P2-3 | Backend in review (Shameer); frontend not started (Aavani) |
+| P3-7 | HFR facility ID + HPR ID fields in clinic/staff settings | Aavani | 3 | P2-3 | Backend and frontend built by Shameer; in review (Aavani to review the screens) |
 | P4-1 | Care context creation on finalised note/prescription | Shameer | 4 | P3-4 | Not started |
 | P4-2 | Patient discovery + link-confirm callbacks | Shameer | 4 | P4-1 | Not started |
 | P4-3 | Consent artefact notify + storage + expiry | Shameer | 4 | P2-4 | Not started |

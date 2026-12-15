@@ -5,6 +5,7 @@ import {
   User, Mail, Lock, Phone, Eye, EyeOff, Key, Check, Info
 } from 'lucide-react'
 import { apiClient } from '@/services/apiClient'
+import { isHprEligibleRole, validateHprId } from '@/features/abdm/abdmIds'
 import type { StaffRole } from '@/mocks/auth'
 import { cacheClinicStaff, getStaffClinicId } from '@/services/clinicStaffStore'
 
@@ -16,6 +17,7 @@ interface StaffMember {
   role: StaffRole
   isActive: boolean
   isPrimaryContact?: boolean
+  hprId?: string | null
   createdAt?: string
 }
 
@@ -91,6 +93,7 @@ export const StaffManagementPage: React.FC = () => {
   const [editFormData, setEditFormData] = useState({
     fullName: '',
     phone: '',
+    hprId: '',
     role: 'DOCTOR' as StaffMember['role']
   })
 
@@ -166,6 +169,7 @@ export const StaffManagementPage: React.FC = () => {
     setEditFormData({
       fullName: member.fullName,
       phone: member.phone || '',
+      hprId: member.hprId || '',
       role: member.role
     })
   }
@@ -173,11 +177,24 @@ export const StaffManagementPage: React.FC = () => {
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!editingStaff || submitting || !canManageMember(editingStaff)) return
+    const hprError = isHprEligibleRole(editFormData.role) ? validateHprId(editFormData.hprId) : null
+    if (hprError) {
+      setFeedback({ type: 'error', message: hprError })
+      return
+    }
     setSubmitting(true)
     setFeedback(null)
 
     try {
-      await apiClient.patch(`/clinics/my-clinic/staff/${editingStaff.id}`, editFormData)
+      const { hprId, ...rest } = editFormData
+      const body: Record<string, unknown> = { ...rest }
+      const newHpr = hprId.trim()
+      // Only send hprId when it changed; blank clears it. A role change to an
+      // ineligible role clears it on the server, so it is never sent then.
+      if (isHprEligibleRole(editFormData.role) && newHpr !== (editingStaff.hprId || '')) {
+        body.hprId = newHpr || null
+      }
+      await apiClient.patch(`/clinics/my-clinic/staff/${editingStaff.id}`, body)
       setEditingStaff(null)
       setFeedback({ type: 'success', message: 'Staff member details updated successfully.' })
       await fetchStaff()
@@ -1083,6 +1100,34 @@ export const StaffManagementPage: React.FC = () => {
                   </div>
                 )}
               </div>
+
+              {isHprEligibleRole(editFormData.role) ? (
+                <div>
+                  <label htmlFor="staff-hpr-id" style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px' }}>
+                    HPR ID (optional)
+                  </label>
+                  <input
+                    id="staff-hpr-id"
+                    value={editFormData.hprId}
+                    onChange={(e) => setEditFormData({ ...editFormData, hprId: e.target.value })}
+                    autoComplete="off"
+                    aria-invalid={!!validateHprId(editFormData.hprId)}
+                    style={{ width: '100%', padding: '10px 14px', border: '1px solid var(--line-strong, #cbd5e1)', borderRadius: '8px', fontSize: '14px', boxSizing: 'border-box' }}
+                  />
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted, #64748b)', display: 'block', marginTop: '4px' }}>
+                    Healthcare Professional Registry ID. Stored for the upcoming ABDM integration only.
+                  </span>
+                  {validateHprId(editFormData.hprId) && (
+                    <span role="alert" style={{ fontSize: '12px', color: '#b91c1c', display: 'block', marginTop: '4px' }}>
+                      {validateHprId(editFormData.hprId)}
+                    </span>
+                  )}
+                </div>
+              ) : editingStaff.hprId ? (
+                <span style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)' }}>
+                  This role cannot hold an HPR ID, so the saved one will be removed.
+                </span>
+              ) : null}
 
               {/* Actions */}
               <div style={{ display: 'flex', gap: '10px', marginTop: '14px' }}>

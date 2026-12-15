@@ -508,7 +508,7 @@ Add corresponding keys to `backend/.env.example` with blank values and a comment
 
 ## 13. Settings API for HFR / HIP / HPR IDs (task P3-7, backend done)
 
-Backend is implemented and tested; the settings screens (frontend) are still to do.
+Backend and the two settings screens are implemented and tested.
 All routes need a logged-in clinic administrator (`ORGANIZATION_ADMIN` or `BRANCH_ADMIN`) and always act on the
 caller's own clinic. The clinic is never taken from the request: a body that contains `clinicId` is rejected with 400.
 Saving works whether or not `ABDM_ENABLED` is true, so a clinic can prepare its IDs before go-live.
@@ -554,4 +554,4 @@ unchanged. The staff list (`GET /clinics/my-clinic/staff`) and the update respon
    recommended before callbacks start routing by HIP ID.
 3. **The "HIP ID already in use" message tells a clinic that some other clinic has that ID.** Acceptable for an
    identifier that is meant to be public, but worth knowing.
-4. **No frontend yet.** Fields still to add in `ClinicProfilePage.tsx` (clinic IDs) and `StaffManagementPage.tsx` (HPR ID).
+4. **Frontend:** `AbdmFacilitySection` is rendered under the clinic profile form (hidden in demo sessions); the HPR ID field is in the staff edit dialog for DOCTOR, ORGANIZATION_ADMIN and BRANCH_ADMIN only. Client-side formats mirror the backend (`src/features/abdm/abdmIds.ts`) and are equally unconfirmed. The UI says plainly that DocMatrix is not yet connected to ABDM.

@@ -53,7 +53,8 @@ describe('DEF-09 UI and settings mismatches', () => {
     const sessionListener = vi.fn();
     window.addEventListener(AUTH_SESSION_CHANGED, sessionListener);
 
-    vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
+    // The page also renders the ABDM settings section, which loads its own endpoint.
+    vi.spyOn(apiClient, 'get').mockImplementation(async (path) => path.includes('abdm-facility') ? { configured: false } : {
       id: 'clinic-1',
       name: 'Old Clinic',
       displayName: 'Old Clinic',
