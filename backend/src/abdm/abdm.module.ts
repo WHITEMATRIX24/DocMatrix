@@ -7,7 +7,8 @@ import { AbdmFacilityController } from './facility/abdm-facility.controller.js';
 import { AbdmFacilityService } from './facility/abdm-facility.service.js';
 import { AbdmConsentService } from './consent/abdm-consent.service.js';
 import { AbdmGatewayClient } from './gateway/gateway.client.js';
-import { ABDM_GATEWAY_CLIENT } from './gateway/gateway.client.interface.js';
+import { AbhaPublicKeyProvider } from './abha/abha-public-key.provider.js';
+import { ABDM_GATEWAY_CLIENT, type IAbdmGatewayClient } from './gateway/gateway.client.interface.js';
 import {
   ABDM_REQUEST_LOG,
   AbdmGatewayRequestLog,
@@ -47,7 +48,12 @@ import {
     AbdmCallbackGuard,
     AbdmFacilityService,
     AbdmConsentService,
+    {
+      provide: AbhaPublicKeyProvider,
+      useFactory: (config: AbdmConfig, client: IAbdmGatewayClient) => new AbhaPublicKeyProvider(client, config.abhaBaseUrl),
+      inject: [ABDM_CONFIG, ABDM_GATEWAY_CLIENT],
+    },
   ],
-  exports: [ABDM_CONFIG, ABDM_GATEWAY_CLIENT],
+  exports: [ABDM_CONFIG, ABDM_GATEWAY_CLIENT, AbhaPublicKeyProvider],
 })
 export class AbdmModule {}

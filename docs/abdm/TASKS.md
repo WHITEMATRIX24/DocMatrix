@@ -19,7 +19,7 @@
 | P2-4 | `AbdmCallbackGuard` + callback controller skeleton | Shameer | 2 | P2-2 | In review |
 | P2-5 | Register bridge/callback URL with ABDM gateway | Shameer | 2 | P2-4 | Not started |
 | P2-6 | Add `.env` keys to `backend/.env.example` | Shameer | 2 | P2-1 | Done |
-| P3-1 | ABHA public key fetch + RSA-OAEP encryption helper | Aavani | 3 | P2-2 (interface) | Not started |
+| P3-1 | ABHA public key fetch + RSA-OAEP encryption helper | Aavani (built by Shameer) | 3 | P2-2 (interface) | In review: helper and key provider done and tested locally; certificate path, response shape and OAEP-SHA-1 padding still to confirm in the sandbox (P1-1) |
 | P3-2 | Create ABHA via Aadhaar OTP — backend + frontend step | Aavani | 3 | P3-1 | Not started |
 | P3-3 | Verify existing ABHA via OTP — backend + frontend | Aavani | 3 | P3-1 | Not started |
 | P3-4 | Link ABHA to patient (endpoint + badge on profile) | Aavani | 3 | P2-3, P3-2 | Not started |
