@@ -126,9 +126,6 @@ export const FeaturePlaceholder: React.FC<FeaturePlaceholderProps> = ({ id }) =>
               <span style={{ fontSize: '11px', fontWeight: '800', background: 'rgba(0, 136, 145, 0.1)', color: 'var(--teal-primary, #008891)', padding: '3px 8px', borderRadius: '4px' }}>
                 {feature.area} Module
               </span>
-              <span style={{ fontSize: '11px', fontWeight: '800', background: 'var(--success-tint)', color: '#047857', padding: '3px 8px', borderRadius: '4px' }}>
-                ABDM Milestone 1 Verified
-              </span>
               <span style={{ fontSize: '11px', fontWeight: '750', background: 'var(--surface-alt)', color: 'var(--text-muted)', padding: '3px 8px', borderRadius: '4px' }}>
                 Roles: {feature.roles ? feature.roles.join(', ') : 'All Staff'}
               </span>
@@ -235,7 +232,7 @@ export const FeaturePlaceholder: React.FC<FeaturePlaceholderProps> = ({ id }) =>
                   <Sparkles size={16} style={{ color: 'var(--teal-primary, #008891)', flexShrink: 0, marginTop: '2px' }} />
                   <div>
                     <div style={{ fontWeight: '750', color: 'var(--charcoal-title, #1a2626)', marginBottom: '2px' }}>
-                      Operational Clinical Schema & ABDM Records
+                      Operational Clinical Schema & Audit Records
                     </div>
                     <div>
                       {feature.name} workflows are connected to clinical audit trails, encrypted records, and Kerala dental practice standards.

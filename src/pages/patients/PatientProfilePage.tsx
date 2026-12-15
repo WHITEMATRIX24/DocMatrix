@@ -1913,7 +1913,7 @@ export const PatientProfilePage: React.FC = () => {
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
                 <div style={{ fontSize: '12px', color: '#059669', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                  <CheckCircle2 size={14} /> ABDM & Digital Consent Compliant
+                  <CheckCircle2 size={14} /> Digital Consent Compliant
                 </div>
                 <button
                   type="button"
