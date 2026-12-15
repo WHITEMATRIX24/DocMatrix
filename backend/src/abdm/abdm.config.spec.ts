@@ -5,6 +5,7 @@ const valid = {
   ABDM_ENABLED: 'true',
   ABDM_BASE_URL: 'https://gateway.example.test/',
   ABDM_SESSION_PATH: '/session/path',
+  ABDM_JWKS_PATH: '/certs',
   ABDM_ABHA_BASE_URL: 'https://abha.example.test',
   ABDM_CALLBACK_BASE_URL: 'https://tunnel.example.test',
   ABDM_CLIENT_ID: 'client-id-value',

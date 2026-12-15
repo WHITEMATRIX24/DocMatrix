@@ -17,6 +17,10 @@ export interface AbdmConfig {
   baseUrl: string;
   /** Path (relative to baseUrl) of the session-token endpoint. Confirm in the sandbox docs. */
   sessionPath: string;
+  /** Path (relative to baseUrl) of the gateway's public-key set (JWKS) used to verify callbacks. */
+  jwksPath: string;
+  /** Expected "iss" claim on callback tokens; empty means the issuer is not checked. */
+  tokenIssuer: string;
   /** ABHA enrolment/profile API base URL (separate host from the gateway). */
   abhaBaseUrl: string;
   /** X-CM-ID header value: 'sbx' for sandbox, 'abdm' for production. */
@@ -35,6 +39,8 @@ const DISABLED_CONFIG: AbdmConfig = Object.freeze({
   enabled: false,
   baseUrl: '',
   sessionPath: '',
+  jwksPath: '',
+  tokenIssuer: '',
   abhaBaseUrl: '',
   cmId: 'sbx',
   clientId: '',
@@ -98,6 +104,12 @@ export function loadAbdmConfig(
     problems.push('ABDM_SESSION_PATH is required and must start with /');
   }
 
+  const jwksPath = read(env, 'ABDM_JWKS_PATH');
+  if (!jwksPath.startsWith('/')) {
+    problems.push('ABDM_JWKS_PATH is required and must start with /');
+  }
+  const tokenIssuer = read(env, 'ABDM_TOKEN_ISSUER');
+
   const clientId = read(env, 'ABDM_CLIENT_ID');
   if (!clientId) problems.push('ABDM_CLIENT_ID is required');
 
@@ -120,6 +132,8 @@ export function loadAbdmConfig(
     enabled: true,
     baseUrl,
     sessionPath,
+    jwksPath,
+    tokenIssuer,
     abhaBaseUrl,
     cmId: cmId as AbdmCmId,
     clientId,

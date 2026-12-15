@@ -6,6 +6,8 @@ const config: AbdmConfig = {
   enabled: true,
   baseUrl: 'https://gateway.example.test',
   sessionPath: '/session',
+  jwksPath: '/certs',
+  tokenIssuer: '',
   abhaBaseUrl: 'https://abha.example.test',
   cmId: 'sbx',
   clientId: 'client-id-value',
