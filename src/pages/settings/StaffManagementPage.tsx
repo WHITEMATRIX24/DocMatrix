@@ -1118,7 +1118,7 @@ export const StaffManagementPage: React.FC = () => {
                     Healthcare Professional Registry ID. Stored for the upcoming ABDM integration only.
                   </span>
                   {validateHprId(editFormData.hprId) && (
-                    <span role="alert" style={{ fontSize: '12px', color: '#b91c1c', display: 'block', marginTop: '4px' }}>
+                    <span role="alert" style={{ fontSize: '12px', color: 'var(--tone-red, #b91c1c)', display: 'block', marginTop: '4px' }}>
                       {validateHprId(editFormData.hprId)}
                     </span>
                   )}

@@ -11,9 +11,9 @@ const EMPTY: FormState = { hfrFacilityId: '', hipId: '', bridgeId: '' };
 const toForm = (s: AbdmFacilitySettings | null): FormState =>
   s ? { hfrFacilityId: s.hfrFacilityId ?? '', hipId: s.hipId ?? '', bridgeId: s.bridgeId ?? '' } : EMPTY;
 
-const labelStyle: React.CSSProperties = { display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: 'var(--text-main, #1e293b)' };
-const inputStyle: React.CSSProperties = { width: '100%', padding: '9px 12px', border: '1px solid var(--line-strong, #cbd5e1)', borderRadius: '6px', fontSize: '14px', boxSizing: 'border-box' };
-const errorTextStyle: React.CSSProperties = { color: '#b91c1c', fontSize: '12px', marginTop: '4px' };
+const labelStyle: React.CSSProperties = { display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '6px', color: 'var(--text-strong, #334155)' };
+const inputStyle: React.CSSProperties = { width: '100%', padding: '9px 12px', border: '1px solid var(--line-strong, #cbd5e1)', borderRadius: '6px', fontSize: '14px', boxSizing: 'border-box', background: 'var(--surface-sunken, #f8fafc)', color: 'var(--text-strong, #0f172a)' };
+const errorTextStyle: React.CSSProperties = { color: 'var(--tone-red, #b91c1c)', fontSize: '12px', marginTop: '4px' };
 
 export function describeSaveError(err: any): string {
   if (err?.status === 403) return 'Only a clinic administrator can change ABDM settings.';
@@ -121,22 +121,22 @@ export default function AbdmFacilitySection({ demo = false }: { demo?: boolean }
   );
 
   return (
-    <section aria-label="ABDM facility settings" style={{ marginTop: '24px', padding: '24px', background: '#fff', border: '1px solid var(--line, #e2e8f0)', borderRadius: '12px' }}>
+    <section aria-label="ABDM facility settings" style={{ marginTop: '24px', padding: '24px', background: 'var(--surface-raised, #ffffff)', border: '1px solid var(--line, #e2e8f0)', borderRadius: '12px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-        <h2 style={{ fontSize: '18px', fontWeight: 700, margin: 0 }}>ABDM facility identifiers</h2>
-        <span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 8px', borderRadius: '999px', background: '#f1f5f9', color: '#475569', border: '1px solid #cbd5e1' }}>
+        <h2 style={{ fontSize: '16px', fontWeight: 700, margin: 0, color: 'var(--text-strong, #0f172a)' }}>ABDM facility identifiers</h2>
+        <span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 8px', borderRadius: '999px', background: 'var(--surface-sunken, #f1f5f9)', color: 'var(--text, #475569)', border: '1px solid var(--line-strong, #cbd5e1)' }}>
           Not yet connected to ABDM
         </span>
       </div>
       {demo && (
         <p style={{ fontSize: '12px', color: 'var(--text-muted, #64748b)', margin: '6px 0 0' }}>Demo mode: values are kept in this browser tab only.</p>
       )}
-      <p style={{ fontSize: '13px', color: 'var(--text-muted, #64748b)', margin: '6px 0 16px' }}>
+      <p style={{ fontSize: '13px', color: 'var(--text, #475569)', margin: '6px 0 16px' }}>
         DocMatrix is not yet connected to ABDM. These identifiers are only stored for the upcoming integration; saving them does not register or certify your clinic.
       </p>
 
       {loading ? (
-        <p>Loading ABDM settings…</p>
+        <p style={{ color: 'var(--text, #475569)' }}>Loading ABDM settings…</p>
       ) : loadError ? (
         <div role="alert" style={{ color: '#b91c1c', fontSize: '14px' }}>
           {loadError}{' '}
@@ -145,7 +145,7 @@ export default function AbdmFacilitySection({ demo = false }: { demo?: boolean }
       ) : (
         <form onSubmit={handleSave} noValidate>
           {feedback && (
-            <div role={feedback.type === 'error' ? 'alert' : 'status'} style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '12px', fontSize: '14px', color: feedback.type === 'success' ? '#047857' : '#b91c1c' }}>
+            <div role={feedback.type === 'error' ? 'alert' : 'status'} style={{ display: 'flex', gap: '8px', alignItems: 'center', marginBottom: '12px', fontSize: '14px', color: feedback.type === 'success' ? 'var(--tone-green, #047857)' : 'var(--tone-red, #b91c1c)' }}>
               {feedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
               {feedback.message}
             </div>
@@ -168,7 +168,7 @@ export default function AbdmFacilitySection({ demo = false }: { demo?: boolean }
               type="button"
               disabled={saving || !dirty}
               onClick={() => { setForm(saved); setTouched(false); setFeedback(null); }}
-              style={{ padding: '9px 18px', background: '#fff', border: '1px solid var(--line-strong, #cbd5e1)', borderRadius: '6px', cursor: 'pointer' }}
+              style={{ padding: '9px 18px', background: 'var(--surface-sunken, #f8fafc)', color: 'var(--text-strong, #334155)', border: '1px solid var(--line-strong, #cbd5e1)', borderRadius: '6px', cursor: 'pointer' }}
             >
               Discard
             </button>
