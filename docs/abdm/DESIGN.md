@@ -431,6 +431,7 @@ Data request: POST /api/abdm/callbacks/health-information/hip/request
 - Respect legal hold: skip any `PatientDocument` where `Patient.legalHold = true`
 - Strip all clinic-internal fields (invoices, billing notes) before building the bundle
 - Validate bundles against the NRCeS IG before push (use HL7 FHIR Validator in CI)
+- **Status:** `backend/src/abdm/fhir/prescription-bundle.mapper.ts` builds the PrescriptionRecord document Bundle (Composition first, SNOMED 440545006, HPR and HFR identifiers only when configured, finalised prescriptions only). It is a draft: medicines are text only with no drug coding, and it has not been run through the HL7 validator, so profile conformance is unproven.
 
 ---
 
