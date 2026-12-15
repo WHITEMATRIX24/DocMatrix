@@ -10,12 +10,12 @@
 | P0-4 | Set up cloudflared/ngrok tunnel for callbacks | Shameer | 0 | P0-1 | Not started |
 | P1-1 | Run M1 APIs in Postman, record shapes in DESIGN.md §2.2 | Aavani | 1 | P0-1 | Not started |
 | P1-2 | Run M2 HIP APIs in Postman, record shapes in DESIGN.md §2.3 | Shameer | 1 | P0-1, P0-4 | Not started |
-| P1-3 | Agree Prisma models in DESIGN.md §3 (both review) | Both | 1 | P1-1, P1-2 | Not started |
+| P1-3 | Agree Prisma models in DESIGN.md §3 (both review) | Both | 1 | P1-1, P1-2 | Done |
 | P1-4 | Agree `AbdmGatewayClient` interface in DESIGN.md §4 | Both | 1 | P1-3 | Not started |
 | P1-5 | Remove false "ABDM verified" UI claims (3 files) | Aavani | 1 | — | Done |
 | P2-1 | `AbdmModule` skeleton + `abdm.config.ts` env validation | Shameer | 2 | P1-4 | Done |
 | P2-2 | `AbdmGatewayClient` implementation: token cache, headers, retries | Shameer | 2 | P2-1 | Done |
-| P2-3 | Prisma models + migration, run on isolated DB | Shameer | 2 | P1-3 | Not started |
+| P2-3 | Prisma models + migration, run on isolated DB | Shameer | 2 | P1-3 | In review |
 | P2-4 | `AbdmCallbackGuard` + callback controller skeleton | Shameer | 2 | P2-2 | In review |
 | P2-5 | Register bridge/callback URL with ABDM gateway | Shameer | 2 | P2-4 | Not started |
 | P2-6 | Add `.env` keys to `backend/.env.example` | Shameer | 2 | P2-1 | Done |

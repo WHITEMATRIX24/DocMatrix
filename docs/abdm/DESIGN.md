@@ -119,7 +119,14 @@ No code should be written until sections marked **MUST AGREE** are signed off by
 > **Team rule:** schema.prisma is owned by Shameer. Changes require the other person's review.
 > All migrations run on the **isolated database** (`npm run test:db`), never on the shared Neon DB.
 
-### 3.1 New models (proposed — confirm before creating migrations)
+### 3.1 New models — APPROVED 2026-12-15, implemented in `20261215120000_abdm_foundation`
+
+Implemented exactly as below except for these refinements made while writing the migration:
+
+1. **Compound foreign keys.** Patient and ABHA-link references use `[patientId, clinicId]` / `[abhaLinkId, clinicId]` (the repo's existing tenant-isolation pattern), so a row can never point at another clinic's patient. Verified by `abdm.postgres.spec.ts`.
+2. **One care context per source.** Added `@@unique([clinicId, sourceType, sourceId])` on `AbdmCareContext`.
+3. **Column types.** Timestamps are `timestamptz(6)`. `PatientAbhaLink` uniqueness on the patient is declared as `[patientId, clinicId]` (Prisma requires the foreign-key order).
+4. **Q1 (ABHA number encryption), provisional:** stored as plain text. A unique constraint on `[clinicId, abhaNumber]` needs a deterministic value, which application-level randomised encryption would break. It is an identifier, not an Aadhaar number (Aadhaar is never stored). Relies on database encryption at rest. Revisit if NHA or counsel requires more.
 
 #### `PatientAbhaLink`
 
@@ -260,7 +267,7 @@ hprId  String?   // Healthcare Professionals Registry ID
 abdmCareContextId  String?   // null until linked
 ```
 
-> These fields are small additions. They go in the same migration as the new models.
+> **Decision:** only `User.hprId` was added. The `abdmCareContextId` columns on `Prescription` and `ClinicalNote` were dropped: `AbdmCareContext.sourceType/sourceId` already links back to the source record, and this leaves the finalised clinical tables untouched.
 
 ---
 
@@ -469,7 +476,7 @@ Add corresponding keys to `backend/.env.example` with blank values and a comment
 
 | # | Question | Owner | Answer |
 |---|---|---|---|
-| Q1 | Should ABHA number be encrypted at DB column level (application-layer AES) or rely on Neon at-rest encryption? | Both | _Pending_ |
+| Q1 | Should ABHA number be encrypted at DB column level (application-layer AES) or rely on Neon at-rest encryption? | Both | _Provisional:_ plain text (see §3.1 point 4) |
 | Q2 | Do we store the full FHIR bundle we sent, or only the care-context reference? | Shameer | _Pending_ |
 | Q3 | Scan & Share: should the reception queue be a new page or a modal/widget on the appointments page? | Aavani | _Pending_ |
 | Q4 | For HPR ID: is dentist self-registration enough for M2, or does NHA require HPR-verified practitioners for data push? | Both | _Pending_ |
@@ -485,4 +492,4 @@ Add corresponding keys to `backend/.env.example` with blank values and a comment
 | 2026-12-15 | No schema changes on shared Neon DB; all ABDM migrations run on isolated DB | Team rule |
 | 2026-12-15 | Build M1 + M2 (HIP); skip M3 (HIU) and UHI for now | Agreed in plan |
 | _fill in_ | AbdmGatewayClient interface agreed | _Both_ |
-| _fill in_ | Prisma models agreed and migration created | _Shameer_ |
+| 2026-12-15 | Prisma models approved (with the refinements in §3.1); migration `20261215120000_abdm_foundation` created and tested on an isolated database | Shameer (approved), implemented by Claude |

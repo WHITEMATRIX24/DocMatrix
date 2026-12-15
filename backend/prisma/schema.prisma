@@ -184,6 +184,11 @@ model Clinic {
   invoicePayments InvoicePayment[]
   serviceTariffs  ServiceTariff[]
   expenses        Expense[]
+  abdmFacility         AbdmFacility?
+  abdmAbhaLinks        PatientAbhaLink[]
+  abdmCareContexts     AbdmCareContext[]
+  abdmConsentArtefacts AbdmConsentArtefact[]
+  abdmGatewayRequests  AbdmGatewayRequest[]
   sessions        UserSession[]
 
   @@index([status])
@@ -212,6 +217,7 @@ model User {
   isPrimaryContact Boolean   @default(false) // Primary clinic owner/billing contact
   practitionerVerifiedAt DateTime? @db.Timestamptz(6)
   practitionerRegistration String?
+  hprId                    String? // ABDM Healthcare Professionals Registry ID
   isActive         Boolean   @default(true)
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
@@ -307,6 +313,8 @@ model Patient {
   clinicalNotes   ClinicalNote[]
   treatmentPlans  TreatmentPlan[]
   invoices        Invoice[]
+  abdmAbhaLink    PatientAbhaLink?
+  abdmCareContexts AbdmCareContext[]
 
   // Deterministic identifier unique per clinic
   @@unique([clinicId, patientCode])
@@ -1485,3 +1493,109 @@ model AccountRequest {
   createdAt DateTime @default(now())
   @@index([availableAt, createdAt])
 }
+
+// ------------------------------------------
+// ABDM (Ayushman Bharat Digital Mission) integration
+// See docs/abdm/DESIGN.md section 3. Every row is scoped by clinicId; patient
+// references use compound foreign keys so a row can never cross clinics.
+// ------------------------------------------
+
+/// A verified ABHA identity linked to one patient of one clinic.
+model PatientAbhaLink {
+  id          String    @id @default(uuid())
+  clinicId    String
+  patientId   String
+  abhaNumber  String // 14-digit ABHA number (an identifier, never an Aadhaar number)
+  abhaAddress String // e.g. name@abdm or name@sbx
+  kycVerified Boolean   @default(false)
+  verifiedAt  DateTime? @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
+
+  clinic       Clinic            @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+  patient      Patient           @relation(fields: [patientId, clinicId], references: [id, clinicId], onDelete: Restrict)
+  careContexts AbdmCareContext[]
+
+  @@unique([id, clinicId])
+  @@unique([patientId, clinicId])
+  @@unique([clinicId, abhaNumber])
+  @@index([clinicId, abhaAddress])
+}
+
+/// HFR facility and HIP/bridge identifiers of a clinic.
+model AbdmFacility {
+  id            String    @id @default(uuid())
+  clinicId      String    @unique
+  hfrFacilityId String
+  hipId         String
+  bridgeId      String?
+  registeredAt  DateTime? @db.Timestamptz(6)
+  createdAt     DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(6)
+
+  clinic Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+}
+
+/// A clinical record (note, prescription, document) exposed to ABDM as a care context.
+model AbdmCareContext {
+  id              String    @id @default(uuid())
+  clinicId        String
+  patientId       String
+  abhaLinkId      String
+  referenceNumber String // unique per patient, e.g. "note-<id>" or "rx-<id>"
+  display         String // label shown in the ABHA app
+  hiType          String // OPConsultRecord | PrescriptionRecord | DiagnosticReportRecord ...
+  sourceType      String // ClinicalNote | Prescription | PatientDocument
+  sourceId        String
+  linkedAt        DateTime? @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(6)
+
+  clinic   Clinic          @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+  patient  Patient         @relation(fields: [patientId, clinicId], references: [id, clinicId], onDelete: Restrict)
+  abhaLink PatientAbhaLink @relation(fields: [abhaLinkId, clinicId], references: [id, clinicId], onDelete: Restrict)
+
+  @@unique([clinicId, patientId, referenceNumber])
+  @@unique([clinicId, sourceType, sourceId])
+  @@index([clinicId, patientId])
+  @@index([abhaLinkId, clinicId])
+}
+
+/// A consent artefact received from the ABDM consent manager; limits what may be shared.
+model AbdmConsentArtefact {
+  id            String   @id @default(uuid())
+  clinicId      String
+  consentId     String   @unique // ABDM-issued consent artefact id
+  consentDetail Json // full artefact as received
+  hiTypes       String[]
+  dateRangeFrom DateTime @db.Timestamptz(6)
+  dateRangeTo   DateTime @db.Timestamptz(6)
+  expiry        DateTime @db.Timestamptz(6)
+  status        String   @default("GRANTED") // GRANTED | REVOKED | EXPIRED
+  createdAt     DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(6)
+
+  clinic Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
+  @@index([clinicId, status, expiry])
+}
+
+/// Correlates outgoing requests and incoming callbacks by REQUEST-ID; also the
+/// store used to reject replayed callbacks. Payloads must not contain patient data.
+model AbdmGatewayRequest {
+  id        String   @id @default(uuid())
+  clinicId  String?
+  requestId String   @unique
+  operation String // e.g. "care-context.link", "data-push"
+  status    String   @default("PENDING") // PENDING | ACKNOWLEDGED | FAILED
+  payload   Json?
+  response  Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  clinic Clinic? @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
+  @@index([clinicId, createdAt])
+  @@index([operation, status])
+}
+
