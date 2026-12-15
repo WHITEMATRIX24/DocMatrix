@@ -3,6 +3,8 @@ import { ABDM_CONFIG, loadAbdmConfig } from './abdm.config.js';
 import type { AbdmConfig } from './abdm.config.js';
 import { AbdmCallbackController } from './abdm-callback.controller.js';
 import { AbdmCallbackGuard } from './gateway/abdm-callback.guard.js';
+import { AbdmFacilityController } from './facility/abdm-facility.controller.js';
+import { AbdmFacilityService } from './facility/abdm-facility.service.js';
 import { AbdmGatewayClient } from './gateway/gateway.client.js';
 import { ABDM_GATEWAY_CLIENT } from './gateway/gateway.client.interface.js';
 import {
@@ -23,7 +25,7 @@ import {
  * see docs/abdm/TASKS.md. With ABDM_ENABLED unset the callback routes answer 404.
  */
 @Module({
-  controllers: [AbdmCallbackController],
+  controllers: [AbdmCallbackController, AbdmFacilityController],
   providers: [
     {
       provide: ABDM_CONFIG,
@@ -42,6 +44,7 @@ import {
       inject: [ABDM_CONFIG],
     },
     AbdmCallbackGuard,
+    AbdmFacilityService,
   ],
   exports: [ABDM_CONFIG, ABDM_GATEWAY_CLIENT],
 })

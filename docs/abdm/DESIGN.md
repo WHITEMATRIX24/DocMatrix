@@ -502,3 +502,56 @@ Add corresponding keys to `backend/.env.example` with blank values and a comment
 | 2026-12-15 | Prisma models approved (with the refinements in §3.1); migration `20261215120000_abdm_foundation` created and tested on an isolated database | Shameer (approved), implemented by Claude |
 | 2026-12-15 | `AbdmGatewayRequest` usage: outgoing calls stored under their REQUEST-ID; inbound callback ids stored as `inbound:<REQUEST-ID>` so the two can never collide; replayed callbacks get 409; no request/response bodies stored (only operation, status, HTTP code) | Shameer (approved), implemented by Claude |
 | 2026-12-15 | Gateway client interface changed: `post/get` take a required `AbdmCallOptions { clinicId (string or null); requestId? }` instead of a bare `requestId`; the clinic is stored on each `AbdmGatewayRequest` row. Still awaiting Aavani sign-off on the whole interface (P1-4) | Shameer (requested), implemented by Claude |
+| 2026-12-15 | P3-7 backend: clinic HFR/HIP/bridge IDs saved through new admin-only endpoints (own clinic only); dentist HPR ID added to the staff update; uniqueness checked in code, not yet by database constraints (see 13.3) | Shameer (requested), implemented by Claude |
+
+---
+
+## 13. Settings API for HFR / HIP / HPR IDs (task P3-7, backend done)
+
+Backend is implemented and tested; the settings screens (frontend) are still to do.
+All routes need a logged-in clinic administrator (`ORGANIZATION_ADMIN` or `BRANCH_ADMIN`) and always act on the
+caller's own clinic. The clinic is never taken from the request: a body that contains `clinicId` is rejected with 400.
+Saving works whether or not `ABDM_ENABLED` is true, so a clinic can prepare its IDs before go-live.
+
+### 13.1 Clinic identifiers — `GET` / `PUT /clinics/my-clinic/abdm-facility`
+
+`GET` returns (nothing saved yet → `configured: false` and nulls):
+
+```json
+{ "configured": true, "hfrFacilityId": "IN0410000183", "hipId": "my-clinic-hip",
+  "bridgeId": null, "registeredAt": null }
+```
+
+`PUT` body (all text is trimmed; `bridgeId` optional, blank or null clears it):
+
+```json
+{ "hfrFacilityId": "IN0410000183", "hipId": "my-clinic-hip", "bridgeId": "optional" }
+```
+
+Returns the same shape as `GET`. Errors: `400` invalid characters/length, `403` not an administrator,
+`409` "This HIP ID is already in use." (another clinic has it; compared ignoring case).
+`registeredAt` is not editable here; it is cleared automatically when an identifier changes.
+
+### 13.2 Dentist HPR ID — existing `PATCH /clinics/my-clinic/staff/:id`
+
+Send `hprId` in the usual staff update body: a string sets it, `null` or blank clears it, omitting it leaves it
+unchanged. The staff list (`GET /clinics/my-clinic/staff`) and the update response now include `hprId`.
+
+| Rule | Behaviour |
+|---|---|
+| Allowed roles | `DOCTOR`, `ORGANIZATION_ADMIN`, `BRANCH_ADMIN`; other roles get `400` |
+| Unique per clinic | another staff member of the same clinic with the same ID (ignoring case) → `409` |
+| Role change | moving someone to a role that cannot hold an HPR ID clears it |
+| Who can edit | same as other staff edits; a branch admin cannot edit administrator accounts |
+| Audit | `STAFF_HPR_ID_CHANGED` with `{ staffId, cleared }`; the ID value itself is never logged |
+
+### 13.3 Known limits (decide before go-live)
+
+1. **Formats are not confirmed.** Only unsafe characters are rejected (HFR/HIP: letters, digits, `.` `_` `-`; HPR also
+   allows `@`). Tighten the patterns once the real sandbox formats are known (Aavani's Postman results, task P1-1).
+2. **Uniqueness is checked in application code, not by the database.** Two simultaneous saves could in theory both pass.
+   Adding unique indexes on `AbdmFacility.hipId` and `User(clinicId, hprId)` needs a migration (Shameer owns the schema);
+   recommended before callbacks start routing by HIP ID.
+3. **The "HIP ID already in use" message tells a clinic that some other clinic has that ID.** Acceptable for an
+   identifier that is meant to be public, but worth knowing.
+4. **No frontend yet.** Fields still to add in `ClinicProfilePage.tsx` (clinic IDs) and `StaffManagementPage.tsx` (HPR ID).

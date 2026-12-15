@@ -1,4 +1,4 @@
-import { IsBoolean, IsEnum, ValidateIf, IsString, IsNotEmpty, MaxLength } from 'class-validator';
+import { IsBoolean, IsEnum, IsOptional, Matches, ValidateIf, IsString, IsNotEmpty, MaxLength } from 'class-validator';
 import { Transform } from 'class-transformer';
 import { StaffRole } from '@prisma/client';
 
@@ -22,4 +22,18 @@ export class UpdateStaffDto {
   @IsBoolean()
   @ValidateIf((_object, value) => value !== undefined)
   isActive?: boolean;
+
+  /**
+   * ABDM Healthcare Professionals Registry (HPR) ID. Omit to leave unchanged;
+   * blank or null clears it. Only DOCTOR, ORGANIZATION_ADMIN and BRANCH_ADMIN
+   * accounts may hold one. The exact HPR format is not confirmed yet, so only
+   * clearly unsafe characters are rejected.
+   */
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() || null : value))
+  @IsString()
+  @Matches(/^[A-Za-z0-9@._-]{3,100}$/, {
+    message: 'HPR ID must be 3-100 letters, digits, "@", ".", "_" or "-".',
+  })
+  hprId?: string | null;
 }

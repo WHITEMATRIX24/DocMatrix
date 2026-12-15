@@ -14,9 +14,12 @@ import { AuditLogService } from '../common/services/audit-log.service.js';
 import { assignableStaffRoles, assertAssignableStaffRole, assertManageableStaff } from './staff-management.policy.js';
 
 const STAFF_SELECT = {
-  id: true, email: true, fullName: true, phone: true, role: true,
+  id: true, email: true, fullName: true, phone: true, role: true, hprId: true,
   isActive: true, isPrimaryContact: true, createdAt: true, updatedAt: true,
 } as const;
+
+/** Roles that may hold an ABDM HPR ID (they can sign shared clinical records). */
+const HPR_ELIGIBLE_ROLES: readonly string[] = ['DOCTOR', 'ORGANIZATION_ADMIN', 'BRANCH_ADMIN'];
 
 interface ClinicExtendedSettings {
   displayName?: string;
@@ -210,6 +213,7 @@ export class ClinicsService {
         fullName: true,
         phone: true,
         role: true,
+        hprId: true,
         isActive: true,
         isPrimaryContact: true,
         createdAt: true,
@@ -289,9 +293,23 @@ export class ClinicsService {
       if (staffId === actor.id && (dto.isActive === false || (dto.role && dto.role !== user.role))) {
         throw new BadRequestException('You cannot deactivate or change the role of your own account.');
       }
+      if (dto.hprId !== undefined && dto.hprId !== null) {
+        if (!HPR_ELIGIBLE_ROLES.includes(dto.role ?? user.role)) {
+          throw new BadRequestException('Only doctors and clinic administrators can have an HPR ID.');
+        }
+        const duplicate = await tx.user.findFirst({
+          where: { clinicId, id: { not: staffId }, hprId: { equals: dto.hprId, mode: 'insensitive' } },
+          select: { id: true },
+        });
+        if (duplicate) throw new ConflictException('This HPR ID is already assigned to another staff member.');
+      }
+      // Moving a staff member to a role that cannot hold an HPR ID drops it.
+      const roleLosesHpr = dto.role !== undefined && !HPR_ELIGIBLE_ROLES.includes(dto.role) && !!user.hprId && dto.hprId === undefined;
       const updated = await tx.user.update({
         where: { id_clinicId: { id: staffId, clinicId } },
         data: {
+          ...(dto.hprId !== undefined && { hprId: dto.hprId }),
+          ...(roleLosesHpr && { hprId: null }),
           ...(dto.fullName !== undefined && { fullName: dto.fullName.trim() }),
           ...(dto.phone !== undefined && { phone: dto.phone?.trim() || null }),
           ...(dto.role !== undefined && { role: dto.role }),
@@ -313,6 +331,9 @@ export class ClinicsService {
     }
     if (updated.isActive !== previous.isActive) {
       this.recordStaffEvent(clinicId, actor, updated.isActive ? 'STAFF_ACTIVATED' : 'STAFF_DEACTIVATED', staffId);
+    }
+    if ((updated.hprId ?? null) !== (previous.hprId ?? null)) {
+      this.recordStaffEvent(clinicId, actor, 'STAFF_HPR_ID_CHANGED', staffId, { cleared: updated.hprId === null });
     }
     this.recordStaffEvent(clinicId, actor, 'STAFF_UPDATED', staffId);
     return updated;

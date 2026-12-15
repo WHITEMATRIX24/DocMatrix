@@ -203,7 +203,8 @@ describe('Clinic-owner staff management HTTP/RBAC (synthetic persistence only)',
     expect(users.has(created.body.id)).toBe(true); expect(users.get(created.body.id).isActive).toBe(false);
     expect((await call('get', '/billing/invoices', fresh.token)).status).toBe(401);
     for (const action of ['STAFF_DEACTIVATED', 'STAFF_ACTIVATED', 'STAFF_REMOVED']) expect(audit.recordEvent).toHaveBeenCalledWith(expect.objectContaining({ action }));
-  });
+  // Several bcrypt logins: ~2.6s alone but over the 5s default when the full suite runs in parallel.
+  }, 30_000);
   it('duplicate accounts and invalid enum/password/name values are rejected', async () => {
     await create(StaffRole.DOCTOR); expect((await create(StaffRole.DOCTOR)).status).toBe(409);
     const { token } = await login('owner-a');
