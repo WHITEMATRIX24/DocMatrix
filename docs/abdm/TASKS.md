@@ -12,13 +12,13 @@
 | P1-2 | Run M2 HIP APIs in Postman, record shapes in DESIGN.md §2.3 | Shameer | 1 | P0-1, P0-4 | Not started |
 | P1-3 | Agree Prisma models in DESIGN.md §3 (both review) | Both | 1 | P1-1, P1-2 | Not started |
 | P1-4 | Agree `AbdmGatewayClient` interface in DESIGN.md §4 | Both | 1 | P1-3 | Not started |
-| P1-5 | Remove false "ABDM verified" UI claims (3 files) | Aavani | 1 | — | Not started |
-| P2-1 | `AbdmModule` skeleton + `abdm.config.ts` env validation | Shameer | 2 | P1-4 | Not started |
-| P2-2 | `AbdmGatewayClient` implementation: token cache, headers, retries | Shameer | 2 | P2-1 | Not started |
+| P1-5 | Remove false "ABDM verified" UI claims (3 files) | Aavani | 1 | — | Done |
+| P2-1 | `AbdmModule` skeleton + `abdm.config.ts` env validation | Shameer | 2 | P1-4 | Done |
+| P2-2 | `AbdmGatewayClient` implementation: token cache, headers, retries | Shameer | 2 | P2-1 | In review |
 | P2-3 | Prisma models + migration, run on isolated DB | Shameer | 2 | P1-3 | Not started |
 | P2-4 | `AbdmCallbackGuard` + callback controller skeleton | Shameer | 2 | P2-2 | Not started |
 | P2-5 | Register bridge/callback URL with ABDM gateway | Shameer | 2 | P2-4 | Not started |
-| P2-6 | Add `.env` keys to `backend/.env.example` | Shameer | 2 | P2-1 | Not started |
+| P2-6 | Add `.env` keys to `backend/.env.example` | Shameer | 2 | P2-1 | Done |
 | P3-1 | ABHA public key fetch + RSA-OAEP encryption helper | Aavani | 3 | P2-2 (interface) | Not started |
 | P3-2 | Create ABHA via Aadhaar OTP — backend + frontend step | Aavani | 3 | P3-1 | Not started |
 | P3-3 | Verify existing ABHA via OTP — backend + frontend | Aavani | 3 | P3-1 | Not started |

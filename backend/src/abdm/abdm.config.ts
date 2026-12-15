@@ -15,6 +15,8 @@ export interface AbdmConfig {
   enabled: boolean;
   /** Gateway base URL, e.g. the sandbox gateway host. */
   baseUrl: string;
+  /** Path (relative to baseUrl) of the session-token endpoint. Confirm in the sandbox docs. */
+  sessionPath: string;
   /** ABHA enrolment/profile API base URL (separate host from the gateway). */
   abhaBaseUrl: string;
   /** X-CM-ID header value: 'sbx' for sandbox, 'abdm' for production. */
@@ -32,6 +34,7 @@ const VALID_CM_IDS: readonly string[] = ['sbx', 'abdm'];
 const DISABLED_CONFIG: AbdmConfig = Object.freeze({
   enabled: false,
   baseUrl: '',
+  sessionPath: '',
   abhaBaseUrl: '',
   cmId: 'sbx',
   clientId: '',
@@ -90,6 +93,11 @@ export function loadAbdmConfig(
     problems,
   );
 
+  const sessionPath = read(env, 'ABDM_SESSION_PATH');
+  if (!sessionPath.startsWith('/')) {
+    problems.push('ABDM_SESSION_PATH is required and must start with /');
+  }
+
   const clientId = read(env, 'ABDM_CLIENT_ID');
   if (!clientId) problems.push('ABDM_CLIENT_ID is required');
 
@@ -111,6 +119,7 @@ export function loadAbdmConfig(
   return Object.freeze({
     enabled: true,
     baseUrl,
+    sessionPath,
     abhaBaseUrl,
     cmId: cmId as AbdmCmId,
     clientId,
