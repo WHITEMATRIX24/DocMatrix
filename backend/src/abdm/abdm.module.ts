@@ -6,6 +6,11 @@ import { AbdmCallbackGuard } from './gateway/abdm-callback.guard.js';
 import { AbdmGatewayClient } from './gateway/gateway.client.js';
 import { ABDM_GATEWAY_CLIENT } from './gateway/gateway.client.interface.js';
 import {
+  ABDM_REQUEST_LOG,
+  AbdmGatewayRequestLog,
+  type IAbdmRequestLog,
+} from './gateway/gateway-request.log.js';
+import {
   ABDM_TOKEN_VERIFIER,
   AbdmGatewayTokenVerifier,
 } from './gateway/gateway-token.verifier.js';
@@ -24,10 +29,12 @@ import {
       provide: ABDM_CONFIG,
       useFactory: () => loadAbdmConfig(),
     },
+    { provide: ABDM_REQUEST_LOG, useClass: AbdmGatewayRequestLog },
     {
       provide: ABDM_GATEWAY_CLIENT,
-      useFactory: (config: AbdmConfig) => new AbdmGatewayClient(config),
-      inject: [ABDM_CONFIG],
+      useFactory: (config: AbdmConfig, requestLog: IAbdmRequestLog) =>
+        new AbdmGatewayClient(config, { requestLog }),
+      inject: [ABDM_CONFIG, ABDM_REQUEST_LOG],
     },
     {
       provide: ABDM_TOKEN_VERIFIER,

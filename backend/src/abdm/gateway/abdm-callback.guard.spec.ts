@@ -1,5 +1,10 @@
 import { generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
-import { NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  ConflictException,
+  NotFoundException,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AbdmConfig } from '../abdm.config.js';
 import { AbdmCallbackGuard } from './abdm-callback.guard.js';
@@ -51,8 +56,14 @@ function setup(cfg: AbdmConfig = config) {
     fetchImpl: fetchImpl as unknown as typeof fetch,
     now: () => NOW,
   });
-  const guard = new AbdmCallbackGuard(cfg, verifier);
-  return { key, fetchImpl, guard };
+  const seen = new Set<string>();
+  const log = {
+    recordOutbound: vi.fn(),
+    markOutbound: vi.fn(),
+    claimInbound: vi.fn(async (id: string) => (seen.has(id) ? false : (seen.add(id), true))),
+  };
+  const guard = new AbdmCallbackGuard(cfg, verifier, log);
+  return { key, fetchImpl, guard, log };
 }
 
 const ctx = (headers: Record<string, string>) => {
@@ -136,9 +147,10 @@ describe('AbdmCallbackGuard', () => {
   });
 
   it('caches keys across valid requests', async () => {
-    const auth = { ...ok, authorization: `Bearer ${token(s.key.privateKey)}` };
-    await s.guard.canActivate(ctx(auth).context);
-    await s.guard.canActivate(ctx(auth).context);
+    const authorization = `Bearer ${token(s.key.privateKey)}`;
+    // distinct REQUEST-IDs: a repeated id is now rejected as a replay
+    await s.guard.canActivate(ctx({ 'request-id': '11111111-1111-4111-8111-111111111111', authorization }).context);
+    await s.guard.canActivate(ctx({ 'request-id': '22222222-2222-4222-8222-222222222222', authorization }).context);
     expect(s.fetchImpl).toHaveBeenCalledTimes(1);
   });
 
@@ -152,6 +164,35 @@ describe('AbdmCallbackGuard', () => {
     await expect(
       guard.canActivate(ctx({ ...ok, authorization: `Bearer ${bad}` }).context),
     ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  it('rejects a replayed REQUEST-ID with 409', async () => {
+    const auth = { ...ok, authorization: `Bearer ${token(s.key.privateKey)}` };
+    await expect(s.guard.canActivate(ctx(auth).context)).resolves.toBe(true);
+    await expect(s.guard.canActivate(ctx(auth).context)).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('records the callback with its method and path', async () => {
+    const { context, req } = ctx({ ...ok, authorization: `Bearer ${token(s.key.privateKey)}` });
+    Object.assign(req, { method: 'POST', path: '/abdm/callbacks/scan-share' });
+    await s.guard.canActivate(context);
+    expect(s.log.claimInbound).toHaveBeenCalledWith(ok['request-id'], 'POST /abdm/callbacks/scan-share');
+  });
+
+  it('never writes to the log for unauthenticated calls', async () => {
+    const other = makeKey('k1');
+    await s.guard
+      .canActivate(ctx({ ...ok, authorization: `Bearer ${token(other.privateKey)}` }).context)
+      .catch(() => undefined);
+    await s.guard.canActivate(ctx(ok).context).catch(() => undefined);
+    expect(s.log.claimInbound).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 when the callback cannot be recorded', async () => {
+    s.log.claimInbound.mockRejectedValueOnce(new Error('db down'));
+    await expect(
+      s.guard.canActivate(ctx({ ...ok, authorization: `Bearer ${token(s.key.privateKey)}` }).context),
+    ).rejects.toBeInstanceOf(ServiceUnavailableException);
   });
 
   it('uses one generic message so failures reveal nothing', async () => {

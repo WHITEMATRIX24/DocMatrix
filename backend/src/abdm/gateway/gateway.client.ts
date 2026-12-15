@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
 import type { AbdmConfig } from '../abdm.config.js';
+import type { AbdmOutboundStatus, IAbdmRequestLog } from './gateway-request.log.js';
 import type {
   AbdmRequestResult,
   IAbdmGatewayClient,
@@ -21,9 +23,17 @@ export interface GatewayClientOptions {
   now?: () => number;
   timeoutMs?: number;
   maxRetries?: number;
+  /** Persists each outgoing call (see AbdmGatewayRequestLog). Optional for tests. */
+  requestLog?: IAbdmRequestLog;
 }
 
 const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
+
+function outboundStatus(httpStatus: number): AbdmOutboundStatus {
+  if (httpStatus === 202) return 'PENDING'; // answer arrives on a callback
+  if (httpStatus >= 200 && httpStatus < 300) return 'ACKNOWLEDGED';
+  return 'FAILED';
+}
 /** Refresh the token this long before it really expires. */
 const EXPIRY_SKEW_MS = 60_000;
 
@@ -35,8 +45,11 @@ const EXPIRY_SKEW_MS = 60_000;
  * - Adds Authorization, REQUEST-ID, TIMESTAMP and X-CM-ID headers.
  * - Re-authenticates once on 401; retries 429/502/503/504 with backoff.
  * - Never logs or includes credentials or tokens in errors.
- *
- * Persisting requests to AbdmGatewayRequest is added once that model exists.
+ * - With a requestLog, records every call as PENDING before sending it (one row
+ *   per REQUEST-ID, shared by retries; the call is NOT sent if it cannot be
+ *   recorded) and stores the outcome: 202 stays PENDING until the callback
+ *   arrives, other 2xx becomes ACKNOWLEDGED, anything else FAILED.
+ *   Request and response bodies are never stored.
  */
 export class AbdmGatewayClient implements IAbdmGatewayClient {
   private token?: { value: string; expiresAt: number };
@@ -46,6 +59,8 @@ export class AbdmGatewayClient implements IAbdmGatewayClient {
   private readonly now: () => number;
   private readonly timeoutMs: number;
   private readonly maxRetries: number;
+  private readonly requestLog?: IAbdmRequestLog;
+  private readonly logger = new Logger('AbdmGatewayClient');
 
   constructor(
     private readonly config: AbdmConfig,
@@ -57,6 +72,7 @@ export class AbdmGatewayClient implements IAbdmGatewayClient {
     this.now = options.now ?? Date.now;
     this.timeoutMs = options.timeoutMs ?? 15_000;
     this.maxRetries = options.maxRetries ?? 2;
+    this.requestLog = options.requestLog;
   }
 
   async getAccessToken(): Promise<string> {
@@ -162,6 +178,50 @@ export class AbdmGatewayClient implements IAbdmGatewayClient {
   ): Promise<AbdmRequestResult> {
     this.assertEnabled();
     const url = this.resolve(pathOrUrl);
+
+    if (this.requestLog) {
+      const operation = `${method} ${new URL(url).pathname}`;
+      try {
+        await this.requestLog.recordOutbound(requestId, operation);
+      } catch {
+        // Without a record the callback could not be correlated: do not send.
+        throw new AbdmGatewayError(
+          'ABDM request could not be recorded (duplicate REQUEST-ID or storage failure); not sent',
+        );
+      }
+    }
+
+    try {
+      const result = await this.exchange(method, url, requestId, payload);
+      await this.markOutbound(requestId, outboundStatus(result.status), result.status);
+      return result;
+    } catch (error) {
+      await this.markOutbound(requestId, 'FAILED', null);
+      throw error;
+    }
+  }
+
+  /** Records the outcome; a logging failure never hides the call's own result. */
+  private async markOutbound(
+    requestId: string,
+    status: AbdmOutboundStatus,
+    httpStatus: number | null,
+  ): Promise<void> {
+    if (!this.requestLog) return;
+    try {
+      await this.requestLog.markOutbound(requestId, status, httpStatus);
+    } catch {
+      this.logger.warn(`Could not update ABDM request log for ${requestId}`);
+    }
+  }
+
+  /** Sends one logical request, with re-authentication and retries. */
+  private async exchange(
+    method: 'GET' | 'POST',
+    url: string,
+    requestId: string,
+    payload?: unknown,
+  ): Promise<AbdmRequestResult> {
     let reauthenticated = false;
 
     for (let attempt = 0; ; attempt++) {

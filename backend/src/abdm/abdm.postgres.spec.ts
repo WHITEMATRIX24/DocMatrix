@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import { AbdmGatewayRequestLog } from './gateway/gateway-request.log.js';
 
 const url = process.env.BATCH1_DATABASE_URL;
 if (url) {
@@ -91,6 +92,21 @@ describe.skipIf(!url)('ABDM schema on a migration-created PostgreSQL database', 
     const created = await db.abdmConsentArtefact.create({ data: consent });
     expect(created.status).toBe('GRANTED');
     await expect(db.abdmConsentArtefact.create({ data: consent })).rejects.toMatchObject({ code: 'P2002' });
+  });
+
+  it('request log: records outgoing calls, stores only the outcome, and detects inbound replays', async () => {
+    const log = new AbdmGatewayRequestLog(db as never);
+    const requestId = randomUUID();
+    await log.recordOutbound(requestId, 'POST /links/add');
+    await log.markOutbound(requestId, 'PENDING', 202);
+    const row = await db.abdmGatewayRequest.findUniqueOrThrow({ where: { requestId } });
+    expect(row).toMatchObject({ operation: 'POST /links/add', status: 'PENDING', payload: null, response: { httpStatus: 202 } });
+    await expect(log.recordOutbound(requestId, 'POST /links/add')).rejects.toMatchObject({ code: 'P2002' });
+
+    // an inbound id equal to an outbound id is not a replay (namespaced)
+    await expect(log.claimInbound(requestId, 'POST /abdm/callbacks/x')).resolves.toBe(true);
+    await expect(log.claimInbound(requestId, 'POST /abdm/callbacks/x')).resolves.toBe(false);
+    expect(await db.abdmGatewayRequest.count({ where: { requestId: `inbound:${requestId}`, status: 'RECEIVED' } })).toBe(1);
   });
 
   it('refuses to delete a clinic or patient that still has ABDM records', async () => {

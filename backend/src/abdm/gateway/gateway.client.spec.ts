@@ -161,6 +161,70 @@ describe('AbdmGatewayClient', () => {
     ).rejects.toThrow(/malformed/);
   });
 
+  describe('with a request log', () => {
+    function withLog(responses: Array<Response | Error>) {
+      const log = {
+        recordOutbound: vi.fn(async () => undefined),
+        markOutbound: vi.fn(async () => undefined),
+        claimInbound: vi.fn(),
+      };
+      const queue = [...responses];
+      const fetchImpl = vi.fn(async () => {
+        const next = queue.shift();
+        if (!next) throw new Error('unexpected fetch call');
+        if (next instanceof Error) throw next;
+        return next;
+      });
+      const client = new AbdmGatewayClient(config, {
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        sleep: async () => undefined,
+        requestLog: log,
+      });
+      return { client, log, fetchImpl };
+    }
+
+    it('records the call once before sending, even across retries, and marks 202 as PENDING', async () => {
+      const { client, log } = withLog([
+        tokenResponse(),
+        json(503, {}),
+        new Response(null, { status: 202 }),
+      ]);
+      await client.post('/links/add', { secret: 'patient data' }, 'req-1');
+      expect(log.recordOutbound).toHaveBeenCalledTimes(1);
+      expect(log.recordOutbound).toHaveBeenCalledWith('req-1', 'POST /links/add');
+      expect(log.markOutbound).toHaveBeenCalledWith('req-1', 'PENDING', 202);
+      // bodies are never passed to the log
+      expect(JSON.stringify(log.recordOutbound.mock.calls)).not.toContain('patient data');
+    });
+
+    it('marks other 2xx as ACKNOWLEDGED and errors as FAILED', async () => {
+      const a = withLog([tokenResponse(), json(200, {})]);
+      await a.client.get('/x', 'r1');
+      expect(a.log.markOutbound).toHaveBeenCalledWith('r1', 'ACKNOWLEDGED', 200);
+
+      const b = withLog([tokenResponse(), json(400, {})]);
+      await b.client.get('/x', 'r2');
+      expect(b.log.markOutbound).toHaveBeenCalledWith('r2', 'FAILED', 400);
+
+      const c = withLog([tokenResponse(), new Error('net'), new Error('net'), new Error('net')]);
+      await expect(c.client.get('/x', 'r3')).rejects.toBeInstanceOf(AbdmGatewayError);
+      expect(c.log.markOutbound).toHaveBeenCalledWith('r3', 'FAILED', null);
+    });
+
+    it('does not send when the call cannot be recorded (e.g. duplicate REQUEST-ID)', async () => {
+      const { client, log, fetchImpl } = withLog([tokenResponse(), json(200, {})]);
+      log.recordOutbound.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: 'P2002' }));
+      await expect(client.post('/x', {}, 'dup')).rejects.toThrow(/not sent/);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it('still returns the result when updating the log fails', async () => {
+      const { client, log } = withLog([tokenResponse(), json(200, { ok: 1 })]);
+      log.markOutbound.mockRejectedValueOnce(new Error('db down'));
+      await expect(client.get('/x', 'r')).resolves.toMatchObject({ status: 200 });
+    });
+  });
+
   it('rejects non-https absolute URLs', async () => {
     const { client, fetchImpl } = make([]);
     await expect(client.get('http://evil.example.test/x')).rejects.toThrow(/https/);

@@ -493,3 +493,4 @@ Add corresponding keys to `backend/.env.example` with blank values and a comment
 | 2026-12-15 | Build M1 + M2 (HIP); skip M3 (HIU) and UHI for now | Agreed in plan |
 | _fill in_ | AbdmGatewayClient interface agreed | _Both_ |
 | 2026-12-15 | Prisma models approved (with the refinements in §3.1); migration `20261215120000_abdm_foundation` created and tested on an isolated database | Shameer (approved), implemented by Claude |
+| 2026-12-15 | `AbdmGatewayRequest` usage: outgoing calls stored under their REQUEST-ID; inbound callback ids stored as `inbound:<REQUEST-ID>` so the two can never collide; replayed callbacks get 409; no request/response bodies stored (only operation, status, HTTP code) | Shameer (approved), implemented by Claude |

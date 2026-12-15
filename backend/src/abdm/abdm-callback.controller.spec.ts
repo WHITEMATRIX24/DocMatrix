@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ABDM_CONFIG, type AbdmConfig } from './abdm.config.js';
 import { AbdmCallbackController } from './abdm-callback.controller.js';
 import { AbdmCallbackGuard } from './gateway/abdm-callback.guard.js';
+import { ABDM_REQUEST_LOG } from './gateway/gateway-request.log.js';
 import {
   ABDM_TOKEN_VERIFIER,
   AbdmGatewayTokenVerifier,
@@ -33,6 +34,8 @@ function bearer() {
   return `Bearer ${data}.${sign('RSA-SHA256', Buffer.from(data), privateKey).toString('base64url')}`;
 }
 
+const seen = new Set<string>();
+
 async function boot(cfg: AbdmConfig): Promise<INestApplication> {
   const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ keys: [jwk] })));
   const moduleRef = await Test.createTestingModule({
@@ -44,6 +47,14 @@ async function boot(cfg: AbdmConfig): Promise<INestApplication> {
         useValue: new AbdmGatewayTokenVerifier(cfg, {
           fetchImpl: fetchImpl as unknown as typeof fetch,
         }),
+      },
+      {
+        provide: ABDM_REQUEST_LOG,
+        useValue: {
+          recordOutbound: vi.fn(),
+          markOutbound: vi.fn(),
+          claimInbound: vi.fn(async (id: string) => (seen.has(id) ? false : (seen.add(id), true))),
+        },
       },
       AbdmCallbackGuard,
     ],
@@ -79,5 +90,16 @@ describe('AbdmCallbackController (HTTP wiring)', () => {
       .send({ anything: 'ignored' })
       .expect(202);
     expect(res.body).toEqual({});
+  });
+
+  it('returns 409 when the same REQUEST-ID is delivered twice', async () => {
+    app = await boot(config);
+    const send = () => request(app!.getHttpServer())
+      .post('/abdm/callbacks/scan-share')
+      .set('Authorization', bearer())
+      .set('REQUEST-ID', '7d3c1b2a-0f4e-4a5b-8c6d-9e0f1a2b3c4d')
+      .send({});
+    await send().expect(202);
+    await send().expect(409);
   });
 });
