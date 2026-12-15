@@ -21,6 +21,7 @@ import { StorageModule } from './storage/storage.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { CommonModule } from './common/common.module.js';
 import { PlatformAdminModule } from './platform-admin/platform-admin.module.js';
+import { AbdmModule } from './abdm/abdm.module.js';
 import { HealthModule } from './health/health.module.js';
 
 @Module({
@@ -44,6 +45,7 @@ import { HealthModule } from './health/health.module.js';
     BillingModule,
     StorageModule,
     ReportsModule,
+    AbdmModule,
   ],
   controllers: [AppController],
   providers: [AppService],
