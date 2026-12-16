@@ -25,6 +25,8 @@ real Aadhaar numbers or real patient data into this file.
 | G5 | Is the ABHA API a second host that accepts the same token? | `ABDM_ABHA_BASE_URL`, https-only host rule in `gateway.client.ts` |
 | G6 | How a callback identifies the clinic (HIP ID in the body?) | needed before consent and care-context callbacks can be routed |
 | G7 | Callback body shapes (consent notify first) | `consent/abdm-consent.service.ts` input mapping |
+| G8 | Do the sandbox client ID and secret expire, and how long is the access token valid? | token refresh timing in `gateway.client.ts` |
+| G9 | Does sandbox access have usage limits, test-data resets or an approval deadline? | planning only |
 
 ## 3. ABHA (P1-1)
 
