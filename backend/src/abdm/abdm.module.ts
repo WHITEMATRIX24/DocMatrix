@@ -5,6 +5,7 @@ import { AbdmCallbackController } from './abdm-callback.controller.js';
 import { AbdmCallbackGuard } from './gateway/abdm-callback.guard.js';
 import { AbdmFacilityController } from './facility/abdm-facility.controller.js';
 import { AbdmFacilityService } from './facility/abdm-facility.service.js';
+import { AbdmMaintenanceService } from './abdm-maintenance.service.js';
 import { AbdmConsentService } from './consent/abdm-consent.service.js';
 import { AbdmGatewayClient } from './gateway/gateway.client.js';
 import { AbhaPublicKeyProvider } from './abha/abha-public-key.provider.js';
@@ -48,6 +49,7 @@ import {
     AbdmCallbackGuard,
     AbdmFacilityService,
     AbdmConsentService,
+    AbdmMaintenanceService,
     {
       provide: AbhaPublicKeyProvider,
       useFactory: (config: AbdmConfig, client: IAbdmGatewayClient) => new AbhaPublicKeyProvider(client, config.abhaBaseUrl),
