@@ -410,6 +410,7 @@ describe('Multi-Branch Staff Management Frontend', () => {
     vi.spyOn(apiClient, 'get').mockImplementation(async (path) => {
       if (path === '/clinics/my-clinic/branches' || path === '/clinics/my-clinic/staff') {
         throw Object.assign(new Error('Branch assignment required before accessing clinic resources.'), {
+          code: 'BRANCH_ASSIGNMENT_REQUIRED',
           status: 403,
         })
       }
@@ -777,7 +778,7 @@ describe('Multi-Branch Staff Management Frontend', () => {
     initClinicSession(unassignedBa.clinicId)
 
     vi.spyOn(apiClient, 'get').mockRejectedValue(
-      Object.assign(new Error('No branch assigned to this administrator.'), { status: 403 }),
+      Object.assign(new Error('No branch assigned to this administrator.'), { status: 403, code: 'BRANCH_ASSIGNMENT_REQUIRED' }),
     )
     await syncWithBackend({ force: true })
 
@@ -825,5 +826,129 @@ describe('Multi-Branch Staff Management Frontend', () => {
     )
     expect(await screen.findByText('Clinic Operations Dashboard')).toBeInTheDocument()
     expect(screen.queryByTestId('dashboard-branch-assignment-required')).not.toBeInTheDocument()
+  })
+  describe('demoting an Organization Administrator and 403 messaging', () => {
+    const SECOND_ORG_ADMIN = {
+      id: 'org-2',
+      fullName: 'Deputy Owner',
+      email: 'deputy@clinic.test',
+      role: 'ORGANIZATION_ADMIN',
+      isPrimaryContact: false,
+      isActive: true,
+      branchId: null,
+      branch: null,
+    }
+
+    function mockOrgAdminApis() {
+      const staffList = [...SAMPLE_STAFF, SECOND_ORG_ADMIN]
+      vi.spyOn(apiClient, 'get').mockImplementation(async (path) => {
+        if (path === '/clinics/my-clinic/branches') return SAMPLE_BRANCHES
+        if (path === '/clinics/my-clinic/staff/roles') return ALL_ROLES
+        if (path === '/clinics/my-clinic/staff') return staffList
+        return []
+      })
+      return vi.spyOn(apiClient, 'patch').mockImplementation(async (_path, body) => ({ ...SECOND_ORG_ADMIN, ...body }))
+    }
+
+    async function openDeputyEditor() {
+      render(<StaffManagementPage />)
+      await screen.findByText('Deputy Owner')
+      fireEvent.click(within(screen.getByText('Deputy Owner').closest('tr')).getByTitle('Edit details'))
+      return within(screen.getByRole('dialog', { name: 'Edit staff member' }))
+    }
+
+    it.each(['DOCTOR', 'RECEPTIONIST', 'BRANCH_ADMIN'])(
+      'requires an explicit active branch before demoting an Organization Admin to %s',
+      async (role) => {
+        setSessionUser(ORG_ADMIN_USER)
+        const patchSpy = mockOrgAdminApis()
+        const dialog = await openDeputyEditor()
+
+        fireEvent.change(dialog.getByLabelText('Staff role'), { target: { value: role } })
+        const branchSelect = dialog.getByLabelText('Staff branch')
+        expect(branchSelect).toHaveValue('')
+        expect(within(branchSelect).getByRole('option', { name: 'Select a branch…' })).toBeInTheDocument()
+        expect(within(branchSelect).queryByRole('option', { name: /Old Annex/ })).not.toBeInTheDocument()
+
+        fireEvent.click(dialog.getByRole('button', { name: 'Save Changes' }))
+        expect(await dialog.findByText('Select the branch this staff member will belong to.')).toBeInTheDocument()
+        expect(patchSpy).not.toHaveBeenCalled()
+
+        fireEvent.change(branchSelect, { target: { value: 'b2' } })
+        expect(dialog.queryByText('Select the branch this staff member will belong to.')).not.toBeInTheDocument()
+        fireEvent.click(dialog.getByRole('button', { name: 'Save Changes' }))
+        await waitFor(() =>
+          expect(patchSpy).toHaveBeenCalledWith(
+            '/clinics/my-clinic/staff/org-2',
+            expect.objectContaining({ role, branchId: 'b2' }),
+          ),
+        )
+      },
+    )
+
+    it('does not ask for a branch when the member stays an Organization Admin', async () => {
+      setSessionUser(ORG_ADMIN_USER)
+      const patchSpy = mockOrgAdminApis()
+      const dialog = await openDeputyEditor()
+
+      fireEvent.change(dialog.getByLabelText('Full name'), { target: { value: 'Deputy Owner Jr' } })
+      fireEvent.click(dialog.getByRole('button', { name: 'Save Changes' }))
+      await waitFor(() => expect(patchSpy).toHaveBeenCalled())
+      expect('branchId' in patchSpy.mock.calls[0][1]).toBe(false)
+    })
+
+    it('requires a branch when promoting an unassigned member to Branch Admin, but not for other role changes', async () => {
+      setSessionUser(ORG_ADMIN_USER)
+      const patchSpy = mockOrgAdminApis()
+      render(<StaffManagementPage />)
+      await screen.findByText('Maya Thomas')
+      fireEvent.click(within(screen.getByText('Maya Thomas').closest('tr')).getByTitle('Edit details'))
+      const dialog = within(screen.getByRole('dialog', { name: 'Edit staff member' }))
+
+      // Unassigned Nurse -> Receptionist: no branch demanded, none sent.
+      fireEvent.change(dialog.getByLabelText('Staff role'), { target: { value: 'RECEPTIONIST' } })
+      expect(within(dialog.getByLabelText('Staff branch')).getByRole('option', { name: 'Unassigned' })).toBeInTheDocument()
+
+      // Unassigned Nurse -> Branch Admin: a branch must be chosen first.
+      fireEvent.change(dialog.getByLabelText('Staff role'), { target: { value: 'BRANCH_ADMIN' } })
+      fireEvent.click(dialog.getByRole('button', { name: 'Save Changes' }))
+      expect(await dialog.findByText('Select the branch this staff member will belong to.')).toBeInTheDocument()
+      expect(patchSpy).not.toHaveBeenCalled()
+
+      fireEvent.change(dialog.getByLabelText('Staff branch'), { target: { value: 'b1' } })
+      fireEvent.click(dialog.getByRole('button', { name: 'Save Changes' }))
+      await waitFor(() =>
+        expect(patchSpy).toHaveBeenCalledWith(
+          '/clinics/my-clinic/staff/nurse-unassigned',
+          expect.objectContaining({ role: 'BRANCH_ADMIN', branchId: 'b1' }),
+        ),
+      )
+    })
+
+    it('shows the Branch Assignment Required alert once, with no duplicate error banner', async () => {
+      setSessionUser({ ...BRANCH_ADMIN_B1, branchId: null })
+      const message = 'Branch assignment required before accessing clinic resources.'
+      vi.spyOn(apiClient, 'get').mockImplementation(async () => {
+        throw Object.assign(new Error(message), { code: 'BRANCH_ASSIGNMENT_REQUIRED', status: 403 })
+      })
+
+      render(<StaffManagementPage />)
+      await screen.findByTestId('branch-assignment-required-alert')
+      expect(screen.getAllByText(message)).toHaveLength(1)
+      expect(screen.queryByRole('button', { name: 'Reload staff' })).not.toBeInTheDocument()
+    })
+
+    it('keeps the normal error banner for an ordinary 403', async () => {
+      setSessionUser({ ...BRANCH_ADMIN_B1 })
+      const message = 'You do not have permission to view this.'
+      vi.spyOn(apiClient, 'get').mockImplementation(async (path) => {
+        if (path === '/clinics/my-clinic/staff') throw Object.assign(new Error(message), { status: 403 })
+        return path === '/clinics/my-clinic/branches' ? SAMPLE_BRANCHES : ALL_ROLES
+      })
+
+      render(<StaffManagementPage />)
+      expect(await screen.findByText(message)).toBeInTheDocument()
+      expect(screen.queryByTestId('branch-assignment-required-alert')).not.toBeInTheDocument()
+    })
   })
 })

@@ -36,6 +36,13 @@ export default defineConfig({
       '@': path.resolve(__dirname, './src')
     }
   },
+  server: {
+    fs: {
+      // node_modules may be a junction/symlink to another folder; Vite checks the real path.
+      allow: [__dirname, ...(fs.existsSync(path.resolve(__dirname, 'node_modules'))
+        ? [fs.realpathSync(path.resolve(__dirname, 'node_modules'))] : [])],
+    },
+  },
   build: {
     rolldownOptions: {
       output: {

@@ -36,7 +36,24 @@ const createMemoryStorage = () => {
   }
 }
 
+// Node 26 may expose no native Web Storage in Vitest's jsdom environment.
+// Provide isolated in-memory storage for tests that use window.localStorage.
+const ensureTestStorage = (name) => {
+  try {
+    const storage = window[name]
+    if (storage && typeof storage.clear === 'function') return
+  } catch {}
+
+  Object.defineProperty(window, name, {
+    value: createMemoryStorage(),
+    configurable: true,
+    writable: true
+  })
+}
+
 if (typeof window !== 'undefined') {
+  ensureTestStorage('localStorage')
+  ensureTestStorage('sessionStorage')
   if (!browserLocalStorage || typeof browserLocalStorage.clear !== 'function') {
     const ls = createMemoryStorage()
     Object.defineProperty(window, 'browserLocalStorage', { value: ls, configurable: true, writable: true })
