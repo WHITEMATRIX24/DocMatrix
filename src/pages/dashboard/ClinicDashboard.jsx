@@ -3,8 +3,7 @@ import {
   ArrowUpRight, ArrowRight, Plus, UserPlus, ChevronRight, Armchair, Clock, CircleAlert, CheckCircle2, ShieldAlert
 } from 'lucide-react'
 import { apiClient, getStoredToken } from '@/services/apiClient'
-import { getHttpErrorStatus } from '@/services/branchStaffApi'
-import { isBranchAdminWithoutBranch } from '@/services/permissions'
+import { BRANCH_ASSIGNMENT_REQUIRED, isBranchAssignmentRequiredError } from '@/services/permissions'
 import { invoiceBalance, isDemoSession, useClinicData } from '@/services/clinicStore'
 
 
@@ -43,7 +42,7 @@ function Ruler({ value = 0 }) {
 }
 
 export default function ClinicDashboard({ currentUser, navigateTo }) {
-  const { patients = [], appointments = [], invoices = [], syncStatus, syncError, syncErrorStatus } = useClinicData()
+  const { patients = [], appointments = [], invoices = [], syncStatus, syncError, syncErrorStatus, syncErrorCode } = useClinicData()
   const [now, setNow] = useState(() => new Date())
   const [profile, setProfile] = useState(null)
   const [clinic403Message, setClinic403Message] = useState(null)
@@ -55,7 +54,7 @@ export default function ClinicDashboard({ currentUser, navigateTo }) {
       apiClient.get('/clinics/my-clinic')
         .then(data => { if (mounted) setProfile(data) })
         .catch(err => {
-          if (mounted && getHttpErrorStatus(err) === 403 && currentUser?.role === 'BRANCH_ADMIN') {
+          if (mounted && currentUser?.role === 'BRANCH_ADMIN' && isBranchAssignmentRequiredError(err)) {
             setClinic403Message(err?.message || 'Branch assignment required before accessing clinic data.')
           }
         })
@@ -220,7 +219,7 @@ export default function ClinicDashboard({ currentUser, navigateTo }) {
     !isDemoSession() &&
     currentUser?.role === 'BRANCH_ADMIN' &&
     (Boolean(clinic403Message) ||
-      (syncStatus === 'FAILED' && (syncErrorStatus === 403 || isBranchAdminWithoutBranch(currentUser))))
+      (syncStatus === 'FAILED' && syncErrorStatus === 403 && syncErrorCode === BRANCH_ASSIGNMENT_REQUIRED))
 
   if (isUnassignedBranchAdminBlocked) {
     return (

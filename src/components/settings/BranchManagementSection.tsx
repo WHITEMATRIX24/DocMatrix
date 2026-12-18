@@ -150,13 +150,14 @@ export const BranchManagementSection: React.FC<BranchManagementSectionProps> = (
       data-testid="clinic-branches-section"
       style={{
         background: 'var(--surface-raised, #ffffff)',
-        border: '1px solid var(--line, #e2e8f0)',
-        borderRadius: '12px',
-        padding: '16px 18px',
-        marginBottom: '20px',
+        border: '1px solid rgba(15, 23, 42, 0.05)',
+        borderRadius: '18px',
+        padding: '20px 22px',
+        marginBottom: '22px',
+        boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04), 0 10px 28px rgba(15, 23, 42, 0.05)',
       }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: branches.length ? '12px' : 0 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: branches.length ? '16px' : 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <Building2 size={17} style={{ color: 'var(--teal-primary, #008891)' }} />
           <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--text-strong, #0f172a)' }}>
@@ -201,7 +202,7 @@ export const BranchManagementSection: React.FC<BranchManagementSectionProps> = (
         <div style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))',
-          gap: '10px',
+          gap: '14px',
         }}>
           {branches.map((branch) => {
             const isSelected = selectedBranch === branch.id
@@ -211,16 +212,20 @@ export const BranchManagementSection: React.FC<BranchManagementSectionProps> = (
                 key={branch.id}
                 data-testid={`branch-card-${branch.id}`}
                 style={{
-                  padding: '12px 14px',
-                  borderRadius: '10px',
+                  padding: '14px 16px',
+                  borderRadius: '14px',
                   border: isSelected
-                    ? '1.5px solid var(--teal-primary, #008891)'
-                    : '1px solid var(--line, #e2e8f0)',
-                  background: isSelected ? 'rgba(0, 136, 145, 0.04)' : 'var(--surface-alt, #f8fafc)',
+                    ? '1px solid rgba(0, 136, 145, 0.4)'
+                    : '1px solid rgba(15, 23, 42, 0.05)',
+                  background: isSelected ? 'rgba(0, 136, 145, 0.05)' : 'var(--surface-alt, #f8fafc)',
+                  boxShadow: isSelected
+                    ? '0 0 0 3px rgba(0, 136, 145, 0.09), 0 4px 14px rgba(0, 136, 145, 0.08)'
+                    : '0 1px 2px rgba(15, 23, 42, 0.03)',
+                  transition: 'box-shadow 160ms ease, background 160ms ease, border-color 160ms ease',
                   opacity: branch.isActive ? 1 : 0.72,
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '6px',
+                  gap: '8px',
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
@@ -245,11 +250,11 @@ export const BranchManagementSection: React.FC<BranchManagementSectionProps> = (
                     aria-label={`Edit branch ${branch.name}`}
                     onClick={() => onOpenEditBranch(branch)}
                     style={{
-                      padding: '4px 6px',
-                      borderRadius: '6px',
-                      border: '1px solid var(--line-strong, #cbd5e1)',
-                      background: 'var(--surface-base, #ffffff)',
-                      color: 'var(--text-strong, #475569)',
+                      padding: '5px 7px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--line, rgba(15, 23, 42, 0.08))',
+                      background: 'var(--surface-raised, #ffffff)',
+                      color: 'var(--text-muted, #475569)',
                       cursor: 'pointer',
                       display: 'inline-flex',
                       alignItems: 'center',

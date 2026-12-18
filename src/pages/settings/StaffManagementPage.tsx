@@ -5,7 +5,7 @@ import {
   User, Mail, Lock, Phone, Eye, EyeOff, Key, Check, Info, Building2
 } from 'lucide-react'
 import { AUTH_SESSION_CHANGED } from '@/services/authSession'
-import { getPermissionUser, isBranchAdminWithoutBranch, type PermissionUser } from '@/services/permissions'
+import { getPermissionUser, isBranchAssignmentRequiredError, type PermissionUser } from '@/services/permissions'
 import { cacheClinicStaff, fetchAndSyncClinicStaff, getStaffClinicId } from '@/services/clinicStaffStore'
 import {
   buildBranchUpdatePayload,
@@ -15,7 +15,6 @@ import {
   getAssignableStaffRoles,
   getClinicBranches,
   getClinicStaff,
-  getHttpErrorStatus,
   updateClinicBranch,
   updateClinicStaffMember,
   type AssignableRole,
@@ -35,7 +34,7 @@ const ROLE_DESCRIPTIONS: Record<string, { title: string; desc: string }> = {
   },
   BRANCH_ADMIN: {
     title: 'Branch Administrator',
-    desc: 'Full operational control over this clinic branch, staff members, master clinical lists, and settings.'
+    desc: 'Manages day-to-day operations and staff for their assigned branch. In clinics with more than one active branch, organization-wide settings (clinic profile, subscription, price lists, consent templates, clinical configuration, data export) are restricted to Organization Administrators.'
   },
   DOCTOR: {
     title: 'Dentist / Practitioner',
@@ -114,6 +113,7 @@ export const StaffManagementPage: React.FC = () => {
     role: 'DOCTOR' as StaffMember['role'],
     branchId: '',
   })
+  const [editBranchError, setEditBranchError] = useState<string | null>(null)
 
   useEffect(() => {
     const handleSessionChange = () => {
@@ -161,8 +161,10 @@ export const StaffManagementPage: React.FC = () => {
 
       if (fetchSeq !== staffFetchSeqRef.current || clinicId !== getStaffClinicId()) return
 
+      // Only a confirmed missing assignment (the API's own code) closes the page as "no branch".
+      // Any other refusal falls through and shows the API's real message below.
       const deniedResult = [branchesRes, staffRes, rolesRes].find(
-        (res) => res.status === 'rejected' && getHttpErrorStatus(res.reason) === 403,
+        (res) => res.status === 'rejected' && isBranchAssignmentRequiredError(res.reason),
       )
       if (branchAdminSession && deniedResult && deniedResult.status === 'rejected') {
         const msg =
@@ -173,7 +175,9 @@ export const StaffManagementPage: React.FC = () => {
         setAssignableRoles([])
         setBranchAccessDenied(true)
         setBranchAccessMessage(msg)
-        setFeedback({ type: 'error', message: msg })
+        // The dedicated "Branch assignment required" alert (branchAccessDenied) is the only message
+        // shown for this code; a second generic error banner would duplicate it.
+        setFeedback(null)
         return
       }
 
@@ -181,23 +185,6 @@ export const StaffManagementPage: React.FC = () => {
       if (rolesRes.status === 'rejected') throw rolesRes.reason
 
       const loadedBranches = branchesRes.status === 'fulfilled' ? branchesRes.value : []
-      if (
-        branchAdminSession &&
-        isBranchAdminWithoutBranch(userSnapshot) &&
-        loadedBranches.length === 0 &&
-        branchesRes.status === 'rejected'
-      ) {
-        const msg =
-          'Branch assignment required: no clinic branch is assigned to your Branch Administrator account.'
-        setBranches([])
-        setStaff([])
-        setAssignableRoles([])
-        setBranchAccessDenied(true)
-        setBranchAccessMessage(msg)
-        setFeedback({ type: 'error', message: msg })
-        return
-      }
-
       setBranches(loadedBranches)
       setAssignableRoles(Array.isArray(rolesRes.value) ? rolesRes.value : [])
 
@@ -239,6 +226,21 @@ export const StaffManagementPage: React.FC = () => {
     },
     [isBranchAdmin, ownBranch?.id, currentUser?.branchId, selectedBranch, activeBranches, primaryActiveBranch],
   )
+
+  // Branch the member belongs to today ('' = none). Same fallback everywhere the edit form needs it.
+  const editOriginalBranchId = editingStaff ? (editingStaff.branchId || editingStaff.branch?.id || '') : ''
+  // A branch must be chosen explicitly (never defaulted by the server) when a member with no branch
+  //  - is demoted from Organization Administrator to any branch-scoped role, or
+  //  - is promoted to Branch Administrator (an unassigned Branch Administrator is locked out).
+  // Changing between other roles on an already-unassigned member does not need one.
+  const editNeedsBranch =
+    Boolean(editingStaff) &&
+    isOrgAdmin &&
+    !editingStaff?.isPrimaryContact &&
+    editFormData.role !== 'ORGANIZATION_ADMIN' &&
+    !editOriginalBranchId &&
+    (editingStaff?.role === 'ORGANIZATION_ADMIN' ||
+      (editFormData.role === 'BRANCH_ADMIN' && editFormData.role !== editingStaff?.role))
 
   const openAddModal = () => {
     setFeedback(null)
@@ -308,6 +310,7 @@ export const StaffManagementPage: React.FC = () => {
   }
 
   const handleStartEdit = (member: StaffMember) => {
+    setEditBranchError(null)
     setEditingStaff(member)
     setEditFormData({
       fullName: member.fullName,
@@ -320,11 +323,16 @@ export const StaffManagementPage: React.FC = () => {
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!editingStaff || submitting || branchAccessDenied || !canManageMember(editingStaff)) return
+    if (editNeedsBranch && !activeBranches.some((b) => b.id === editFormData.branchId)) {
+      setEditBranchError('Select the branch this staff member will belong to.')
+      return
+    }
+    setEditBranchError(null)
     setSubmitting(true)
     setFeedback(null)
 
     try {
-      const originalBranchId = editingStaff.branchId || editingStaff.branch?.id || ''
+      const originalBranchId = editOriginalBranchId
       const shouldSendBranchTransfer =
         isOrgAdmin &&
         !editingStaff.isPrimaryContact &&
@@ -1456,13 +1464,14 @@ export const StaffManagementPage: React.FC = () => {
                     value={editFormData.role}
                     onChange={(e) => {
                       const nextRole = e.target.value as StaffMember['role']
+                      setEditBranchError(null)
                       setEditFormData((prev) => ({
                         ...prev,
                         role: nextRole,
                         branchId:
                           nextRole === 'ORGANIZATION_ADMIN'
                             ? ''
-                            : (prev.branchId || editingStaff.branchId || editingStaff.branch?.id || ''),
+                            : (prev.branchId || editOriginalBranchId),
                       }))
                     }}
                     style={{
@@ -1540,8 +1549,13 @@ export const StaffManagementPage: React.FC = () => {
                       <select
                         aria-label="Staff branch"
                         disabled={isBranchAdmin || editingStaff.isPrimaryContact}
+                        aria-required={editNeedsBranch || undefined}
+                        aria-invalid={editBranchError ? true : undefined}
                         value={editFormData.branchId}
-                        onChange={(e) => setEditFormData({ ...editFormData, branchId: e.target.value })}
+                        onChange={(e) => {
+                          setEditBranchError(null)
+                          setEditFormData({ ...editFormData, branchId: e.target.value })
+                        }}
                         style={{
                           width: '100%',
                           padding: '10px 34px 10px 38px',
@@ -1556,12 +1570,14 @@ export const StaffManagementPage: React.FC = () => {
                           cursor: isBranchAdmin || editingStaff.isPrimaryContact ? 'not-allowed' : 'pointer',
                         }}
                       >
-                        <option value="">{editingStaff.branchId ? 'Keep current branch' : 'Unassigned'}</option>
-                        {editingStaff.branchId &&
-                          !activeBranches.some((b) => b.id === editingStaff.branchId) && (
-                            <option value={editingStaff.branchId} disabled>
+                        <option value="">
+                          {editNeedsBranch ? 'Select a branch…' : editOriginalBranchId ? 'Keep current branch' : 'Unassigned'}
+                        </option>
+                        {editOriginalBranchId &&
+                          !activeBranches.some((b) => b.id === editOriginalBranchId) && (
+                            <option value={editOriginalBranchId} disabled>
                               {editingStaff.branch?.name ||
-                                branches.find((b) => b.id === editingStaff.branchId)?.name ||
+                                branches.find((b) => b.id === editOriginalBranchId)?.name ||
                                 'Current Branch'}{' '}
                               (Inactive)
                             </option>
@@ -1573,11 +1589,20 @@ export const StaffManagementPage: React.FC = () => {
                         ))}
                       </select>
                     </div>
+                    {editBranchError ? (
+                      <span role="alert" style={{ fontSize: '12px', color: 'var(--tone-red, #991b1b)', marginTop: '4px', display: 'block' }}>
+                        {editBranchError}
+                      </span>
+                    ) : editNeedsBranch ? (
+                      <span style={{ fontSize: '11.5px', color: 'var(--text-muted, #64748b)', marginTop: '4px', display: 'block' }}>
+                        This account has no branch yet. Choose the branch it will belong to.
+                      </span>
+                    ) : null}
                     {isBranchAdmin ? (
                       <span style={{ fontSize: '11px', color: 'var(--text-muted, #64748b)', marginTop: '4px', display: 'block' }}>
                         Only Organization Administrators can transfer staff between branches.
                       </span>
-                    ) : editFormData.branchId && editFormData.branchId !== (editingStaff.branchId || editingStaff.branch?.id || '') ? (
+                    ) : editFormData.branchId && editFormData.branchId !== editOriginalBranchId ? (
                       <span style={{ fontSize: '11.5px', color: 'var(--tone-amber, #92400e)', marginTop: '4px', display: 'block' }}>
                         Transferring to a different branch will end this staff member&apos;s active sessions.
                       </span>

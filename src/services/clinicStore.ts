@@ -1380,6 +1380,7 @@ export const getStorageKey = (): string => {
 let syncStatusState: SyncStatus = 'IDLE';
 let syncErrorState: string | null = null;
 let syncErrorStatusState: number | null = null;
+let syncErrorCodeState: string | null = null;
 let lastSyncTimeState: string | null = null;
 let currentSyncVersion = 0;
 let inFlightSyncPromise: Promise<void> | null = null;
@@ -1512,6 +1513,7 @@ export interface ClinicSnapshot {
   syncStatus: SyncStatus;
   syncError: string | null;
   syncErrorStatus?: number | null;
+  syncErrorCode?: string | null;
   lastSyncTime: string | null;
   clinicConfig?: {
     name?: string;
@@ -1538,6 +1540,7 @@ let cachedSnapshot: ClinicSnapshot = {
   syncStatus: syncStatusState,
   syncError: syncErrorState,
   syncErrorStatus: syncErrorStatusState,
+  syncErrorCode: syncErrorCodeState,
   lastSyncTime: lastSyncTimeState,
 };
 
@@ -1603,6 +1606,7 @@ const emitChange = () => {
     syncStatus: syncStatusState,
     syncError: syncErrorState,
     syncErrorStatus: syncErrorStatusState,
+    syncErrorCode: syncErrorCodeState,
     lastSyncTime: lastSyncTimeState,
   };
   persistData();
@@ -1692,6 +1696,7 @@ export const initClinicSession = (clinicId?: string) => {
   syncStatusState = isAuth ? 'IDLE' : 'SYNCHRONIZED';
   syncErrorState = null;
   syncErrorStatusState = null;
+  syncErrorCodeState = null;
   emitChange();
 };
 
@@ -1720,6 +1725,7 @@ export const clearClinicStore = () => {
   syncStatusState = 'IDLE';
   syncErrorState = null;
   syncErrorStatusState = null;
+  syncErrorCodeState = null;
   lastSyncTimeState = null;
   emitChange();
 };
@@ -2266,6 +2272,7 @@ export const syncWithBackend = async (options?: { force?: boolean }): Promise<vo
     syncStatusState = 'SYNCHRONIZED';
     syncErrorState = null;
     syncErrorStatusState = null;
+    syncErrorCodeState = null;
     emitChange();
     return;
   }
@@ -2275,6 +2282,7 @@ export const syncWithBackend = async (options?: { force?: boolean }): Promise<vo
     syncStatusState = 'IDLE';
     syncErrorState = null;
     syncErrorStatusState = null;
+    syncErrorCodeState = null;
     emitChange();
     return;
   }
@@ -2289,6 +2297,7 @@ export const syncWithBackend = async (options?: { force?: boolean }): Promise<vo
   syncStatusState = 'LOADING';
   syncErrorState = null;
   syncErrorStatusState = null;
+  syncErrorCodeState = null;
   emitChange();
 
   const user = getPermissionUser();
@@ -2495,6 +2504,7 @@ export const syncWithBackend = async (options?: { force?: boolean }): Promise<vo
     syncStatusState = 'SYNCHRONIZED';
     syncErrorState = null;
     syncErrorStatusState = null;
+    syncErrorCodeState = null;
     lastSyncTimeState = new Date().toISOString();
     emitChange();
   } catch (err: any) {
@@ -2511,6 +2521,7 @@ export const syncWithBackend = async (options?: { force?: boolean }): Promise<vo
       err?.message?.toLowerCase().includes('unauthorized');
 
     syncErrorStatusState = status;
+    syncErrorCodeState = typeof err?.code === 'string' ? err.code : null;
     if (isAuthError) {
       syncStatusState = 'AUTH_EXPIRED';
       syncErrorState = 'Authentication session expired. Please log in again.';
@@ -2541,6 +2552,7 @@ export const reportPersistenceFailure = (operation: string, error: any) => {
 export const dismissSyncError = (): void => {
   syncErrorState = null;
   syncErrorStatusState = null;
+  syncErrorCodeState = null;
   syncStatusState = lastSyncTimeState ? 'SYNCHRONIZED' : 'IDLE';
   emitChange();
 };
@@ -2549,11 +2561,12 @@ export const retrySync = async (): Promise<void> => {
   return syncWithBackend({ force: true });
 };
 
-export const getSyncStatus = (): { status: SyncStatus; error: string | null; errorStatus: number | null; lastSyncTime: string | null } => {
+export const getSyncStatus = (): { status: SyncStatus; error: string | null; errorStatus: number | null; errorCode: string | null; lastSyncTime: string | null } => {
   return {
     status: syncStatusState,
     error: syncErrorState,
     errorStatus: syncErrorStatusState,
+    errorCode: syncErrorCodeState,
     lastSyncTime: lastSyncTimeState,
   };
 };

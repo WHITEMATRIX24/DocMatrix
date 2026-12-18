@@ -66,6 +66,18 @@ export function isFeatureRestrictedForUser(featureId: string, user?: PermissionU
   return (MULTI_BRANCH_RESTRICTED_FEATURE_IDS as readonly string[]).includes(featureId)
 }
 
+/** The API's machine-readable reason for refusing a Branch Admin who has no branch. */
+export const BRANCH_ASSIGNMENT_REQUIRED = 'BRANCH_ASSIGNMENT_REQUIRED'
+
+/**
+ * True only when the API itself said the branch assignment is missing. A bare 403 is not
+ * enough: it also means a restricted action, a role limit or a suspended clinic.
+ */
+export function isBranchAssignmentRequiredError(error: unknown): boolean {
+  const e = error as { status?: unknown; code?: unknown } | null
+  return Boolean(e) && e!.status === 403 && e!.code === BRANCH_ASSIGNMENT_REQUIRED
+}
+
 export function isBranchAdminWithoutBranch(user?: PermissionUser | null): boolean {
   return user?.role === 'BRANCH_ADMIN' && !user?.branchId
 }

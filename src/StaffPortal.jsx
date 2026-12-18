@@ -2,7 +2,7 @@ import { browserSessionStorage } from '@/services/browserStorage';
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { useNavigate, useLocation, Outlet } from 'react-router-dom'
 import { FEATURE_REGISTRY, isFeatureAllowedForUser } from '@/features/registry'
-import { isBranchAdminWithoutBranch, isFeatureRestrictedForUser } from '@/services/permissions'
+import { BRANCH_ASSIGNMENT_REQUIRED, isFeatureRestrictedForUser } from '@/services/permissions'
 import { getActiveFeatureForPath, resolveFeatureRoute } from '@/features/navigationMatcher'
 import ClinicDashboard from '@/pages/dashboard/ClinicDashboard'
 import ThemeToggle from '@/components/ThemeToggle'
@@ -180,13 +180,12 @@ export default function StaffPortal({
   const [currentTime, setCurrentTime] = useState('11:20 AM')
 
   const isDemo = isDemoSession()
-  const { patients = [], appointments = [], syncStatus, syncError, syncErrorStatus } = useClinicData() || {}
+  const { patients = [], appointments = [], syncStatus, syncError, syncErrorStatus, syncErrorCode } = useClinicData() || {}
   const { items: inventoryItems = [] } = useAdaptiveInventory()
   const isUnassignedBranchAdmin403 =
     !isDemo &&
     currentUser?.role === 'BRANCH_ADMIN' &&
-    ((syncStatus === 'FAILED' && syncErrorStatus === 403) ||
-      (syncStatus === 'FAILED' && isBranchAdminWithoutBranch(currentUser)))
+    syncStatus === 'FAILED' && syncErrorStatus === 403 && syncErrorCode === BRANCH_ASSIGNMENT_REQUIRED
 
   const headerMatchedPatients = useMemo(() => {
     const list = Array.isArray(patients) ? patients : []

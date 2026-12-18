@@ -5,7 +5,7 @@ import { browserLocalStorage, browserSessionStorage } from '@/services/browserSt
  * Uses dynamic transport dispatch with automatic token refresh, concurrency protection, and CSRF defense.
  */
 
-import { getAuthSessionVersion, notifyAuthSessionChanged } from './authSession';
+import { getAuthSessionVersion, notifyAccessDenied, notifyAuthSessionChanged } from './authSession';
 
 const getBaseUrl = (): string => {
   const envUrl = (import.meta as any).env?.VITE_API_BASE_URL;
@@ -218,8 +218,10 @@ class ApiClient {
 
     if (!response.ok) {
       let errorMsg = `API request failed with status ${response.status}`;
+      let errorCode: string | undefined;
       try {
         const errorData = await response.json();
+        if (typeof errorData?.code === 'string') errorCode = errorData.code;
         if (errorData?.message) {
           errorMsg = Array.isArray(errorData.message)
             ? errorData.message.join(', ')
@@ -231,6 +233,9 @@ class ApiClient {
       const err: any = new Error(errorMsg);
       err.status = response.status;
       err.response = { status: response.status };
+      // Stable machine-readable reason from the API (for example BRANCH_ASSIGNMENT_REQUIRED).
+      if (errorCode) err.code = errorCode;
+      if (response.status === 403 && !endpoint.includes('/auth/')) notifyAccessDenied();
       throw err;
     }
 

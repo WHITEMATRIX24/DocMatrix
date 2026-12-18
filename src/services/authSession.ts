@@ -1,5 +1,6 @@
 export const AUTH_SESSION_CHANGED = 'docmatrix:auth-session-changed'
 export const AUTH_SESSION_REFRESHED = 'docmatrix:auth-session-refreshed'
+export const ACCESS_DENIED = 'docmatrix:access-denied'
 
 let sessionVersion = 0
 let initialRestorePending = false
@@ -40,6 +41,11 @@ export function getSafeNextPath(rawNext: string | null | undefined): string {
 export function notifyAuthSessionChanged() {
   sessionVersion++
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(AUTH_SESSION_CHANGED))
+}
+
+/** A signed-in request was refused (403); the app re-reads the profile in case the role or branch changed. */
+export function notifyAccessDenied() {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(ACCESS_DENIED))
 }
 
 export function notifyAuthSessionRefreshed() {

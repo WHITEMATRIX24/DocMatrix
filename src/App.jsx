@@ -19,6 +19,7 @@ import { findDemoUserById, DEMO_USERS } from './mocks/auth'
 import { getCurrentUser, restoreSession, logout as authLogout, clearAllClinicStores, initAllClinicStores } from './services/authService'
 import { syncWithBackend, clearClinicStore, initClinicSession, isAuthenticatedClinic } from './services/clinicStore'
 import {
+  ACCESS_DENIED,
   AUTH_SESSION_CHANGED,
   getSafeNextPath,
   isInitialSessionRestorePending,
@@ -673,6 +674,14 @@ export default function App() {
       }
     }
     const onFocus = () => checkSession(false)
+    // A refused request may mean the role or branch changed (for example a second branch was
+    // opened, so Branch Admin restrictions now apply). Re-read the profile at once, at most every 5 s.
+    let lastDeniedCheck = 0
+    const onAccessDenied = () => {
+      if (Date.now() - lastDeniedCheck < 5000) return
+      lastDeniedCheck = Date.now()
+      void checkSession(false)
+    }
     const stopRestoreWatch = isInitialSessionRestorePending()
       ? onInitialSessionRestoreSettled(() => {
           updateFromSession()
@@ -685,12 +694,14 @@ export default function App() {
         })()
     window.addEventListener(AUTH_SESSION_CHANGED, updateFromSession)
     window.addEventListener('focus', onFocus)
+    window.addEventListener(ACCESS_DENIED, onAccessDenied)
     const interval = window.setInterval(() => checkSession(false), 60000)
     checkSession(!currentUser)
     return () => {
       stopRestoreWatch()
       window.removeEventListener(AUTH_SESSION_CHANGED, updateFromSession)
       window.removeEventListener('focus', onFocus)
+      window.removeEventListener(ACCESS_DENIED, onAccessDenied)
       window.clearInterval(interval)
     }
   }, [])
