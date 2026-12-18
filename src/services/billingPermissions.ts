@@ -10,6 +10,7 @@
  * - Backend authorization remains the authoritative security boundary.
  */
 import { getCurrentUser } from './authService';
+import type { PermissionUser } from './permissions';
 
 export const BILLING_ADMIN_ROLES = [
   'ORGANIZATION_ADMIN',
@@ -41,8 +42,9 @@ export function canCancelInvoice(role?: string | null): boolean {
   return canVoidInvoice(role);
 }
 
-export function canManageTariffs(role?: string | null): boolean {
+export function canManageTariffs(role?: string | null, user?: PermissionUser | null): boolean {
   if (!role) return false;
+  if (role === 'BRANCH_ADMIN' && user?.multiBranch === true) return false;
   return (BILLING_ADMIN_ROLES as readonly string[]).includes(role);
 }
 
@@ -69,11 +71,18 @@ export function canCreateInvoices(role?: string | null): boolean {
 /**
  * Returns billing capabilities for the currently authenticated staff member.
  */
-export function getBillingPermissions(role?: string | null) {
-  const effectiveRole = role !== undefined ? role : getCurrentUser()?.role;
+export function getBillingPermissions(role?: string | null, user?: PermissionUser | null) {
+  const current = getCurrentUser() as PermissionUser | null;
+  const effectiveRole = role !== undefined ? role : current?.role;
+  const effectiveUser =
+    user !== undefined
+      ? user
+      : role === undefined || role === current?.role
+        ? current
+        : { role: effectiveRole ?? undefined };
   return {
     canVoid: canVoidInvoice(effectiveRole),
-    canManageTariffs: canManageTariffs(effectiveRole),
+    canManageTariffs: canManageTariffs(effectiveRole, effectiveUser),
     canRefund: canIssueRefunds(effectiveRole),
     canManageExpenses: canManageExpenses(effectiveRole),
     canCollectPayment: canCollectPayments(effectiveRole),

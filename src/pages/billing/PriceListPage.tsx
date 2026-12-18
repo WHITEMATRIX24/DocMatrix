@@ -3,6 +3,7 @@ import { Pencil, Plus, Search, X } from 'lucide-react'
 import { effectivePrice, gstRateFor, saveService, toggleServiceActive, useBillingData, type GstClass, type ServicePrice } from '@/services/billingStore'
 import { getCurrentUser } from '@/services/authService'
 import { canManageTariffs } from '@/services/billingPermissions'
+import { getPermissionUser, isMultiBranchRestrictedBranchAdmin, type PermissionUser } from '@/services/permissions'
 import { inr } from './BillingShared'
 
 type Draft = { id?: string; name: string; category: string; price: string; offerPrice: string; gstClass: GstClass; active: boolean }
@@ -29,8 +30,10 @@ export const PriceListPage: React.FC = () => {
   const [togglingId, setTogglingId] = useState<string | null>(null)
   const categories = useMemo(() => [...new Set(services.map((s) => s.category))].sort(), [services])
 
-  const currentUser = getCurrentUser()
-  const canManage = canManageTariffs(currentUser?.role)
+  const currentUser = getCurrentUser() as PermissionUser | null
+  const effectiveUser = currentUser || getPermissionUser()
+  const canManage = canManageTariffs(effectiveUser?.role, effectiveUser)
+  const isMultiBranchReadOnly = isMultiBranchRestrictedBranchAdmin(effectiveUser)
 
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -84,6 +87,12 @@ export const PriceListPage: React.FC = () => {
 
   return (
     <div className="bill-page" data-testid="feature-page-bill.price-list">
+      {isMultiBranchReadOnly && (
+        <div role="status" className="bill-card" style={{ padding: '10px 14px', fontSize: '13px', color: 'var(--text-muted, #475569)' }}>
+          Tariff and service-price changes are restricted to Organization Administrators in multi-branch clinics. You can still view clinic prices for billing.
+        </div>
+      )}
+
       <div className="bill-toolbar">
         <label className="bill-search">
           <Search size={15} />

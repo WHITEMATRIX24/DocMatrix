@@ -1,4 +1,10 @@
-import { OPERATION_ROLES, type ClinicOperation } from '@/services/permissions'
+import {
+  OPERATION_ROLES,
+  getPermissionUser,
+  isFeatureRestrictedForUser,
+  type ClinicOperation,
+  type PermissionUser,
+} from '@/services/permissions'
 import { StaffRole } from '@/mocks/auth'
 
 export type FeaturePhase = 'launch' | 'v2' | 'later'
@@ -1083,14 +1089,44 @@ export function getRoadmapFeatures(): FeatureEntry[] {
   return FEATURE_REGISTRY.filter((f) => f.phase === 'v2' || f.phase === 'later')
 }
 
-export function getNavFeaturesByArea(role?: StaffRole): Record<string, FeatureEntry[]> {
+export function isFeatureAllowedForUser(
+  feature: Pick<FeatureEntry, 'id' | 'roles'>,
+  userOrRole?: PermissionUser | StaffRole | null,
+): boolean {
+  if (!userOrRole) {
+    return !feature.roles
+  }
+  if (typeof userOrRole === 'string') {
+    return !feature.roles || feature.roles.includes(userOrRole)
+  }
+  if (feature.roles && userOrRole.role && !feature.roles.includes(userOrRole.role as StaffRole)) {
+    return false
+  }
+  if (isFeatureRestrictedForUser(feature.id, userOrRole)) {
+    return false
+  }
+  return true
+}
+
+export function getNavFeaturesByArea(
+  role?: StaffRole,
+  user?: PermissionUser | null,
+): Record<string, FeatureEntry[]> {
+  const stored = getPermissionUser()
+  const effectiveUser: PermissionUser | StaffRole | null | undefined =
+    user !== undefined
+      ? user
+      : role && stored?.role === role
+        ? stored
+        : role
+
   const result: Record<string, FeatureEntry[]> = {}
 
   for (const item of FEATURE_REGISTRY) {
     if (!item.inNav) continue
 
-    // Role filtering for sidebar navigation
-    if (item.roles && role && !item.roles.includes(role)) {
+    // Role and multi-branch filtering for sidebar navigation
+    if (effectiveUser && !isFeatureAllowedForUser(item, effectiveUser)) {
       continue
     }
 

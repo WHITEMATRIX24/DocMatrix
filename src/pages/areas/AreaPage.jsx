@@ -2,7 +2,7 @@ import { browserSessionStorage } from '@/services/browserStorage';
 import { getCurrentUser } from '@/services/authService'
 import React, { useState, useMemo } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { FEATURE_REGISTRY, getRoadmapFeatures } from '@/features/registry'
+import { FEATURE_REGISTRY, getRoadmapFeatures, isFeatureAllowedForUser } from '@/features/registry'
 import { DemoBanner } from '@/components/DemoBanner'
 import { findDemoUserById } from '@/mocks/auth'
 import {
@@ -98,7 +98,7 @@ export function AreaPage({ areaKey }) {
   // Features belonging to this area
   const allFeatures = isRoadmap
     ? getRoadmapFeatures()
-    : FEATURE_REGISTRY.filter((f) => f.area.toLowerCase() === areaKey.toLowerCase() && f.phase === 'launch' && f.inNav && f.id !== 'inv.alerts' && (!f.roles || f.roles.includes(userRole)))
+    : FEATURE_REGISTRY.filter((f) => f.area.toLowerCase() === areaKey.toLowerCase() && f.phase === 'launch' && f.inNav && f.id !== 'inv.alerts' && isFeatureAllowedForUser(f, currentUser || userRole))
 
   // Filtered by search query if any
   const filteredFeatures = useMemo(() => {

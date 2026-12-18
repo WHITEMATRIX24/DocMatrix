@@ -5,6 +5,7 @@ import {
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { apiClient } from '@/services/apiClient'
+import { getPermissionUser, isMultiBranchRestrictedBranchAdmin } from '@/services/permissions'
 
 // Master Prescription Medicines (Formulary)
 interface MasterMedicine {
@@ -130,6 +131,7 @@ export const ClinicalConfigPage: React.FC = () => {
   const [saving, setSaving] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState(false)
   const [saveError, setSaveError] = useState('')
+  const canEditClinicalConfig = !isMultiBranchRestrictedBranchAdmin(getPermissionUser())
 
   // Load configuration from backend on mount
   useEffect(() => {
@@ -155,6 +157,10 @@ export const ClinicalConfigPage: React.FC = () => {
   }, [])
 
   const saveConfiguration = async (newMeds = medicines, newProcs = procedures, newDiags = diagnoses, newTpls = templates) => {
+    if (!canEditClinicalConfig) {
+      setSaveError('Clinical configuration changes are restricted to Organization Administrators in multi-branch clinics.')
+      return
+    }
     try {
       setSaving(true)
       setSaveError('')
@@ -186,6 +192,7 @@ export const ClinicalConfigPage: React.FC = () => {
   const [newTpl, setNewTpl] = useState({ title: '', complaint: '', findings: '', plan: '' })
 
   const handleResetDefaults = () => {
+    if (!canEditClinicalConfig) return
     if (window.confirm('Reset this list to default standard items?')) {
       if (activeTab === 'medicines') {
         setMedicines(DEFAULT_MEDICINES)
@@ -207,6 +214,7 @@ export const ClinicalConfigPage: React.FC = () => {
   }
 
   const handleDeleteItem = (id: string) => {
+    if (!canEditClinicalConfig) return
     if (activeTab === 'medicines') {
       const updated = medicines.filter(m => m.id !== id)
       setMedicines(updated)
@@ -278,34 +286,36 @@ export const ClinicalConfigPage: React.FC = () => {
             Maintain reusable chairside master picklists for prescriptions, procedure codes, diagnosis classifications, and clinical documentation.
           </p>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          {saveSuccess && (
-            <span style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '13px', color: 'var(--tone-green, #16a34a)', fontWeight: 600 }}>
-              <CheckCircle2 size={16} /> Saved
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={() => saveConfiguration()}
-            disabled={saving}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              padding: '8px 16px',
-              background: 'var(--teal-primary, #008891)',
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: '6px',
-              fontWeight: 600,
-              fontSize: '13px',
-              cursor: saving ? 'wait' : 'pointer'
-            }}
-          >
-            <RefreshCw size={14} />
-            <span>{saving ? 'Saving...' : 'Save Configuration'}</span>
-          </button>
-        </div>
+        {canEditClinicalConfig && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            {saveSuccess && (
+              <span style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '13px', color: 'var(--tone-green, #16a34a)', fontWeight: 600 }}>
+                <CheckCircle2 size={16} /> Saved
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => saveConfiguration()}
+              disabled={saving}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '6px',
+                padding: '8px 16px',
+                background: 'var(--teal-primary, #008891)',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '6px',
+                fontWeight: 600,
+                fontSize: '13px',
+                cursor: saving ? 'wait' : 'pointer'
+              }}
+            >
+              <RefreshCw size={14} />
+              <span>{saving ? 'Saving...' : 'Save Configuration'}</span>
+            </button>
+          </div>
+        )}
       </header>
 
       {/* Advisory Notice */}
@@ -471,45 +481,47 @@ export const ClinicalConfigPage: React.FC = () => {
             />
           </div>
 
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button
-              type="button"
-              onClick={handleResetDefaults}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '7px 12px',
-                borderRadius: '6px',
-                fontSize: '12.5px',
-                background: 'var(--surface-sunken, #f8fafc)',
-                border: '1px solid var(--line-strong, #cbd5e1)',
-                color: 'var(--text-strong, #475569)',
-                cursor: 'pointer'
-              }}
-            >
-              <RefreshCw size={13} /> Reset Defaults
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAddModal(true)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '7px 14px',
-                borderRadius: '6px',
-                fontSize: '13px',
-                fontWeight: 600,
-                background: 'var(--teal-primary, #008891)',
-                color: '#fff',
-                border: 'none',
-                cursor: 'pointer'
-              }}
-            >
-              <Plus size={15} /> Add Custom {activeTab === 'medicines' ? 'Medicine' : activeTab === 'procedures' ? 'Procedure' : activeTab === 'diagnoses' ? 'Diagnosis' : 'Template'}
-            </button>
-          </div>
+          {canEditClinicalConfig && (
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="button"
+                onClick={handleResetDefaults}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '7px 12px',
+                  borderRadius: '6px',
+                  fontSize: '12.5px',
+                  background: 'var(--surface-sunken, #f8fafc)',
+                  border: '1px solid var(--line-strong, #cbd5e1)',
+                  color: 'var(--text-strong, #475569)',
+                  cursor: 'pointer'
+                }}
+              >
+                <RefreshCw size={13} /> Reset Defaults
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(true)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '7px 14px',
+                  borderRadius: '6px',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  background: 'var(--teal-primary, #008891)',
+                  color: '#fff',
+                  border: 'none',
+                  cursor: 'pointer'
+                }}
+              >
+                <Plus size={15} /> Add Custom {activeTab === 'medicines' ? 'Medicine' : activeTab === 'procedures' ? 'Procedure' : activeTab === 'diagnoses' ? 'Diagnosis' : 'Template'}
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -539,7 +551,7 @@ export const ClinicalConfigPage: React.FC = () => {
                   <td style={{ padding: '12px 14px', color: 'var(--text-strong, #0f172a)' }}>{m.frequency} × {m.duration}</td>
                   <td style={{ padding: '12px 14px', color: 'var(--text-muted, #64748b)' }}>{m.instructions}</td>
                   <td style={{ padding: '12px 14px', textAlign: 'right' }}>
-                    {m.isCustom ? (
+                    {m.isCustom && canEditClinicalConfig ? (
                       <button
                         type="button"
                         onClick={() => handleDeleteItem(m.id)}
@@ -548,7 +560,7 @@ export const ClinicalConfigPage: React.FC = () => {
                         <Trash2 size={14} />
                       </button>
                     ) : (
-                      <span style={{ fontSize: '11px', color: 'var(--text-muted, #94a3b8)' }}>Standard</span>
+                      <span style={{ fontSize: '11px', color: 'var(--text-muted, #94a3b8)' }}>{m.isCustom ? 'Custom' : 'Standard'}</span>
                     )}
                   </td>
                 </tr>
@@ -584,7 +596,7 @@ export const ClinicalConfigPage: React.FC = () => {
                   <td style={{ padding: '12px 14px', color: 'var(--text, #475569)' }}>{p.estMinutes} mins</td>
                   <td style={{ padding: '12px 14px', fontWeight: 600, color: 'var(--tone-green, #065f46)' }}>{p.fee}</td>
                   <td style={{ padding: '12px 14px', textAlign: 'right' }}>
-                    {p.isCustom ? (
+                    {p.isCustom && canEditClinicalConfig ? (
                       <button
                         type="button"
                         onClick={() => handleDeleteItem(p.id)}
@@ -593,7 +605,7 @@ export const ClinicalConfigPage: React.FC = () => {
                         <Trash2 size={14} />
                       </button>
                     ) : (
-                      <span style={{ fontSize: '11px', color: 'var(--text-muted, #94a3b8)' }}>Standard</span>
+                      <span style={{ fontSize: '11px', color: 'var(--text-muted, #94a3b8)' }}>{p.isCustom ? 'Custom' : 'Standard'}</span>
                     )}
                   </td>
                 </tr>
@@ -639,7 +651,7 @@ export const ClinicalConfigPage: React.FC = () => {
                     </span>
                   </td>
                   <td style={{ padding: '12px 14px', textAlign: 'right' }}>
-                    {d.isCustom ? (
+                    {d.isCustom && canEditClinicalConfig ? (
                       <button
                         type="button"
                         onClick={() => handleDeleteItem(d.id)}
@@ -648,7 +660,7 @@ export const ClinicalConfigPage: React.FC = () => {
                         <Trash2 size={14} />
                       </button>
                     ) : (
-                      <span style={{ fontSize: '11px', color: 'var(--text-muted, #94a3b8)' }}>Standard</span>
+                      <span style={{ fontSize: '11px', color: 'var(--text-muted, #94a3b8)' }}>{d.isCustom ? 'Custom' : 'Standard'}</span>
                     )}
                   </td>
                 </tr>
@@ -667,7 +679,7 @@ export const ClinicalConfigPage: React.FC = () => {
                 <h3 style={{ fontSize: '15px', fontWeight: 700, margin: 0, color: 'var(--text-strong, #0f172a)' }}>
                   {t.title}
                 </h3>
-                {t.isCustom && (
+                {t.isCustom && canEditClinicalConfig && (
                   <button
                     type="button"
                     onClick={() => handleDeleteItem(t.id)}
@@ -719,7 +731,9 @@ export const ClinicalConfigPage: React.FC = () => {
                 <strong style={{ fontSize: '13px', display: 'block', color: 'var(--text-strong)' }}>Letterhead &amp; Clinic Identity</strong>
                 <small style={{ color: 'var(--text-muted, #64748b)' }}>Prescription printouts and treatment estimates use the official clinic letterhead configured in Clinic Profile.</small>
               </div>
-              <Link to="/settings/clinic" style={{ fontSize: '12px', color: 'var(--teal-primary, #008891)', fontWeight: 600 }}>Configure →</Link>
+              {canEditClinicalConfig && (
+                <Link to="/settings/clinic" style={{ fontSize: '12px', color: 'var(--teal-primary, #008891)', fontWeight: 600 }}>Configure →</Link>
+              )}
             </div>
           </div>
         </article>

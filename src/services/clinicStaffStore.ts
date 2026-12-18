@@ -8,6 +8,8 @@ export interface ClinicStaffDoctor {
   name: string
   role?: string
   email?: string
+  branchId?: string | null
+  branch?: { id: string; name: string } | null
 }
 
 export function getStaffClinicId(): string | null {
@@ -56,7 +58,9 @@ export function getStoredStaff(): ClinicStaffDoctor[] {
             id: String(p.id || 'doc-' + Math.random().toString(36).slice(2)),
             name: String(p.fullName || p.name || 'Practitioner').trim(),
             role: 'DOCTOR',
-            email: p.email || ''
+            email: p.email || '',
+            branchId: p.branchId ?? p.branch?.id ?? null,
+            branch: p.branch || null,
           })
         })
       }
@@ -79,7 +83,9 @@ export function getStoredStaff(): ClinicStaffDoctor[] {
             id: String(authUser.id || 'admin-owner'),
             name: String(authUser.fullName).trim(),
             role: 'DOCTOR',
-            email: authUser.email || ''
+            email: authUser.email || '',
+            branchId: authUser.branchId ?? null,
+            branch: authUser.branch || null,
           })
         }
       }
@@ -121,7 +127,20 @@ export function useClinicStaff() {
   return { doctors }
 }
 
-export function cacheClinicStaff(staff: unknown[], clinicId = getStaffClinicId()): void {
+export interface CacheClinicStaffOptions {
+  isBranchFiltered?: boolean
+}
+
+/**
+ * Persist clinic-wide staff/practitioner list into the shared clinic cache.
+ * Branch-filtered `/staff` responses must never overwrite the clinic-wide list.
+ */
+export function cacheClinicStaff(
+  staff: unknown[],
+  clinicId = getStaffClinicId(),
+  options?: CacheClinicStaffOptions,
+): void {
+  if (options?.isBranchFiltered) return
   if (clinicId !== getStaffClinicId()) return
   try { browserLocalStorage.setItem(getStaffStorageKey(clinicId || undefined), JSON.stringify(staff)) } catch {}
   notifyStaffUpdated()
@@ -142,7 +161,9 @@ export async function fetchAndSyncClinicStaff(): Promise<ClinicStaffDoctor[]> {
           id: String(s.id),
           name: String(s.fullName || s.name || 'Practitioner').trim(),
           role: s.role || 'DOCTOR',
-          email: s.email || ''
+          email: s.email || '',
+          branchId: s.branchId ?? s.branch?.id ?? null,
+          branch: s.branch || null,
         }))
       staffCache = mapped
       notify()

@@ -1,25 +1,32 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import {
-  Users, UserPlus, Search, Filter, Shield, MoreVertical,
+  Users, UserPlus, Search, Shield,
   CheckCircle2, AlertCircle, Edit2, Trash2, Power, X, RefreshCw,
-  User, Mail, Lock, Phone, Eye, EyeOff, Key, Check, Info
+  User, Mail, Lock, Phone, Eye, EyeOff, Key, Check, Info, Building2
 } from 'lucide-react'
-import { apiClient } from '@/services/apiClient'
-import type { StaffRole } from '@/mocks/auth'
-import { cacheClinicStaff, getStaffClinicId } from '@/services/clinicStaffStore'
+import { AUTH_SESSION_CHANGED } from '@/services/authSession'
+import { getPermissionUser, isBranchAdminWithoutBranch, type PermissionUser } from '@/services/permissions'
+import { cacheClinicStaff, fetchAndSyncClinicStaff, getStaffClinicId } from '@/services/clinicStaffStore'
+import {
+  buildBranchUpdatePayload,
+  createClinicBranch,
+  createClinicStaffMember,
+  deleteClinicStaffMember,
+  getAssignableStaffRoles,
+  getClinicBranches,
+  getClinicStaff,
+  getHttpErrorStatus,
+  updateClinicBranch,
+  updateClinicStaffMember,
+  type AssignableRole,
+  type BranchStaffFilter,
+  type ClinicBranch,
+  type StaffMemberItem,
+} from '@/services/branchStaffApi'
+import { BranchManagementSection } from '@/components/settings/BranchManagementSection'
+import { BranchFormModal, type BranchFormValues } from '@/components/settings/BranchFormModal'
 
-interface StaffMember {
-  id: string
-  fullName: string
-  email: string
-  phone?: string
-  role: StaffRole
-  isActive: boolean
-  isPrimaryContact?: boolean
-  createdAt?: string
-}
-
-interface AssignableRole { value: StaffRole; label: string }
+type StaffMember = StaffMemberItem
 
 const ROLE_DESCRIPTIONS: Record<string, { title: string; desc: string }> = {
   ORGANIZATION_ADMIN: {
@@ -65,7 +72,12 @@ const ROLE_DESCRIPTIONS: Record<string, { title: string; desc: string }> = {
 }
 
 export const StaffManagementPage: React.FC = () => {
+  const [currentUser, setCurrentUser] = useState<PermissionUser | null>(() => getPermissionUser())
   const [staff, setStaff] = useState<StaffMember[]>([])
+  const [branches, setBranches] = useState<ClinicBranch[]>([])
+  const [selectedBranch, setSelectedBranch] = useState<BranchStaffFilter>('ALL')
+  const [branchAccessDenied, setBranchAccessDenied] = useState(false)
+  const [branchAccessMessage, setBranchAccessMessage] = useState<string | null>(null)
   const [assignableRoles, setAssignableRoles] = useState<AssignableRole[]>([])
   const [loading, setLoading] = useState(true)
   const [searchQuery, setSearchQuery] = useState('')
@@ -73,6 +85,13 @@ export const StaffManagementPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL')
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null)
+  const staffFetchSeqRef = useRef(0)
+
+  // Branch Modal State
+  const [showBranchModal, setShowBranchModal] = useState(false)
+  const [editingBranch, setEditingBranch] = useState<ClinicBranch | null>(null)
+  const [branchSubmitting, setBranchSubmitting] = useState(false)
+  const [branchModalError, setBranchModalError] = useState<string | null>(null)
 
   // Add Staff Modal State
   const [showAddModal, setShowAddModal] = useState(false)
@@ -82,7 +101,8 @@ export const StaffManagementPage: React.FC = () => {
     email: '',
     phone: '',
     role: 'DOCTOR' as StaffMember['role'],
-    password: ''
+    password: '',
+    branchId: '',
   })
   const [submitting, setSubmitting] = useState(false)
 
@@ -91,41 +111,152 @@ export const StaffManagementPage: React.FC = () => {
   const [editFormData, setEditFormData] = useState({
     fullName: '',
     phone: '',
-    role: 'DOCTOR' as StaffMember['role']
+    role: 'DOCTOR' as StaffMember['role'],
+    branchId: '',
   })
 
-  // Fetch staff list
-  const fetchStaff = async () => {
+  useEffect(() => {
+    const handleSessionChange = () => {
+      setCurrentUser(getPermissionUser())
+    }
+    window.addEventListener(AUTH_SESSION_CHANGED, handleSessionChange)
+    return () => window.removeEventListener(AUTH_SESSION_CHANGED, handleSessionChange)
+  }, [])
+
+  const isBranchAdmin = currentUser?.role === 'BRANCH_ADMIN'
+  const isOrgAdmin = !isBranchAdmin && (!currentUser?.role || currentUser.role === 'ORGANIZATION_ADMIN')
+  const activeBranches = useMemo(() => branches.filter((b) => b.isActive), [branches])
+  const primaryActiveBranch = useMemo(
+    () => activeBranches.find((b) => b.isPrimary) || activeBranches[0] || null,
+    [activeBranches],
+  )
+  const ownBranch = useMemo(() => {
+    if (!isBranchAdmin) return null
+    if (currentUser?.branchId) {
+      return branches.find((b) => b.id === currentUser.branchId) || branches[0] || null
+    }
+    return branches[0] || null
+  }, [isBranchAdmin, currentUser?.branchId, branches])
+
+  // Fetch staff list and branches while guarding the clinic-wide practitioner cache (H1)
+  const fetchStaff = useCallback(async (branchOverride?: BranchStaffFilter) => {
+    const fetchSeq = ++staffFetchSeqRef.current
     const clinicId = getStaffClinicId()
+    const userSnapshot = getPermissionUser()
+    const branchAdminSession = userSnapshot?.role === 'BRANCH_ADMIN'
+    const effectiveBranchFilter: BranchStaffFilter = branchAdminSession
+      ? 'ALL'
+      : (branchOverride ?? selectedBranch)
+
     try {
       setLoading(true)
-      const [res, roles] = await Promise.all([
-        apiClient.get<StaffMember[]>('/clinics/my-clinic/staff'),
-        apiClient.get<AssignableRole[]>('/clinics/my-clinic/staff/roles')
+      setBranchAccessDenied(false)
+      setBranchAccessMessage(null)
+
+      const [branchesRes, staffRes, rolesRes] = await Promise.allSettled([
+        getClinicBranches(),
+        getClinicStaff(effectiveBranchFilter),
+        getAssignableStaffRoles(),
       ])
-      if (clinicId !== getStaffClinicId()) return
-      setAssignableRoles(Array.isArray(roles) ? roles : [])
-      if (Array.isArray(res)) {
-        setStaff(res)
-        cacheClinicStaff(res, clinicId)
+
+      if (fetchSeq !== staffFetchSeqRef.current || clinicId !== getStaffClinicId()) return
+
+      const deniedResult = [branchesRes, staffRes, rolesRes].find(
+        (res) => res.status === 'rejected' && getHttpErrorStatus(res.reason) === 403,
+      )
+      if (branchAdminSession && deniedResult && deniedResult.status === 'rejected') {
+        const msg =
+          (deniedResult.reason as { message?: string })?.message ||
+          'Branch assignment required: your Branch Administrator account is not assigned to a branch (403 Forbidden). Ask an Organization Administrator to assign your branch.'
+        setBranches([])
+        setStaff([])
+        setAssignableRoles([])
+        setBranchAccessDenied(true)
+        setBranchAccessMessage(msg)
+        setFeedback({ type: 'error', message: msg })
+        return
+      }
+
+      if (staffRes.status === 'rejected') throw staffRes.reason
+      if (rolesRes.status === 'rejected') throw rolesRes.reason
+
+      const loadedBranches = branchesRes.status === 'fulfilled' ? branchesRes.value : []
+      if (
+        branchAdminSession &&
+        isBranchAdminWithoutBranch(userSnapshot) &&
+        loadedBranches.length === 0 &&
+        branchesRes.status === 'rejected'
+      ) {
+        const msg =
+          'Branch assignment required: no clinic branch is assigned to your Branch Administrator account.'
+        setBranches([])
+        setStaff([])
+        setAssignableRoles([])
+        setBranchAccessDenied(true)
+        setBranchAccessMessage(msg)
+        setFeedback({ type: 'error', message: msg })
+        return
+      }
+
+      setBranches(loadedBranches)
+      setAssignableRoles(Array.isArray(rolesRes.value) ? rolesRes.value : [])
+
+      if (Array.isArray(staffRes.value)) {
+        setStaff(staffRes.value)
+        // H1: Never overwrite clinic-wide practitioner cache with branch-filtered or Branch Admin results.
+        const isBranchFiltered = branchAdminSession || effectiveBranchFilter !== 'ALL'
+        if (!isBranchFiltered) {
+          cacheClinicStaff(staffRes.value, clinicId)
+        }
       }
     } catch (err: any) {
+      if (fetchSeq !== staffFetchSeqRef.current || clinicId !== getStaffClinicId()) return
       setStaff([])
       setAssignableRoles([])
       setFeedback({ type: 'error', message: err?.message || 'Could not load staff management. Please retry.' })
     } finally {
-      setLoading(false)
+      if (fetchSeq === staffFetchSeqRef.current) {
+        setLoading(false)
+      }
     }
-  }
+  }, [selectedBranch])
 
   useEffect(() => {
-    fetchStaff()
-  }, [])
+    void fetchStaff()
+  }, [fetchStaff])
+
+  const defaultBranchIdForRole = useCallback(
+    (role: StaffMember['role']): string => {
+      if (role === 'ORGANIZATION_ADMIN') return ''
+      if (isBranchAdmin) {
+        return ownBranch?.id || currentUser?.branchId || ''
+      }
+      if (selectedBranch !== 'ALL' && selectedBranch !== 'unassigned') {
+        const selectedActive = activeBranches.find((b) => b.id === selectedBranch)
+        if (selectedActive) return selectedActive.id
+      }
+      return primaryActiveBranch?.id || ''
+    },
+    [isBranchAdmin, ownBranch?.id, currentUser?.branchId, selectedBranch, activeBranches, primaryActiveBranch],
+  )
+
+  const openAddModal = () => {
+    setFeedback(null)
+    setFormData({
+      fullName: '',
+      email: '',
+      phone: '',
+      role: 'DOCTOR',
+      password: '',
+      branchId: defaultBranchIdForRole('DOCTOR'),
+    })
+    setShowAddModal(true)
+  }
 
   const closeAddModal = () => {
     setShowAddModal(false)
     setShowPassword(false)
-    setFormData({ fullName: '', email: '', phone: '', role: 'DOCTOR', password: '' })
+    setFormData({ fullName: '', email: '', phone: '', role: 'DOCTOR', password: '', branchId: '' })
   }
 
   const generatePassword = () => {
@@ -140,17 +271,32 @@ export const StaffManagementPage: React.FC = () => {
   const canManageMember = (member: StaffMember) => assignableRoles.some(r => r.value === member.role)
   const roleFilters = [...new Set(staff.map(s => s.role).concat(assignableRoles.map(r => r.value)))]
 
+  const syncPractitionerDirectoryAfterMutation = async () => {
+    if (isBranchAdmin || selectedBranch !== 'ALL') {
+      await fetchAndSyncClinicStaff()
+    }
+  }
+
   const handleAddStaff = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (submitting || !assignableRoles.some(r => r.value === formData.role)) return
+    if (submitting || branchAccessDenied || !assignableRoles.some(r => r.value === formData.role)) return
     setSubmitting(true)
     setFeedback(null)
 
     try {
-      const res = await apiClient.post<StaffMember>('/clinics/my-clinic/staff', formData)
+      await createClinicStaffMember({
+        fullName: formData.fullName,
+        email: formData.email,
+        phone: formData.phone,
+        role: formData.role,
+        password: formData.password,
+        branchId: formData.role === 'ORGANIZATION_ADMIN' ? undefined : (formData.branchId || undefined),
+      })
+      const addedName = formData.fullName
       closeAddModal()
-      setFeedback({ type: 'success', message: `Staff member "${formData.fullName}" added successfully.` })
+      setFeedback({ type: 'success', message: `Staff member "${addedName}" added successfully.` })
       await fetchStaff()
+      await syncPractitionerDirectoryAfterMutation()
     } catch (err: any) {
       setFeedback({
         type: 'error',
@@ -166,21 +312,36 @@ export const StaffManagementPage: React.FC = () => {
     setEditFormData({
       fullName: member.fullName,
       phone: member.phone || '',
-      role: member.role
+      role: member.role,
+      branchId: member.role === 'ORGANIZATION_ADMIN' ? '' : (member.branchId || member.branch?.id || ''),
     })
   }
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!editingStaff || submitting || !canManageMember(editingStaff)) return
+    if (!editingStaff || submitting || branchAccessDenied || !canManageMember(editingStaff)) return
     setSubmitting(true)
     setFeedback(null)
 
     try {
-      await apiClient.patch(`/clinics/my-clinic/staff/${editingStaff.id}`, editFormData)
+      const originalBranchId = editingStaff.branchId || editingStaff.branch?.id || ''
+      const shouldSendBranchTransfer =
+        isOrgAdmin &&
+        !editingStaff.isPrimaryContact &&
+        editFormData.role !== 'ORGANIZATION_ADMIN' &&
+        Boolean(editFormData.branchId) &&
+        editFormData.branchId !== originalBranchId
+
+      await updateClinicStaffMember(editingStaff.id, {
+        fullName: editFormData.fullName,
+        phone: editFormData.phone,
+        role: editFormData.role,
+        ...(shouldSendBranchTransfer ? { branchId: editFormData.branchId } : {}),
+      })
       setEditingStaff(null)
       setFeedback({ type: 'success', message: 'Staff member details updated successfully.' })
       await fetchStaff()
+      await syncPractitionerDirectoryAfterMutation()
     } catch (err: any) {
       setFeedback({
         type: 'error',
@@ -192,7 +353,7 @@ export const StaffManagementPage: React.FC = () => {
   }
 
   const handleToggleActive = async (member: StaffMember) => {
-    if (actionLoadingId || !canManageMember(member)) return
+    if (actionLoadingId || branchAccessDenied || !canManageMember(member)) return
     if (member.isPrimaryContact) {
       setFeedback({ type: 'error', message: 'Cannot deactivate the primary clinic owner account.' })
       return
@@ -200,7 +361,7 @@ export const StaffManagementPage: React.FC = () => {
 
     try {
       setActionLoadingId(member.id)
-      await apiClient.patch(`/clinics/my-clinic/staff/${member.id}`, {
+      await updateClinicStaffMember(member.id, {
         isActive: !member.isActive
       })
       setFeedback({
@@ -208,6 +369,7 @@ export const StaffManagementPage: React.FC = () => {
         message: `Staff member ${member.fullName} marked as ${!member.isActive ? 'Active' : 'Inactive'}.`
       })
       await fetchStaff()
+      await syncPractitionerDirectoryAfterMutation()
     } catch (err: any) {
       setFeedback({ type: 'error', message: err?.message || 'Failed to change staff active status.' })
     } finally {
@@ -216,7 +378,7 @@ export const StaffManagementPage: React.FC = () => {
   }
 
   const handleDeleteStaff = async (member: StaffMember) => {
-    if (actionLoadingId || !canManageMember(member)) return
+    if (actionLoadingId || branchAccessDenied || !canManageMember(member)) return
     if (member.isPrimaryContact) {
       setFeedback({ type: 'error', message: 'The primary clinic owner account cannot be deleted.' })
       return
@@ -227,14 +389,136 @@ export const StaffManagementPage: React.FC = () => {
 
     try {
       setActionLoadingId(member.id)
-      await apiClient.delete(`/clinics/my-clinic/staff/${member.id}`)
+      await deleteClinicStaffMember(member.id)
       setFeedback({ type: 'success', message: `Access removed for ${member.fullName}. Historical records are retained.` })
       await fetchStaff()
+      await syncPractitionerDirectoryAfterMutation()
     } catch (err: any) {
       setFeedback({ type: 'error', message: err?.message || 'Failed to delete staff member.' })
     } finally {
       setActionLoadingId(null)
     }
+  }
+
+  const handleOpenCreateBranch = () => {
+    setEditingBranch(null)
+    setBranchModalError(null)
+    setShowBranchModal(true)
+  }
+
+  const handleOpenEditBranch = (branch: ClinicBranch) => {
+    setEditingBranch(branch)
+    setBranchModalError(null)
+    setShowBranchModal(true)
+  }
+
+  const handleSaveBranch = async (values: BranchFormValues) => {
+    setBranchSubmitting(true)
+    setBranchModalError(null)
+    try {
+      if (editingBranch) {
+        const patchPayload = buildBranchUpdatePayload(values, editingBranch)
+        if (Object.keys(patchPayload).length === 0) {
+          setShowBranchModal(false)
+          setEditingBranch(null)
+          return
+        }
+        const updated = await updateClinicBranch(editingBranch.id, patchPayload)
+        setFeedback({ type: 'success', message: `Branch "${updated.name || values.name}" updated successfully.` })
+      } else {
+        const created = await createClinicBranch(values)
+        setFeedback({ type: 'success', message: `Branch "${created.name || values.name}" created successfully.` })
+      }
+      setShowBranchModal(false)
+      setEditingBranch(null)
+      await fetchStaff()
+    } catch (err: any) {
+      setBranchModalError(err?.message || 'Failed to save branch details.')
+    } finally {
+      setBranchSubmitting(false)
+    }
+  }
+
+  const renderBranchBadge = (member: StaffMember) => {
+    if (member.role === 'ORGANIZATION_ADMIN') {
+      return (
+        <span
+          data-testid={`staff-branch-badge-${member.id}`}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '4px',
+            background: 'rgba(0, 136, 145, 0.1)',
+            color: 'var(--teal-primary, #0f766e)',
+            border: '1px solid rgba(0, 136, 145, 0.24)',
+            fontSize: '12px',
+            padding: '3px 9px',
+            borderRadius: '6px',
+            fontWeight: 600,
+          }}
+        >
+          <Building2 size={12} />
+          All Branches
+        </span>
+      )
+    }
+
+    const branchObj = branches.find((b) => b.id === (member.branchId || member.branch?.id))
+    const branchName = member.branch?.name || branchObj?.name
+
+    if (branchName) {
+      return (
+        <span
+          data-testid={`staff-branch-badge-${member.id}`}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '5px',
+            background: 'var(--surface-alt, #f1f5f9)',
+            color: 'var(--text-strong, #334155)',
+            border: '1px solid var(--line, #e2e8f0)',
+            fontSize: '12px',
+            padding: '3px 9px',
+            borderRadius: '6px',
+            fontWeight: 600,
+          }}
+        >
+          <Building2 size={12} />
+          <span>{branchName}</span>
+          {branchObj?.isPrimary && (
+            <span style={{
+              fontSize: '10px',
+              padding: '0 5px',
+              borderRadius: '9999px',
+              background: 'rgba(0, 136, 145, 0.12)',
+              color: 'var(--teal-primary, #0f766e)',
+            }}>
+              Primary
+            </span>
+          )}
+        </span>
+      )
+    }
+
+    return (
+      <span
+        data-testid={`staff-branch-badge-${member.id}`}
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: '4px',
+          background: 'rgba(245, 158, 11, 0.14)',
+          color: 'var(--tone-amber, #92400e)',
+          border: '1px solid rgba(245, 158, 11, 0.35)',
+          fontSize: '12px',
+          padding: '3px 9px',
+          borderRadius: '6px',
+          fontWeight: 600,
+        }}
+      >
+        Unassigned
+      </span>
+    )
   }
 
   const filteredStaff = useMemo(() => {
@@ -273,8 +557,8 @@ export const StaffManagementPage: React.FC = () => {
 
         <button
           type="button"
-          disabled={loading || !assignableRoles.length || submitting}
-          onClick={() => setShowAddModal(true)}
+          disabled={loading || branchAccessDenied || !assignableRoles.length || submitting}
+          onClick={openAddModal}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
@@ -309,9 +593,25 @@ export const StaffManagementPage: React.FC = () => {
         }}>
           {feedback.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
           <span>{feedback.message}</span>
-          {feedback.type === 'error' && <button type="button" onClick={fetchStaff}>Reload staff</button>}
+          {feedback.type === 'error' && <button type="button" onClick={() => void fetchStaff()}>Reload staff</button>}
         </div>
       )}
+
+      <BranchManagementSection
+        branches={branches}
+        selectedBranch={selectedBranch}
+        isOrgAdmin={isOrgAdmin}
+        isBranchAdmin={isBranchAdmin}
+        branchAccessDenied={branchAccessDenied}
+        branchAccessMessage={branchAccessMessage}
+        loading={loading}
+        onSelectBranchFilter={(nextBranch) => {
+          setSelectedBranch(nextBranch)
+          void fetchStaff(nextBranch)
+        }}
+        onOpenCreateBranch={handleOpenCreateBranch}
+        onOpenEditBranch={handleOpenEditBranch}
+      />
 
       {/* Filter and Search Bar */}
       <div style={{
@@ -338,6 +638,58 @@ export const StaffManagementPage: React.FC = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          {(isBranchAdmin || branches.length > 0 || isOrgAdmin) && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ fontSize: '12.5px', color: 'var(--text-muted, #64748b)', fontWeight: 500 }}>Branch:</span>
+              {isBranchAdmin ? (
+                <select
+                  aria-label="Filter by branch"
+                  disabled
+                  value={ownBranch?.id || ''}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--line-strong, #cbd5e1)',
+                    fontSize: '13px',
+                    background: 'var(--surface-alt, #f1f5f9)',
+                    color: 'var(--text-strong, #0f172a)',
+                    cursor: 'not-allowed',
+                  }}
+                >
+                  <option value={ownBranch?.id || ''}>
+                    {branchAccessDenied ? 'No branch assigned' : (ownBranch?.name || 'Assigned branch')}
+                  </option>
+                </select>
+              ) : (
+                <select
+                  aria-label="Filter by branch"
+                  value={selectedBranch}
+                  onChange={(e) => {
+                    const nextBranch = e.target.value
+                    setSelectedBranch(nextBranch)
+                    void fetchStaff(nextBranch)
+                  }}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '6px',
+                    border: '1px solid var(--line-strong, #cbd5e1)',
+                    fontSize: '13px',
+                    background: 'var(--surface-sunken, #fff)',
+                    color: 'var(--text-strong, #0f172a)'
+                  }}
+                >
+                  <option value="ALL">All Branches</option>
+                  {branches.map((branch) => (
+                    <option key={branch.id} value={branch.id}>
+                      {branch.name}{branch.isPrimary ? ' (Primary)' : ''}{!branch.isActive ? ' (Inactive)' : ''}
+                    </option>
+                  ))}
+                  <option value="unassigned">Unassigned</option>
+                </select>
+              )}
+            </div>
+          )}
+
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <span style={{ fontSize: '12.5px', color: 'var(--text-muted, #64748b)', fontWeight: 500 }}>Role:</span>
             <select
@@ -395,6 +747,7 @@ export const StaffManagementPage: React.FC = () => {
             <tr style={{ background: 'var(--surface-alt, #f8fafc)', borderBottom: '1px solid var(--line, #e2e8f0)', color: 'var(--text-muted, #64748b)', fontSize: '12px', textTransform: 'uppercase' }}>
               <th style={{ padding: '12px 18px' }}>Staff Member</th>
               <th style={{ padding: '12px 18px' }}>Role</th>
+              <th style={{ padding: '12px 18px' }}>Branch</th>
               <th style={{ padding: '12px 18px' }}>Contact</th>
               <th style={{ padding: '12px 18px' }}>Status</th>
               <th style={{ padding: '12px 18px', textAlign: 'right' }}>Actions</th>
@@ -403,8 +756,8 @@ export const StaffManagementPage: React.FC = () => {
           <tbody>
             {filteredStaff.length === 0 ? (
               <tr>
-                <td colSpan={5} style={{ padding: '36px', textAlign: 'center', color: 'var(--text-faint, #94a3b8)' }}>
-                  {loading ? 'Loading clinic team...' : 'No staff members match the current filter criteria.'}
+                <td colSpan={6} style={{ padding: '36px', textAlign: 'center', color: 'var(--text-faint, #94a3b8)' }}>
+                  {loading ? 'Loading clinic team...' : branchAccessDenied ? 'Branch assignment is required before viewing staff members.' : 'No staff members match the current filter criteria.'}
                 </td>
               </tr>
             ) : (
@@ -445,6 +798,9 @@ export const StaffManagementPage: React.FC = () => {
                       <Shield size={12} />
                       {member.role === 'NURSE' ? 'Dental Assistant' : member.role.replace(/_/g, ' ')}
                     </span>
+                  </td>
+                  <td style={{ padding: '14px 18px' }}>
+                    {renderBranchBadge(member)}
                   </td>
                   <td style={{ padding: '14px 18px' }}>
                     <div style={{ color: 'var(--text-strong, #334155)', fontSize: '13px' }}>{member.email}</div>
@@ -785,7 +1141,17 @@ export const StaffManagementPage: React.FC = () => {
                   <select
                     value={formData.role}
                     aria-label="Staff role"
-                    onChange={(e) => setFormData({ ...formData, role: e.target.value as any })}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as StaffMember['role']
+                      setFormData((prev) => ({
+                        ...prev,
+                        role: nextRole,
+                        branchId:
+                          nextRole === 'ORGANIZATION_ADMIN'
+                            ? ''
+                            : (prev.branchId || defaultBranchIdForRole(nextRole)),
+                      }))
+                    }}
                     style={{
                       width: '100%',
                       padding: '10px 34px 10px 38px',
@@ -831,6 +1197,63 @@ export const StaffManagementPage: React.FC = () => {
                       </strong>
                       {ROLE_DESCRIPTIONS[formData.role].desc}
                     </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Branch Assignment */}
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--text-strong, #334155)', marginBottom: '5px' }}>
+                  Branch Assignment
+                </label>
+                {formData.role === 'ORGANIZATION_ADMIN' ? (
+                  <div style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--line, #e2e8f0)',
+                    background: 'var(--surface-alt, #f8fafc)',
+                    fontSize: '13px',
+                    color: 'var(--text-muted, #64748b)',
+                  }}>
+                    Organization-wide (All Branches) — Organization Administrators do not belong to a single branch.
+                  </div>
+                ) : (
+                  <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                    <Building2 size={16} style={{ position: 'absolute', left: '12px', color: 'var(--text-muted, #94a3b8)', pointerEvents: 'none', zIndex: 1 }} />
+                    <select
+                      aria-label="Assign branch"
+                      disabled={isBranchAdmin}
+                      value={isBranchAdmin ? (ownBranch?.id || currentUser?.branchId || '') : formData.branchId}
+                      onChange={(e) => setFormData({ ...formData, branchId: e.target.value })}
+                      style={{
+                        width: '100%',
+                        padding: '10px 34px 10px 38px',
+                        borderRadius: '8px',
+                        border: '1px solid var(--line-strong, #cbd5e1)',
+                        background: isBranchAdmin ? 'var(--surface-alt, #f1f5f9)' : 'var(--surface-base, #ffffff)',
+                        color: 'var(--text-strong, #0f172a)',
+                        fontSize: '13.5px',
+                        fontWeight: 500,
+                        boxSizing: 'border-box',
+                        outline: 'none',
+                        cursor: isBranchAdmin ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      {isBranchAdmin ? (
+                        <option value={ownBranch?.id || currentUser?.branchId || ''}>
+                          {ownBranch?.name || 'Assigned branch'}
+                        </option>
+                      ) : (
+                        <>
+                          <option value="">Default (Primary Branch)</option>
+                          {activeBranches.map((branch) => (
+                            <option key={branch.id} value={branch.id}>
+                              {branch.name}{branch.isPrimary ? ' (Primary)' : ''}
+                            </option>
+                          ))}
+                        </>
+                      )}
+                    </select>
                   </div>
                 )}
               </div>
@@ -1031,7 +1454,17 @@ export const StaffManagementPage: React.FC = () => {
                     disabled={editingStaff.isPrimaryContact}
                     aria-label="Staff role"
                     value={editFormData.role}
-                    onChange={(e) => setEditFormData({ ...editFormData, role: e.target.value as any })}
+                    onChange={(e) => {
+                      const nextRole = e.target.value as StaffMember['role']
+                      setEditFormData((prev) => ({
+                        ...prev,
+                        role: nextRole,
+                        branchId:
+                          nextRole === 'ORGANIZATION_ADMIN'
+                            ? ''
+                            : (prev.branchId || editingStaff.branchId || editingStaff.branch?.id || ''),
+                      }))
+                    }}
                     style={{
                       width: '100%',
                       padding: '10px 34px 10px 38px',
@@ -1081,6 +1514,75 @@ export const StaffManagementPage: React.FC = () => {
                       {ROLE_DESCRIPTIONS[editFormData.role].desc}
                     </span>
                   </div>
+                )}
+              </div>
+
+              {/* Branch Assignment / Transfer */}
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, color: 'var(--text-strong, #334155)', marginBottom: '5px' }}>
+                  Branch Assignment
+                </label>
+                {editFormData.role === 'ORGANIZATION_ADMIN' ? (
+                  <div style={{
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid var(--line, #e2e8f0)',
+                    background: 'var(--surface-alt, #f8fafc)',
+                    fontSize: '13px',
+                    color: 'var(--text-muted, #64748b)',
+                  }}>
+                    Organization-wide (All Branches) — not assigned to a single branch.
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                      <Building2 size={16} style={{ position: 'absolute', left: '12px', color: 'var(--text-muted, #94a3b8)', pointerEvents: 'none', zIndex: 1 }} />
+                      <select
+                        aria-label="Staff branch"
+                        disabled={isBranchAdmin || editingStaff.isPrimaryContact}
+                        value={editFormData.branchId}
+                        onChange={(e) => setEditFormData({ ...editFormData, branchId: e.target.value })}
+                        style={{
+                          width: '100%',
+                          padding: '10px 34px 10px 38px',
+                          borderRadius: '8px',
+                          border: '1px solid var(--line-strong, #cbd5e1)',
+                          background: isBranchAdmin || editingStaff.isPrimaryContact ? 'var(--surface-alt, #f1f5f9)' : 'var(--surface-base, #ffffff)',
+                          color: 'var(--text-strong, #0f172a)',
+                          fontSize: '13.5px',
+                          fontWeight: 500,
+                          boxSizing: 'border-box',
+                          outline: 'none',
+                          cursor: isBranchAdmin || editingStaff.isPrimaryContact ? 'not-allowed' : 'pointer',
+                        }}
+                      >
+                        <option value="">{editingStaff.branchId ? 'Keep current branch' : 'Unassigned'}</option>
+                        {editingStaff.branchId &&
+                          !activeBranches.some((b) => b.id === editingStaff.branchId) && (
+                            <option value={editingStaff.branchId} disabled>
+                              {editingStaff.branch?.name ||
+                                branches.find((b) => b.id === editingStaff.branchId)?.name ||
+                                'Current Branch'}{' '}
+                              (Inactive)
+                            </option>
+                          )}
+                        {activeBranches.map((branch) => (
+                          <option key={branch.id} value={branch.id}>
+                            {branch.name}{branch.isPrimary ? ' (Primary)' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {isBranchAdmin ? (
+                      <span style={{ fontSize: '11px', color: 'var(--text-muted, #64748b)', marginTop: '4px', display: 'block' }}>
+                        Only Organization Administrators can transfer staff between branches.
+                      </span>
+                    ) : editFormData.branchId && editFormData.branchId !== (editingStaff.branchId || editingStaff.branch?.id || '') ? (
+                      <span style={{ fontSize: '11.5px', color: 'var(--tone-amber, #92400e)', marginTop: '4px', display: 'block' }}>
+                        Transferring to a different branch will end this staff member&apos;s active sessions.
+                      </span>
+                    ) : null}
+                  </>
                 )}
               </div>
 
@@ -1137,6 +1639,20 @@ export const StaffManagementPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <BranchFormModal
+        isOpen={showBranchModal}
+        branch={editingBranch}
+        submitting={branchSubmitting}
+        error={branchModalError}
+        onClose={() => {
+          if (branchSubmitting) return
+          setShowBranchModal(false)
+          setEditingBranch(null)
+          setBranchModalError(null)
+        }}
+        onSubmit={handleSaveBranch}
+      />
     </div>
   )
 }

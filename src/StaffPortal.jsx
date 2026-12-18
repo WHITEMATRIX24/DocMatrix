@@ -1,7 +1,8 @@
 import { browserSessionStorage } from '@/services/browserStorage';
 import { useState, useMemo, useEffect, useRef } from 'react'
 import { useNavigate, useLocation, Outlet } from 'react-router-dom'
-import { FEATURE_REGISTRY } from '@/features/registry'
+import { FEATURE_REGISTRY, isFeatureAllowedForUser } from '@/features/registry'
+import { isBranchAdminWithoutBranch, isFeatureRestrictedForUser } from '@/services/permissions'
 import { getActiveFeatureForPath, resolveFeatureRoute } from '@/features/navigationMatcher'
 import ClinicDashboard from '@/pages/dashboard/ClinicDashboard'
 import ThemeToggle from '@/components/ThemeToggle'
@@ -160,6 +161,10 @@ export default function StaffPortal({
   const navigate = useNavigate()
   const location = useLocation()
   const [currentUser, setCurrentUser] = useState(user)
+
+  useEffect(() => {
+    setCurrentUser(user)
+  }, [user])
   const [activeRoute, setActiveRoute] = useState(() => {
     return location.pathname && location.pathname !== '/' ? location.pathname : '/dashboard'
   })
@@ -175,8 +180,13 @@ export default function StaffPortal({
   const [currentTime, setCurrentTime] = useState('11:20 AM')
 
   const isDemo = isDemoSession()
-  const { patients = [], appointments = [], syncStatus, syncError } = useClinicData() || {}
+  const { patients = [], appointments = [], syncStatus, syncError, syncErrorStatus } = useClinicData() || {}
   const { items: inventoryItems = [] } = useAdaptiveInventory()
+  const isUnassignedBranchAdmin403 =
+    !isDemo &&
+    currentUser?.role === 'BRANCH_ADMIN' &&
+    ((syncStatus === 'FAILED' && syncErrorStatus === 403) ||
+      (syncStatus === 'FAILED' && isBranchAdminWithoutBranch(currentUser)))
 
   const headerMatchedPatients = useMemo(() => {
     const list = Array.isArray(patients) ? patients : []
@@ -346,9 +356,9 @@ export default function StaffPortal({
   }, [activeRoute, location.pathname])
 
   const isForbidden = useMemo(() => {
-    if (!activeFeature || !activeFeature.roles) return false
-    return !activeFeature.roles.includes(currentUser.role)
-  }, [activeFeature, currentUser.role])
+    if (!activeFeature) return false
+    return !isFeatureAllowedForUser(activeFeature, currentUser)
+  }, [activeFeature, currentUser])
 
   const isDashboard = location.pathname === '/dashboard' || (location.pathname === '/' && activeRoute === '/dashboard')
 
@@ -368,9 +378,10 @@ export default function StaffPortal({
     setRoleDropdownOpen(false)
     if (onUserChange) onUserChange(updated)
   }
-  const initial = (currentUser.name.replace(/^Dr\.?\s*/i, '').charAt(0) || 'U').toUpperCase()
-  const displayName = currentUser.name.replace(/\s*\(.*\)\s*/, '')
-  const roleLabel = currentUser.role.replace(/_/g, ' ').toLowerCase()
+  const rawUserName = currentUser.name || currentUser.fullName || 'Clinic Staff'
+  const initial = (rawUserName.replace(/^Dr\.?\s*/i, '').charAt(0) || 'U').toUpperCase()
+  const displayName = rawUserName.replace(/\s*\(.*\)\s*/, '')
+  const roleLabel = (currentUser.role || 'STAFF').replace(/_/g, ' ').toLowerCase()
 
   return (
     <div className="staff-portal-container dmx-shell">
@@ -413,8 +424,8 @@ export default function StaffPortal({
             const IconComp = AREA_ICONS[areaName] || Calendar
             const isAreaActive = activeFeature?.area === areaName || location.pathname.startsWith(`/${areaName.toLowerCase()}`)
 
-            // Filter features allowed for current user role
-            const visibleFeatures = features.filter((feat) => !feat.roles || feat.roles.includes(currentUser.role))
+            // Filter features allowed for current user role and branch scope
+            const visibleFeatures = features.filter((feat) => isFeatureAllowedForUser(feat, currentUser))
             if (visibleFeatures.length === 0) return null
 
             // Billing is a single tabbed workspace: one link, no sub-page list
@@ -721,7 +732,29 @@ export default function StaffPortal({
           </div>
         </header>
 
-        {!isDemo && (syncStatus === 'FAILED' || syncStatus === 'AUTH_EXPIRED') && syncError && (
+        {!isDemo && isUnassignedBranchAdmin403 && !isDashboard && location.pathname !== '/settings/staff' && (
+          <div
+            className="dmx-top-warning is-red"
+            role="alert"
+            aria-live="polite"
+            data-testid="unassigned-branch-admin-banner"
+          >
+            <div className="dmx-top-warning-main">
+              <span className="dmx-top-warning-icon">
+                <ShieldAlert size={18} />
+              </span>
+              <div className="dmx-top-warning-copy">
+                <strong>Branch Assignment Required</strong>
+                <p>
+                  {syncError ||
+                    'Your Branch Administrator account is not assigned to an active branch (403 Forbidden). Ask an Organization Administrator to assign your branch.'}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {!isDemo && !isUnassignedBranchAdmin403 && (syncStatus === 'FAILED' || syncStatus === 'AUTH_EXPIRED') && syncError && (
           <div
             className={`dmx-top-warning ${syncStatus === 'AUTH_EXPIRED' ? 'is-amber' : 'is-red'}`}
             role="alert"
@@ -778,7 +811,9 @@ export default function StaffPortal({
               <span className="dmx-forbidden-icon"><ShieldAlert size={26} /></span>
               <h2>Access restricted</h2>
               <p>
-                Your current staff role <strong>{currentUser.role}</strong> does not have permission to view this section.
+                {activeFeature && isFeatureRestrictedForUser(activeFeature.id, currentUser)
+                  ? 'This organization-wide setting is restricted to Organization Administrators in multi-branch clinics.'
+                  : <>Your current staff role <strong>{currentUser.role}</strong> does not have permission to view this section.</>}
               </p>
               <div className="dmx-forbidden-roles">Allowed roles: {activeFeature?.roles?.join(', ')}</div>
               <div className="dmx-forbidden-actions">

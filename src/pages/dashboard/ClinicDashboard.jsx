@@ -1,9 +1,11 @@
 import React, { useMemo, useEffect, useState } from 'react'
 import {
-  ArrowUpRight, ArrowRight, Plus, UserPlus, ChevronRight, Armchair, Clock, CircleAlert, CheckCircle2
+  ArrowUpRight, ArrowRight, Plus, UserPlus, ChevronRight, Armchair, Clock, CircleAlert, CheckCircle2, ShieldAlert
 } from 'lucide-react'
 import { apiClient, getStoredToken } from '@/services/apiClient'
-import { invoiceBalance, useClinicData } from '@/services/clinicStore'
+import { getHttpErrorStatus } from '@/services/branchStaffApi'
+import { isBranchAdminWithoutBranch } from '@/services/permissions'
+import { invoiceBalance, isDemoSession, useClinicData } from '@/services/clinicStore'
 
 
 const CHAIR_TONES = { occupied: 'teal', waiting: 'amber', sanitizing: 'violet', ready: 'green' }
@@ -41,15 +43,25 @@ function Ruler({ value = 0 }) {
 }
 
 export default function ClinicDashboard({ currentUser, navigateTo }) {
-  const { patients = [], appointments = [], invoices = [] } = useClinicData()
+  const { patients = [], appointments = [], invoices = [], syncStatus, syncError, syncErrorStatus } = useClinicData()
   const [now, setNow] = useState(() => new Date())
   const [profile, setProfile] = useState(null)
+  const [clinic403Message, setClinic403Message] = useState(null)
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 60000)
     let mounted = true
-    if (getStoredToken()) apiClient.get('/clinics/my-clinic').then(data => { if (mounted) setProfile(data) }).catch(() => {})
+    setClinic403Message(null)
+    if (getStoredToken()) {
+      apiClient.get('/clinics/my-clinic')
+        .then(data => { if (mounted) setProfile(data) })
+        .catch(err => {
+          if (mounted && getHttpErrorStatus(err) === 403 && currentUser?.role === 'BRANCH_ADMIN') {
+            setClinic403Message(err?.message || 'Branch assignment required before accessing clinic data.')
+          }
+        })
+    }
     return () => { mounted = false; clearInterval(timer) }
-  }, [currentUser?.clinicId])
+  }, [currentUser?.clinicId, currentUser?.role, currentUser?.branchId])
   const timezone = profile?.timezone || 'Asia/Kolkata'
   const dateLabel = now.toLocaleDateString('en-IN', { timeZone: timezone, weekday: 'long', day: 'numeric', month: 'long' })
   const dateParts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(now).map(p => [p.type, p.value]))
@@ -203,6 +215,43 @@ export default function ClinicDashboard({ currentUser, navigateTo }) {
   }, [patients])
 
   const completionPct = todayAppts.length > 0 ? Math.round((completedToday.length / todayAppts.length) * 100) : 0
+
+  const isUnassignedBranchAdminBlocked =
+    !isDemoSession() &&
+    currentUser?.role === 'BRANCH_ADMIN' &&
+    (Boolean(clinic403Message) ||
+      (syncStatus === 'FAILED' && (syncErrorStatus === 403 || isBranchAdminWithoutBranch(currentUser))))
+
+  if (isUnassignedBranchAdminBlocked) {
+    return (
+      <section className="dmx-dashboard" data-testid="dashboard-branch-assignment-required" role="alert">
+        <div
+          style={{
+            background: 'rgba(220, 38, 38, 0.08)',
+            border: '1px solid rgba(220, 38, 38, 0.35)',
+            borderRadius: '14px',
+            padding: '24px 28px',
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: '14px',
+            color: 'var(--tone-red, #991b1b)',
+          }}
+        >
+          <ShieldAlert size={24} style={{ flexShrink: 0, marginTop: '2px' }} />
+          <div>
+            <h1 style={{ fontSize: '20px', fontWeight: 700, margin: '0 0 6px 0' }}>
+              Branch Assignment Required
+            </h1>
+            <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.5 }}>
+              {clinic403Message ||
+                syncError ||
+                'Your Branch Administrator account is not assigned to any clinic branch. All clinic endpoints return 403 Forbidden until an Organization Administrator assigns your branch.'}
+            </p>
+          </div>
+        </div>
+      </section>
+    )
+  }
 
   return (
     <section className="dmx-dashboard">

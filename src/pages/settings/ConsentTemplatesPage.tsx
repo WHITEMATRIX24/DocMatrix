@@ -8,6 +8,7 @@ import {
   type ConsentTemplateRecord,
 } from '@/services/consentService'
 import { isAuthenticatedClinic } from '@/services/clinicStore'
+import { getPermissionUser, isMultiBranchRestrictedBranchAdmin } from '@/services/permissions'
 
 export const ConsentTemplatesPage: React.FC = () => {
   const [templates, setTemplates] = useState<ConsentTemplateRecord[]>(DEFAULT_FRONTEND_CONSENT_TEMPLATES)
@@ -20,6 +21,7 @@ export const ConsentTemplatesPage: React.FC = () => {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const canManageTemplates = !isMultiBranchRestrictedBranchAdmin(getPermissionUser())
 
   const [form, setForm] = useState<Partial<ConsentTemplateRecord>>({
     title: '',
@@ -104,6 +106,7 @@ export const ConsentTemplatesPage: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!canManageTemplates) return
     if (!form.title?.trim() || !form.procedureType?.trim()) {
       setError('Consent title and procedure name are required.')
       return
@@ -150,6 +153,7 @@ export const ConsentTemplatesPage: React.FC = () => {
   }
 
   const toggleActive = async (tpl: ConsentTemplateRecord) => {
+    if (!canManageTemplates) return
     const nextActive = !tpl.isActive
     try {
       if (isAuthenticatedClinic() && !tpl.id.startsWith('tpl-')) {
@@ -164,6 +168,7 @@ export const ConsentTemplatesPage: React.FC = () => {
   }
 
   const markReviewed = async (tpl: ConsentTemplateRecord) => {
+    if (!canManageTemplates) return
     try {
       if (isAuthenticatedClinic() && !tpl.id.startsWith('tpl-')) {
         const updated = await updateConsentTemplateApi(tpl.id, { isReviewed: true })
@@ -189,9 +194,11 @@ export const ConsentTemplatesPage: React.FC = () => {
           </p>
         </div>
 
-        <button type="button" onClick={openCreate} className="pat-btn pat-btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-          <Plus size={15} /> Create Template
-        </button>
+        {canManageTemplates && (
+          <button type="button" onClick={openCreate} className="pat-btn pat-btn-primary" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <Plus size={15} /> Create Template
+          </button>
+        )}
       </div>
 
       {error && <div role="alert" style={{ padding: '10px 14px', borderRadius: '8px', background: '#fee2e2', color: '#991b1b', marginBottom: '12px', fontSize: '13px' }}>{error}</div>}
@@ -275,17 +282,21 @@ export const ConsentTemplatesPage: React.FC = () => {
                   <button type="button" onClick={() => setPreviewing(tpl)} className="pat-btn pat-btn-secondary" style={{ padding: '4px 8px', fontSize: '11.5px' }}>
                     <Eye size={12} /> Preview
                   </button>
-                  <button type="button" onClick={() => openEdit(tpl)} className="pat-btn pat-btn-secondary" style={{ padding: '4px 8px', fontSize: '11.5px' }}>
-                    <Edit3 size={12} /> Edit
-                  </button>
-                  {!tpl.isReviewed && (
-                    <button type="button" onClick={() => markReviewed(tpl)} className="pat-btn pat-btn-secondary" style={{ padding: '4px 8px', fontSize: '11.5px' }}>
-                      <ShieldCheck size={12} /> Approve
-                    </button>
+                  {canManageTemplates && (
+                    <>
+                      <button type="button" onClick={() => openEdit(tpl)} className="pat-btn pat-btn-secondary" style={{ padding: '4px 8px', fontSize: '11.5px' }}>
+                        <Edit3 size={12} /> Edit
+                      </button>
+                      {!tpl.isReviewed && (
+                        <button type="button" onClick={() => markReviewed(tpl)} className="pat-btn pat-btn-secondary" style={{ padding: '4px 8px', fontSize: '11.5px' }}>
+                          <ShieldCheck size={12} /> Approve
+                        </button>
+                      )}
+                      <button type="button" onClick={() => toggleActive(tpl)} className="pat-btn pat-btn-secondary" style={{ padding: '4px 8px', fontSize: '11.5px' }}>
+                        {tpl.isActive ? 'Deactivate' : 'Activate'}
+                      </button>
+                    </>
                   )}
-                  <button type="button" onClick={() => toggleActive(tpl)} className="pat-btn pat-btn-secondary" style={{ padding: '4px 8px', fontSize: '11.5px' }}>
-                    {tpl.isActive ? 'Deactivate' : 'Activate'}
-                  </button>
                 </div>
               </div>
             </div>

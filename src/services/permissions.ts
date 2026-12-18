@@ -33,7 +33,42 @@ export const OPERATION_ROLES = {
   'report.follow_up': intake,
 } satisfies Record<string, readonly string[]>
 export type ClinicOperation = keyof typeof OPERATION_ROLES
-export interface PermissionUser { role?: string; clinicId?: string; isPlatformAdmin?: boolean; isPrimaryContact?: boolean; canPractice?: boolean }
+export interface PermissionUser {
+  role?: string
+  clinicId?: string
+  isPlatformAdmin?: boolean
+  isPrimaryContact?: boolean
+  canPractice?: boolean
+  branchId?: string | null
+  multiBranch?: boolean
+}
+
+/**
+ * Organization-wide feature routes restricted for Branch Admins once a clinic
+ * operates more than one active branch.
+ */
+export const MULTI_BRANCH_RESTRICTED_FEATURE_IDS = [
+  'set.data',
+  'set.activity',
+  'set.clinic',
+  'set.privacy',
+  'set.clinical-config',
+  'set.consent-templates',
+  'set.plan',
+] as const
+
+export function isMultiBranchRestrictedBranchAdmin(user?: PermissionUser | null): boolean {
+  return user?.role === 'BRANCH_ADMIN' && user?.multiBranch === true
+}
+
+export function isFeatureRestrictedForUser(featureId: string, user?: PermissionUser | null): boolean {
+  if (!isMultiBranchRestrictedBranchAdmin(user)) return false
+  return (MULTI_BRANCH_RESTRICTED_FEATURE_IDS as readonly string[]).includes(featureId)
+}
+
+export function isBranchAdminWithoutBranch(user?: PermissionUser | null): boolean {
+  return user?.role === 'BRANCH_ADMIN' && !user?.branchId
+}
 
 // Read session storage directly to avoid circular dependencies between auth and stores.
 export function getPermissionUser(): PermissionUser | null {

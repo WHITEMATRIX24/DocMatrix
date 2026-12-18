@@ -1,6 +1,6 @@
 import React, { Suspense, lazy } from 'react'
 import { Routes, Route, Navigate, useLocation, Outlet } from 'react-router-dom'
-import { OPERATION_ROLES, canClinic } from '@/services/permissions'
+import { OPERATION_ROLES, canClinic, isFeatureRestrictedForUser } from '@/services/permissions'
 import { getSafeNextPath } from '@/services/authSession'
 import { FEATURE_REGISTRY } from '@/features/registry'
 import { LAUNCH_PAGE_MAP } from '@/features/pageMap'
@@ -50,7 +50,7 @@ const PageFallback = () => (
 )
 
 // Protected Route Guard (Problem P2 & Decision D4)
-function ProtectedRoute({ currentUser, sessionChecked = true, sessionRestoring = false, allowedRoles, children }) {
+function ProtectedRoute({ currentUser, sessionChecked = true, sessionRestoring = false, allowedRoles, featureId, children }) {
   const location = useLocation()
 
   if (!currentUser) {
@@ -62,6 +62,10 @@ function ProtectedRoute({ currentUser, sessionChecked = true, sessionRestoring =
   if (currentUser.accountSetupRequired) return <Navigate to="/account-security" replace />
 
   if (currentUser.isPlatformAdmin) return <Navigate to="/admin" replace />
+
+  if (featureId && isFeatureRestrictedForUser(featureId, currentUser)) {
+    return <Navigate to="/forbidden" replace />
+  }
 
   const clinicalWriter = allowedRoles === OPERATION_ROLES['clinical.write'] && canClinic(currentUser, 'clinical.write')
   if (allowedRoles && !clinicalWriter && !allowedRoles.includes(currentUser.role)) {
@@ -312,7 +316,7 @@ export function AppRoutes({
               key={feature.id}
               path={feature.route}
               element={
-                <ProtectedRoute currentUser={currentUser} allowedRoles={feature.roles}>
+                <ProtectedRoute currentUser={currentUser} allowedRoles={feature.roles} featureId={feature.id}>
                   {feature.area.toLowerCase() === 'appointments' ? (
                     <AppointmentsWorkspace activeFeatureId={feature.id}>{featurePage}</AppointmentsWorkspace>
                   ) : feature.area.toLowerCase() === 'billing' ? (
