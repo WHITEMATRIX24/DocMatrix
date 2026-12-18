@@ -52,6 +52,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { TenantGuard } from '../common/guards/tenant.guard.js';
 import { CurrentUser, AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
 import type { Response } from 'express';
+import { OrganizationWide } from '../common/decorators/organization-wide.decorator.js';
 
 @UseGuards(JwtAuthGuard, TenantGuard)
 @Controller()
@@ -92,6 +93,7 @@ export class ClinicalController {
     return this.clinicalService.getConsentTemplates(user.clinicId!, activeOnly !== 'true');
   }
 
+  @OrganizationWide()
   @Post('clinical/consent-templates')
   @RequireOperation('consent.template.manage')
   async createConsentTemplate(
@@ -101,6 +103,7 @@ export class ClinicalController {
     return this.clinicalService.createConsentTemplate(user.clinicId!, dto, user);
   }
 
+  @OrganizationWide()
   @Patch('clinical/consent-templates/:templateId')
   @RequireOperation('consent.template.manage')
   async updateConsentTemplate(

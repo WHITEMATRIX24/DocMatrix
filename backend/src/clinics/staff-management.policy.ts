@@ -1,5 +1,6 @@
 import { ForbiddenException } from '@nestjs/common';
 import { StaffRole } from '@prisma/client';
+import { BRANCH_ASSIGNMENT_REQUIRED } from '../common/error-codes.js';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
 
 const ROLE_LABELS: Record<StaffRole, string> = {
@@ -14,6 +15,9 @@ export function assignableStaffRoles(clinicId: string, actor: AuthenticatedUser)
   if (!clinicId || actor?.clinicId !== clinicId ||
       !ADMIN_ROLES.includes(actor.role as StaffRole)) {
     throw new ForbiddenException('Only clinic administrators may manage their clinic staff.');
+  }
+  if (actor.role === StaffRole.BRANCH_ADMIN && !actor.branchId) {
+    throw new ForbiddenException({ message: 'No branch is assigned to your account. Ask an Organization Administrator to assign one.', error: 'Forbidden', code: BRANCH_ASSIGNMENT_REQUIRED });
   }
   return Object.values(StaffRole)
     .filter(role => actor.role === StaffRole.ORGANIZATION_ADMIN ||

@@ -28,6 +28,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message: any = 'An internal server error occurred. Please contact clinic support.';
     let errorName = 'Internal Server Error';
+    let code: string | undefined;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -39,6 +40,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
           : typeof rawMessage === 'string'
             ? sanitizeSecretString(rawMessage)
             : rawMessage;
+        // Optional machine-readable reason, set only by code that opts in (see error-codes.ts).
+        if (typeof (res as any).code === 'string' && /^[A-Z][A-Z0-9_]{2,60}$/.test((res as any).code)) code = (res as any).code;
         const rawError = (res as any).error || exception.name;
         errorName = typeof rawError === 'string' ? sanitizeSecretString(rawError) : rawError;
       } else {
@@ -116,6 +119,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
         statusCode: status,
         message,
         error: errorName,
+        ...(code && { code }),
         timestamp: new Date().toISOString(),
         path: safePath,
       });

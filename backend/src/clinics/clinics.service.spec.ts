@@ -49,6 +49,11 @@ describe('ClinicsService', () => {
       },
     };
 
+    mockPrisma.branch = { findFirst: vi.fn().mockResolvedValue({ id: 'main-branch', isPrimary: true, isActive: true }) };
+    // Row locks: the acting owner for staff rows, otherwise the branch.
+    mockPrisma.$queryRaw = vi.fn(async (sql: TemplateStringsArray) => sql.join('').includes('FROM "User"')
+      ? [{ id: owner.id, role: owner.role, branchId: null, isActive: true }]
+      : [{ id: 'main-branch', isPrimary: true, isActive: true }]);
     mockPrisma.serviceTariff = { findMany: vi.fn().mockResolvedValue([]), upsert: vi.fn(), updateMany: vi.fn() };
     mockPrisma.userSession = { updateMany: vi.fn().mockResolvedValue({ count: 1 }) };
     mockPrisma.$transaction = vi.fn((fn: any) => fn(mockPrisma));
@@ -108,7 +113,7 @@ describe('ClinicsService', () => {
         { id: 'usr-2', fullName: 'Priya Sharma', role: StaffRole.RECEPTIONIST, isActive: true },
       ]);
 
-      const staff = await service.getClinicStaff(mockClinicId);
+      const staff = await service.getClinicStaff(mockClinicId, owner);
       expect(staff).toHaveLength(2);
       expect(staff[0].fullName).toBe('Dr. Arun Kumar');
     });

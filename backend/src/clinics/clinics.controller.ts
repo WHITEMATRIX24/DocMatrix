@@ -11,6 +11,7 @@ import { TenantGuard } from '../common/guards/tenant.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { CurrentUser, AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
+import { OrganizationWide } from '../common/decorators/organization-wide.decorator.js';
 
 @UseGuards(JwtAuthGuard, TenantGuard, RolesGuard)
 @Controller('clinics')
@@ -18,6 +19,7 @@ export class ClinicsController {
   constructor(@Inject(ClinicsService) private clinicsService: ClinicsService, @Optional() @Inject(ClinicExportService) private readonly exporter?: ClinicExportService) {}
 
   @Roles(StaffRole.ORGANIZATION_ADMIN, StaffRole.BRANCH_ADMIN)
+  @OrganizationWide()
   @Get('my-clinic/export')
   @Header('Cache-Control', 'no-store')
   exportRecords(@CurrentUser() user: AuthenticatedUser, @Query('patientId') patientId?: string) {
@@ -31,6 +33,7 @@ export class ClinicsController {
   }
 
   @Roles(StaffRole.ORGANIZATION_ADMIN, StaffRole.BRANCH_ADMIN)
+  @OrganizationWide()
   @Patch('my-clinic')
   async updateMyClinic(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateClinicDto) {
     return this.clinicsService.updateClinic(user.clinicId!, dto);
@@ -44,8 +47,8 @@ export class ClinicsController {
 
   @Roles(StaffRole.ORGANIZATION_ADMIN, StaffRole.BRANCH_ADMIN)
   @Get('my-clinic/staff')
-  async getMyClinicStaff(@CurrentUser() user: AuthenticatedUser) {
-    return this.clinicsService.getClinicStaff(user.clinicId!);
+  async getMyClinicStaff(@CurrentUser() user: AuthenticatedUser, @Query('branchId') branchId?: string) {
+    return this.clinicsService.getClinicStaff(user.clinicId!, user, branchId);
   }
 
   @Roles(StaffRole.ORGANIZATION_ADMIN, StaffRole.BRANCH_ADMIN)
@@ -86,12 +89,14 @@ export class ClinicsController {
   }
 
   @Roles(StaffRole.ORGANIZATION_ADMIN, StaffRole.BRANCH_ADMIN)
+  @OrganizationWide()
   @Put('my-clinic/clinical-config')
   async updateClinicalConfig(@CurrentUser() user: AuthenticatedUser, @Body() config: ClinicalConfigDto) {
     return this.clinicsService.updateClinicalConfig(user.clinicId!, config);
   }
 
   @Roles(StaffRole.ORGANIZATION_ADMIN, StaffRole.BRANCH_ADMIN)
+  @OrganizationWide()
   @Get('my-clinic/activity-log')
   async getActivityLog(
     @CurrentUser() user: AuthenticatedUser,

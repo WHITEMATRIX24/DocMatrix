@@ -52,6 +52,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
         fullName: true,
         role: true,
         clinicId: true,
+        branchId: true,
         isPlatformAdmin: true,
         isPrimaryContact: true,
         practitionerVerifiedAt: true, practitionerRegistration: true,

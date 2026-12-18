@@ -7,6 +7,7 @@ export class AuthenticatedUser {
   name?: string;
   role!: string;
   clinicId!: string | null;
+  branchId?: string | null;
   isPlatformAdmin!: boolean;
   isPrimaryContact!: boolean;
   canPractice?: boolean;

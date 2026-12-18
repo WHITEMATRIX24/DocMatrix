@@ -11,6 +11,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { BillingService } from './billing.service.js';
+import { OrganizationWide } from '../common/decorators/organization-wide.decorator.js';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard.js';
 import { TenantGuard } from '../common/guards/tenant.guard.js';
 import { BillingPermissionGuard } from './guards/billing-permission.guard.js';
@@ -223,6 +224,7 @@ export class BillingController {
   // ==========================================
 
   @RequireBillingPermissions(BillingPermission.TARIFF_MANAGE)
+  @OrganizationWide()
   @Post('tariffs')
   async createTariff(
     @CurrentUser() user: AuthenticatedUser,
@@ -250,6 +252,7 @@ export class BillingController {
   }
 
   @RequireBillingPermissions(BillingPermission.TARIFF_MANAGE)
+  @OrganizationWide()
   @Patch('tariffs/:id')
   async updateTariff(
     @CurrentUser() user: AuthenticatedUser,
@@ -260,6 +263,7 @@ export class BillingController {
   }
 
   @RequireBillingPermissions(BillingPermission.TARIFF_MANAGE)
+  @OrganizationWide()
   @Patch('tariffs/:id/toggle-active')
   async toggleTariffActive(
     @CurrentUser() user: AuthenticatedUser,
@@ -269,6 +273,7 @@ export class BillingController {
   }
 
   @RequireBillingPermissions(BillingPermission.TARIFF_MANAGE)
+  @OrganizationWide()
   @Delete('tariffs/:id')
   async deleteTariff(
     @CurrentUser() user: AuthenticatedUser,

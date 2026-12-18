@@ -22,4 +22,10 @@ export class UpdateStaffDto {
   @IsBoolean()
   @ValidateIf((_object, value) => value !== undefined)
   isActive?: boolean;
+
+  @IsString()
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsNotEmpty()
+  @MaxLength(64)
+  branchId?: string;
 }

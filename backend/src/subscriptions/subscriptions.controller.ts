@@ -8,6 +8,7 @@ import { TenantGuard } from '../common/guards/tenant.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { CurrentUser, AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
+import { OrganizationWide } from '../common/decorators/organization-wide.decorator.js';
 
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Controller('subscriptions')
@@ -16,6 +17,7 @@ export class SubscriptionsController {
 
   @UseGuards(TenantGuard)
   @Roles(StaffRole.ORGANIZATION_ADMIN, StaffRole.BRANCH_ADMIN)
+  @OrganizationWide()
   @Get('current')
   async getCurrentSubscription(@CurrentUser() user: AuthenticatedUser) {
     return this.subscriptionsService.getCurrentSubscription(user.clinicId!);
@@ -23,6 +25,7 @@ export class SubscriptionsController {
 
   @UseGuards(TenantGuard)
   @Roles(StaffRole.ORGANIZATION_ADMIN, StaffRole.BRANCH_ADMIN)
+  @OrganizationWide()
   @Get('history')
   async getSubscriptionHistory(@CurrentUser() user: AuthenticatedUser) {
     return this.subscriptionsService.getSubscriptionHistory(user.clinicId!);

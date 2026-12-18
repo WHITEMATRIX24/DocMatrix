@@ -14,6 +14,7 @@ import { SubscriptionsService } from '../subscriptions/subscriptions.service.js'
 
 
 const user: any = {
+  branchId: 'branch-a',
   id: 'staff-a',
   clinicId: 'clinic-a',
   role: 'DOCTOR',

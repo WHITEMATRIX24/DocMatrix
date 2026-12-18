@@ -12,11 +12,18 @@ import { UpdateStaffDto } from './dto/update-staff.dto.js';
 import { AuthenticatedUser } from '../common/decorators/current-user.decorator.js';
 import { AuditLogService } from '../common/services/audit-log.service.js';
 import { assignableStaffRoles, assertAssignableStaffRole, assertManageableStaff } from './staff-management.policy.js';
+import { ensurePrimaryBranch, lockBranch, lockStaff } from './branch.util.js';
+import { Prisma, StaffRole } from '@prisma/client';
 
 const STAFF_SELECT = {
   id: true, email: true, fullName: true, phone: true, role: true,
   isActive: true, isPrimaryContact: true, createdAt: true, updatedAt: true,
+  branchId: true, branch: { select: { id: true, name: true } },
 } as const;
+
+/** Branch Admins only ever reach staff of their own branch. */
+const branchScope = (actor: AuthenticatedUser) =>
+  actor.role === StaffRole.BRANCH_ADMIN ? { branchId: actor.branchId! } : {};
 
 interface ClinicExtendedSettings {
   displayName?: string;
@@ -200,22 +207,50 @@ export class ClinicsService {
     });
   }
 
-  async getClinicStaff(clinicId: string) {
-    if (!clinicId) throw new ForbiddenException('A clinic is required.');
+  /** `branch` is a branch id or "unassigned"; omitted means every branch in the actor's scope. */
+  async getClinicStaff(clinicId: string, actor: AuthenticatedUser, branch?: string) {
+    assignableStaffRoles(clinicId, actor);
     return this.prisma.user.findMany({
-      where: { clinicId },
-      select: {
-        id: true,
-        email: true,
-        fullName: true,
-        phone: true,
-        role: true,
-        isActive: true,
-        isPrimaryContact: true,
-        createdAt: true,
-      },
+      where: { clinicId, ...(await this.staffListFilter(clinicId, actor, branch)) },
+      select: STAFF_SELECT,
       orderBy: { createdAt: 'asc' },
     });
+  }
+
+  private async staffListFilter(clinicId: string, actor: AuthenticatedUser, branch?: string): Promise<Prisma.UserWhereInput> {
+    if (branch !== undefined && typeof branch !== 'string') throw new BadRequestException('Select a single branch.');
+    if (actor.role === StaffRole.BRANCH_ADMIN) {
+      if (branch && branch !== actor.branchId) throw new NotFoundException('Branch not found in this clinic.');
+      return branchScope(actor);
+    }
+    if (!branch) return {};
+    // Organization Admins are organization-wide by design, so they are not "unassigned".
+    if (branch === 'unassigned') return { branchId: null, role: { not: StaffRole.ORGANIZATION_ADMIN } };
+    const found = await this.prisma.branch.findFirst({ where: { id: branch, clinicId }, select: { id: true } });
+    if (!found) throw new NotFoundException('Branch not found in this clinic.');
+    return { branchId: branch };
+  }
+
+  /** The branch must belong to this clinic and be active; it stays locked until the transaction ends. */
+  private async assertBranchAcceptsStaff(tx: Prisma.TransactionClient, clinicId: string, branchId: string) {
+    const branch = await lockBranch(tx, clinicId, branchId, 'SHARE');
+    if (!branch) throw new NotFoundException('Branch not found in this clinic.');
+    if (!branch.isActive) throw new BadRequestException('Staff cannot be assigned to or activated in an inactive branch.');
+  }
+
+  private async branchForNewStaff(tx: Prisma.TransactionClient, clinicId: string, dto: CreateStaffDto, actor: AuthenticatedUser) {
+    if (dto.role === StaffRole.ORGANIZATION_ADMIN) {
+      if (dto.branchId) throw new BadRequestException('Organization Administrators are not assigned to a branch.');
+      return null;
+    }
+    if (actor.role === StaffRole.BRANCH_ADMIN && dto.branchId && dto.branchId !== actor.branchId) {
+      throw new NotFoundException('Branch not found in this clinic.');
+    }
+    const branchId = actor.role === StaffRole.BRANCH_ADMIN
+      ? actor.branchId!
+      : dto.branchId ?? (await ensurePrimaryBranch(tx, clinicId)).id;
+    await this.assertBranchAcceptsStaff(tx, clinicId, branchId);
+    return branchId;
   }
 
   getAssignableStaffRoles(clinicId: string, actor: AuthenticatedUser) {
@@ -230,6 +265,18 @@ export class ClinicsService {
       description: `Staff account ${action.toLowerCase().replace(/_/g, ' ')}.`,
       metadata: { staffId, ...metadata },
     });
+  }
+
+  /**
+   * Locks the actor and any target, then returns the actor as currently stored.
+   * The request's copy may predate a concurrent transfer, demotion or deactivation.
+   */
+  private async lockActor(tx: Prisma.TransactionClient, clinicId: string,
+    actor: AuthenticatedUser, targetId?: string): Promise<AuthenticatedUser> {
+    const rows = await lockStaff(tx, clinicId, targetId ? [actor.id, targetId] : [actor.id]);
+    const current = rows.find(row => row.id === actor.id);
+    if (!current?.isActive) throw new ForbiddenException('Your account can no longer manage staff.');
+    return Object.assign({}, actor, { role: current.role, branchId: current.branchId });
   }
 
   async addStaff(clinicId: string, dto: CreateStaffDto, actor: AuthenticatedUser) {
@@ -251,21 +298,26 @@ export class ClinicsService {
     const passwordHash = await bcrypt.hash(dto.password, salt);
 
     try {
-      const staff = await this.prisma.user.create({
-        data: {
-          clinicId,
-          email: dto.email.toLowerCase().trim(),
-          passwordHash,
-          fullName: dto.fullName.trim(),
-          phone: dto.phone?.trim() || null,
-          role: dto.role,
-          isPlatformAdmin: false,
-          isPrimaryContact: false,
-          isActive: true,
-        },
-        select: STAFF_SELECT,
+      const staff = await this.prisma.$transaction(async tx => {
+        const current = await this.lockActor(tx, clinicId, actor);
+        assertAssignableStaffRole(clinicId, current, dto.role);
+        return tx.user.create({
+          data: {
+            clinicId,
+            branchId: await this.branchForNewStaff(tx, clinicId, dto, current),
+            email: dto.email.toLowerCase().trim(),
+            passwordHash,
+            fullName: dto.fullName.trim(),
+            phone: dto.phone?.trim() || null,
+            role: dto.role,
+            isPlatformAdmin: false,
+            isPrimaryContact: false,
+            isActive: true,
+          },
+          select: STAFF_SELECT,
+        });
       });
-      this.recordStaffEvent(clinicId, actor, 'STAFF_CREATED', staff.id, { role: staff.role });
+      this.recordStaffEvent(clinicId, actor, 'STAFF_CREATED', staff.id, { role: staff.role, branchId: staff.branchId });
       return staff;
     } catch (error) {
       if ((error as { code?: string })?.code === 'P2002') {
@@ -280,18 +332,38 @@ export class ClinicsService {
     if (dto.role !== undefined) assertAssignableStaffRole(clinicId, actor, dto.role);
     if (dto.fullName !== undefined && !dto.fullName.trim()) throw new BadRequestException('Full name is required.');
     const { updated, previous } = await this.prisma.$transaction(async tx => {
-      const user = await tx.user.findFirst({ where: { id: staffId, clinicId } });
+      const current = await this.lockActor(tx, clinicId, actor, staffId);
+      if (dto.role !== undefined) assertAssignableStaffRole(clinicId, current, dto.role);
+      const user = await tx.user.findFirst({ where: { id: staffId, clinicId, ...branchScope(current) } });
       if (!user) throw new NotFoundException('Staff member not found in this clinic.');
-      assertManageableStaff(clinicId, actor, user);
+      assertManageableStaff(clinicId, current, user);
+      if (current.role === StaffRole.BRANCH_ADMIN && dto.branchId !== undefined && dto.branchId !== user.branchId) {
+        throw new ForbiddenException('Only Organization Administrators may move staff between branches.');
+      }
       if (user.isPrimaryContact && (dto.isActive === false || (dto.role && dto.role !== user.role))) {
         throw new BadRequestException('The primary clinic owner cannot be deactivated or demoted.');
       }
       if (staffId === actor.id && (dto.isActive === false || (dto.role && dto.role !== user.role))) {
         throw new BadRequestException('You cannot deactivate or change the role of your own account.');
       }
+      const role = dto.role ?? user.role;
+      let branchId: string | null = user.branchId ?? null;
+      if (role === StaffRole.ORGANIZATION_ADMIN) {
+        if (dto.branchId !== undefined) throw new BadRequestException('Organization Administrators are not assigned to a branch.');
+        branchId = null;
+      } else if (dto.branchId !== undefined) {
+        branchId = dto.branchId;
+      } else if (user.role === StaffRole.ORGANIZATION_ADMIN) {
+        branchId = (await ensurePrimaryBranch(tx, clinicId)).id;
+      }
+      const branchChanged = branchId !== (user.branchId ?? null);
+      if (branchId && (branchChanged || (dto.isActive === true && !user.isActive))) {
+        await this.assertBranchAcceptsStaff(tx, clinicId, branchId);
+      }
       const updated = await tx.user.update({
         where: { id_clinicId: { id: staffId, clinicId } },
         data: {
+          ...(branchChanged && { branchId }),
           ...(dto.fullName !== undefined && { fullName: dto.fullName.trim() }),
           ...(dto.phone !== undefined && { phone: dto.phone?.trim() || null }),
           ...(dto.role !== undefined && { role: dto.role }),
@@ -299,17 +371,20 @@ export class ClinicsService {
         },
         select: STAFF_SELECT,
       });
-      if ((dto.role !== undefined && dto.role !== user.role) ||
+      if (branchChanged || (dto.role !== undefined && dto.role !== user.role) ||
         (dto.isActive !== undefined && dto.isActive !== user.isActive)) {
         await tx.userSession.updateMany({
           where: { userId: staffId, clinicId, isRevoked: false },
-          data: { isRevoked: true, revocationReason: 'Staff role or account status changed by clinic administrator' },
+          data: { isRevoked: true, revocationReason: 'Staff role, branch or account status changed by clinic administrator' },
         });
       }
       return { updated, previous: user };
     });
     if (updated.role !== previous.role) {
       this.recordStaffEvent(clinicId, actor, 'STAFF_ROLE_CHANGED', staffId, { previousRole: previous.role, role: updated.role });
+    }
+    if ((updated.branchId ?? null) !== (previous.branchId ?? null)) {
+      this.recordStaffEvent(clinicId, actor, 'STAFF_BRANCH_CHANGED', staffId, { previousBranchId: previous.branchId ?? null, branchId: updated.branchId ?? null });
     }
     if (updated.isActive !== previous.isActive) {
       this.recordStaffEvent(clinicId, actor, updated.isActive ? 'STAFF_ACTIVATED' : 'STAFF_DEACTIVATED', staffId);
@@ -321,9 +396,10 @@ export class ClinicsService {
   async deleteStaff(clinicId: string, staffId: string, actor: AuthenticatedUser) {
     assignableStaffRoles(clinicId, actor);
     const removed = await this.prisma.$transaction(async tx => {
-      const user = await tx.user.findFirst({ where: { id: staffId, clinicId } });
+      const current = await this.lockActor(tx, clinicId, actor, staffId);
+      const user = await tx.user.findFirst({ where: { id: staffId, clinicId, ...branchScope(current) } });
       if (!user) throw new NotFoundException('Staff member not found in this clinic.');
-      assertManageableStaff(clinicId, actor, user);
+      assertManageableStaff(clinicId, current, user);
       if (user.isPrimaryContact || staffId === actor.id) {
         throw new BadRequestException('The primary owner and your own account cannot be removed.');
       }

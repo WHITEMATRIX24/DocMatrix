@@ -41,6 +41,8 @@ Reflect.defineMetadata('design:paramtypes', [AppointmentsService], AppointmentsC
 Reflect.defineMetadata('design:paramtypes', [AuthenticatedUser, CreatePrescriptionDto], PrescriptionsController.prototype, 'createPrescription');
 
 describe('Clinic-owner staff management HTTP/RBAC (synthetic persistence only)', () => {
+  // Creating staff runs a real bcrypt hash (cost 12, about 1.2 s here), which exceeds the 5 s default when the suite runs in parallel.
+  vi.setConfig({ testTimeout: 30_000 });
   let app: any, db: any, auth: AuthService, sessions: SessionService, service: ClinicsService;
   let users: Map<string, any>, sessionRows: Map<string, any>, audit: any, billing: any;
   const password = 'Synthetic-Staff-2026!';
@@ -53,7 +55,7 @@ describe('Clinic-owner staff management HTTP/RBAC (synthetic persistence only)',
     for (const [id, clinicId, role, primary] of [
       ['owner-a', 'clinic-a', 'ORGANIZATION_ADMIN', true], ['owner-b', 'clinic-b', 'ORGANIZATION_ADMIN', true],
       ['branch-a', 'clinic-a', 'BRANCH_ADMIN', false],
-    ] as const) users.set(id, { id, clinicId, role, fullName: id, email: `${id}@docmatrix.test`, passwordHash: bcrypt.hashSync(password, 4), isPrimaryContact: primary, isPlatformAdmin: false, isActive: true });
+    ] as const) users.set(id, { id, clinicId, role, fullName: id, email: `${id}@docmatrix.test`, passwordHash: bcrypt.hashSync(password, 4), isPrimaryContact: primary, isPlatformAdmin: false, isActive: true, branchId: role === 'BRANCH_ADMIN' ? 'main-a' : null });
     db = {
       clinic: { findUnique: vi.fn(async () => ({ status: 'ACTIVE' })) },
       user: {
@@ -77,6 +79,12 @@ describe('Clinic-owner staff management HTTP/RBAC (synthetic persistence only)',
         findUnique: vi.fn(async ({ where }: any) => [...sessionRows.values()].find(s => matches(s, where)) || null),
         updateMany: vi.fn(async ({ where, data }: any) => { let count = 0; for (const s of sessionRows.values()) if (matches(s, where)) { Object.assign(s, data); count++; } return { count }; }),
       },
+      // Single-branch clinic: only its primary branch exists.
+      branch: { findFirst: vi.fn(async () => ({ id: 'main-a', isActive: true, isPrimary: true })), count: vi.fn(async () => 1) },
+      // Row locks: staff rows come from the map; anything else is the branch.
+      $queryRaw: vi.fn(async (sql: any, ...values: any[]) => sql.join('').includes('FROM "User"')
+        ? [...users.values()].filter(u => u.clinicId === values[0] && values[1].values.includes(u.id))
+        : [{ id: 'main-a', isActive: true, isPrimary: true }]),
       clinicalNote: { findMany: vi.fn(async () => []) },
       appointment: { findMany: vi.fn(async () => []) },
     };
@@ -189,7 +197,7 @@ describe('Clinic-owner staff management HTTP/RBAC (synthetic persistence only)',
     expect(roles.body.map((r: any) => r.value)).not.toContain('BRANCH_ADMIN');
     expect((await create(StaffRole.ORGANIZATION_ADMIN, token)).status).toBe(403);
     expect((await call('patch', '/clinics/my-clinic/staff/branch-a', token).send({ role: 'ORGANIZATION_ADMIN' })).status).toBe(403);
-    expect((await call('patch', '/clinics/my-clinic/staff/owner-a', token).send({ fullName: 'Wrong' })).status).toBe(403);
+    expect((await call('patch', '/clinics/my-clinic/staff/owner-a', token).send({ fullName: 'Wrong' })).status).toBe(404);
   });
   it('deactivation and removal revoke access, while reactivation requires a new login', async () => {
     const created = await create(StaffRole.RECEPTIONIST); const old = await login(created.body.id); const owner = await login('owner-a');

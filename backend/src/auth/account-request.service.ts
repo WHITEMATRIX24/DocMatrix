@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { RateLimiterService } from '../common/services/rate-limiter.service.js';
 import { MfaService } from './mfa.service.js';
+import { ensurePrimaryBranch } from '../clinics/branch.util.js';
 
 export const ACCOUNT_REQUEST_MESSAGE = 'Request received. Try signing in shortly, or use password recovery if you need help accessing your account.';
 export const RESET_REQUEST_MESSAGE = 'If this address has an active account, a password recovery link will be sent.';
@@ -69,6 +70,7 @@ export class AccountRequestService implements OnModuleInit, OnModuleDestroy {
         city: dto.city || null, state: dto.state || null, country: dto.country || 'India',
         address: dto.address || null, practiceType: dto.practiceType || 'Solo',
       } });
+      await ensurePrimaryBranch(tx, clinic.id);
       await tx.user.create({ data: { clinicId: clinic.id, email: dto.email, passwordHash: dto.passwordHash,
         fullName: dto.fullName.trim(), phone: dto.mobile, role: 'ORGANIZATION_ADMIN',
         isPlatformAdmin: false, isPrimaryContact: true, isActive: true } });

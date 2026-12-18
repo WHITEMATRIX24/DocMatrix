@@ -17,12 +17,27 @@ import { RateLimiterService } from '../common/services/rate-limiter.service.js';
 import { AuditLogService } from '../common/services/audit-log.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterClinicDto } from './dto/register-clinic.dto.js';
+import { ensurePrimaryBranch } from '../clinics/branch.util.js';
 
 const dummyPasswordHashes = new Map(Array.from({ length: 9 }, (_, index) => {
   const rounds = index + 4;
   return [rounds, bcrypt.hashSync(randomBytes(32).toString('hex'), rounds)] as const;
 }));
 const dummyPasswordHash = dummyPasswordHashes.get(12)!;
+
+const ACTIVE_BRANCH_COUNT = { _count: { select: { branches: { where: { isActive: true } } } } } as const;
+
+/** What the client needs to scope its menus; the API enforces the same rules itself. */
+const branchContext = (user: { branchId?: string | null; clinic?: any }) => ({
+  branchId: user.branchId ?? null,
+  multiBranch: (user.clinic?._count?.branches ?? 0) > 1,
+});
+
+const withoutCounts = <T extends object | null | undefined>(clinic: T) => {
+  if (!clinic) return clinic;
+  const { _count, ...rest } = clinic as T & { _count?: unknown };
+  return rest;
+};
 
 @Injectable()
 export class AuthService {
@@ -94,6 +109,7 @@ export class AuthService {
             name: true,
             slug: true,
             status: true,
+            ...ACTIVE_BRANCH_COUNT,
           },
         },
       },
@@ -189,6 +205,7 @@ export class AuthService {
         fullName: user.fullName,
         role: user.role,
         clinicId: user.clinicId,
+        ...branchContext(user),
         clinicName: user.clinic?.name,
         isPlatformAdmin: user.isPlatformAdmin,
         isPrimaryContact: user.isPrimaryContact,
@@ -237,6 +254,9 @@ export class AuthService {
           practiceType: dto.practiceType || 'Solo',
         },
       });
+
+      // The first branch; the registering Organization Admin stays organization-wide.
+      await ensurePrimaryBranch(tx, clinic.id);
 
       const user = await tx.user.create({
         data: {
@@ -292,6 +312,8 @@ export class AuthService {
         fullName: result.user.fullName,
         role: result.user.role,
         clinicId: result.clinic.id,
+        branchId: null,
+        multiBranch: false,
         clinicName: result.clinic.name,
         isPlatformAdmin: false,
         isPrimaryContact: true,
@@ -323,6 +345,7 @@ export class AuthService {
             name: true,
             slug: true,
             status: true,
+            ...ACTIVE_BRANCH_COUNT,
           },
         },
       },
@@ -358,6 +381,7 @@ export class AuthService {
         fullName: user.fullName,
         role: user.role,
         clinicId: user.clinicId,
+        ...branchContext(user),
         clinicName: user.clinic?.name,
         isPlatformAdmin: user.isPlatformAdmin,
         isPrimaryContact: user.isPrimaryContact,
@@ -412,6 +436,7 @@ export class AuthService {
             state: true,
             timezone: true,
             currency: true,
+            ...ACTIVE_BRANCH_COUNT,
           },
         },
       },
@@ -428,7 +453,10 @@ export class AuthService {
       fullName: user.fullName,
       role: user.role,
       clinicId: user.clinicId,
-      clinic: user.clinic,
+      ...branchContext(user),
+      // Same field as sign-in and refresh, so a profile refresh does not drop the clinic name.
+      clinicName: user.clinic?.name,
+      clinic: withoutCounts(user.clinic),
       isPlatformAdmin: user.isPlatformAdmin,
       isPrimaryContact: user.isPrimaryContact,
         canPractice: isVerifiedPractitioner(user),

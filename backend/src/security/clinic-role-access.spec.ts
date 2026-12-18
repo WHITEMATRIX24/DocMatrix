@@ -49,7 +49,7 @@ describe('Clinic role boundaries over HTTP (synthetic persistence)', () => {
       const req = context.switchToHttp().getRequest();
       const role = req.headers['x-test-role'];
       if (!role) throw new UnauthorizedException();
-      req.user = { id: 'synthetic-staff', role, clinicId: req.headers['x-no-clinic'] ? null : 'clinic-a',
+      req.user = { id: 'synthetic-staff', role, branchId: 'branch-a', clinicId: req.headers['x-no-clinic'] ? null : 'clinic-a',
         isPlatformAdmin: req.headers['x-platform'] === 'true' };
       return true;
     } }).compile();

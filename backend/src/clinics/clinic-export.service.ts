@@ -47,7 +47,9 @@ export class ClinicExportService {
         tariffs: await tx.serviceTariff.findMany({ where: { clinicId } }), expenses: await tx.expense.findMany({ where: { clinicId } }),
         inventory: await tx.inventoryItem.findMany({ where: { clinicId }, include: { batches: true } }),
         inventoryAudits: await tx.inventoryAudit.findMany({ where: { clinicId } }), enquiries: await tx.enquiry.findMany({ where: { clinicId } }),
-        staff: await tx.user.findMany({ where: { clinicId }, select: { id: true, fullName: true, email: true, role: true, isActive: true } }),
+        // branchId is null for Organization Admins and for staff not yet assigned to a branch.
+        branches: await tx.branch.findMany({ where: { clinicId }, orderBy: [{ isPrimary: 'desc' }, { name: 'asc' }] }),
+        staff: await tx.user.findMany({ where: { clinicId }, select: { id: true, fullName: true, email: true, role: true, isActive: true, branchId: true } }),
       };
       return {
         clinic,

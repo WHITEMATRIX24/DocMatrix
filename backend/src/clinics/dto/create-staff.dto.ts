@@ -29,4 +29,11 @@ export class CreateStaffDto {
   @IsOptional()
   @MaxLength(40)
   phone?: string;
+
+  /** Defaults to the actor's branch (Branch Admin) or the primary branch. */
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  branchId?: string;
 }
