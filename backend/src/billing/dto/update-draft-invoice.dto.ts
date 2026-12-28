@@ -4,6 +4,7 @@ import {
   IsDateString,
   IsOptional,
   IsString,
+  MaxLength,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -44,5 +45,10 @@ export class UpdateDraftInvoiceDto {
   @ValidateNested({ each: true })
   @Type(() => CreateInvoiceLineItemDto)
   items?: CreateInvoiceLineItemDto[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
 }
 

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -158,8 +159,25 @@ export class BillingController {
   async deleteInvoice(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,
+    @Body() dto?: { reason?: string },
+    @Query('reason') queryReason?: string,
   ) {
-    return this.billingService.deleteInvoice(user.clinicId!, user, id);
+    return this.billingService.deleteInvoice(user.clinicId!, user, id, dto?.reason || queryReason);
+  }
+
+  @RequireBillingPermissions(BillingPermission.INVOICE_READ)
+  @Get('history')
+  async getFinancialHistory(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('entityType') entityType?: string,
+    @Query('entityId') entityId?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.billingService.getFinancialHistory(user.clinicId!, user, {
+      entityType,
+      entityId,
+      limit,
+    });
   }
 
   // ==========================================
@@ -228,7 +246,7 @@ export class BillingController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: CreateTariffDto,
   ) {
-    return this.billingService.createTariff(user.clinicId!, dto);
+    return this.billingService.createTariff(user.clinicId!, dto, user);
   }
 
   @RequireBillingPermissions(BillingPermission.TARIFF_READ)
@@ -256,7 +274,10 @@ export class BillingController {
     @Param('id') id: string,
     @Body() dto: UpdateTariffDto,
   ) {
-    return this.billingService.updateTariff(user.clinicId!, id, dto);
+    if (!dto.reason?.trim()) {
+      throw new BadRequestException('A reason is required when updating a service tariff.');
+    }
+    return this.billingService.updateTariff(user.clinicId!, id, dto, user);
   }
 
   @RequireBillingPermissions(BillingPermission.TARIFF_MANAGE)
@@ -264,8 +285,19 @@ export class BillingController {
   async toggleTariffActive(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,
+    @Body() dto?: { reason?: string },
   ) {
-    return this.billingService.toggleTariffActive(user.clinicId!, id);
+    return this.billingService.toggleTariffActive(user.clinicId!, id, user, dto?.reason);
+  }
+
+  @RequireBillingPermissions(BillingPermission.TARIFF_MANAGE)
+  @Post('tariffs/:id/archive')
+  async archiveTariff(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: VoidInvoiceDto,
+  ) {
+    return this.billingService.deleteTariff(user.clinicId!, id, user, dto.reason);
   }
 
   @RequireBillingPermissions(BillingPermission.TARIFF_MANAGE)
@@ -273,8 +305,10 @@ export class BillingController {
   async deleteTariff(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,
+    @Body() dto?: { reason?: string },
+    @Query('reason') queryReason?: string,
   ) {
-    return this.billingService.deleteTariff(user.clinicId!, id);
+    return this.billingService.deleteTariff(user.clinicId!, id, user, dto?.reason || queryReason);
   }
 
   // ==========================================
@@ -321,7 +355,20 @@ export class BillingController {
     @Param('id') id: string,
     @Body() dto: UpdateExpenseDto,
   ) {
-    return this.billingService.updateExpense(user.clinicId!, id, dto);
+    if (!dto.reason?.trim()) {
+      throw new BadRequestException('A reason is required when editing an expense.');
+    }
+    return this.billingService.updateExpense(user.clinicId!, id, dto, user);
+  }
+
+  @RequireBillingPermissions(BillingPermission.EXPENSE_MANAGE)
+  @Post('expenses/:id/void')
+  async voidExpense(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: VoidInvoiceDto,
+  ) {
+    return this.billingService.voidExpense(user.clinicId!, user, id, dto.reason);
   }
 
   @RequireBillingPermissions(BillingPermission.EXPENSE_MANAGE)
@@ -329,7 +376,9 @@ export class BillingController {
   async deleteExpense(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,
+    @Body() dto?: { reason?: string },
+    @Query('reason') queryReason?: string,
   ) {
-    return this.billingService.deleteExpense(user.clinicId!, id);
+    return this.billingService.deleteExpense(user.clinicId!, id, user, dto?.reason || queryReason);
   }
 }

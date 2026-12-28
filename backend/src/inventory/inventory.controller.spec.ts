@@ -38,6 +38,7 @@ describe('InventoryController Multi-Tenant Isolation', () => {
       updateBatch: vi.fn(),
       adjustStock: vi.fn(),
       getAudits: vi.fn(),
+      getStockMovements: vi.fn(),
       confirmDeduction: vi.fn(),
     };
 
@@ -82,8 +83,62 @@ describe('InventoryController Multi-Tenant Isolation', () => {
     };
 
     await controller.createItem(userClinicA, dto);
-    expect(service.createItem).toHaveBeenCalledWith(clinicAId, dto);
-    expect(service.createItem).not.toHaveBeenCalledWith(clinicBId, dto);
+    expect(service.createItem).toHaveBeenCalledWith(clinicAId, dto, userClinicA);
+    expect(service.createItem).not.toHaveBeenCalledWith(clinicBId, dto, expect.anything());
+  });
+
+  it('requires a reason for stock adjustments and passes actor context to service', async () => {
+    await expect(
+      controller.adjustStock(userClinicA, {
+        itemId: 'item-1',
+        batchNumber: 'LOT-1',
+        adjustmentAmount: 10,
+      }),
+    ).rejects.toThrow(/reason is required/i);
+
+    await controller.adjustStock(userClinicA, {
+      itemId: 'item-1',
+      batchNumber: 'LOT-1',
+      adjustmentAmount: 10,
+      reason: 'Cycle count correction',
+    });
+    expect(service.adjustStock).toHaveBeenCalledWith(
+      clinicAId,
+      expect.objectContaining({ adjustmentAmount: 10, reason: 'Cycle count correction' }),
+      userClinicA,
+    );
+  });
+
+  it('requires a reason when batch edit changes quantity and passes actor context', async () => {
+    await expect(
+      controller.updateBatch(userClinicA, {
+        itemId: 'item-1',
+        batchNumber: 'LOT-1',
+        quantity: 25,
+      }),
+    ).rejects.toThrow(/reason is required/i);
+
+    await controller.updateBatch(userClinicA, {
+      itemId: 'item-1',
+      batchNumber: 'LOT-1',
+      quantity: 25,
+      reason: 'Physical recount update',
+    });
+    expect(service.updateBatch).toHaveBeenCalledWith(
+      clinicAId,
+      expect.objectContaining({ quantity: 25, reason: 'Physical recount update' }),
+      userClinicA,
+    );
+  });
+
+  it('scopes getStockMovements strictly to the authenticated clinicId', async () => {
+    vi.mocked(service.getStockMovements).mockResolvedValueOnce([]);
+    await controller.getStockMovements(userClinicB, 'RECEIPT', 'item-1', 'gloves');
+    expect(service.getStockMovements).toHaveBeenCalledWith(clinicBId, {
+      movementType: 'RECEIPT',
+      itemId: 'item-1',
+      search: 'gloves',
+    });
   });
 
   it('scopes getMovements (deduction audits) strictly to the authenticated clinicId', async () => {

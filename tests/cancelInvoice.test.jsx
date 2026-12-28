@@ -79,21 +79,18 @@ describe('Cancel Invoice functionality', () => {
       )
     })
 
-    it('allows permanently removing a cancelled invoice, and rejects removing active invoices', async () => {
+    it('retains cancelled invoices permanently, voids draft invoices without deleting, and rejects deleting active invoices', async () => {
       const activeInv = createItemisedInvoice({
         patientId: 'pt-1001',
         items: [{ id: 'srv-1', name: 'Scaling', qty: 1, unitPrice: 1000, discount: 0, gstRate: 0 }],
       })
 
-      // Cannot remove active invoice
-      await expect(removeInvoiceRecord(activeInv.id)).rejects.toThrow(/Only cancelled or draft invoices can be removed/i)
+      // Cannot delete active or cancelled invoices permanently
+      await expect(removeInvoiceRecord(activeInv.id)).rejects.toThrow(/immutable and cannot be permanently deleted/i)
 
-      // Cancel invoice first
+      // Cancel invoice first -> retained permanently
       await cancelInvoiceRecord(activeInv.id, 'Entered by mistake')
-
-      // Now remove is allowed
-      const result = await removeInvoiceRecord(activeInv.id)
-      expect(result).toBe(true)
+      await expect(removeInvoiceRecord(activeInv.id)).rejects.toThrow(/immutable and cannot be permanently deleted/i)
 
       // Trying to remove non-existent invoice returns false
       expect(await removeInvoiceRecord('INV-NON-EXISTENT')).toBe(false)
@@ -217,15 +214,13 @@ describe('Cancel Invoice functionality', () => {
       expect(within(drawer).getAllByText(/Patient did not attend/i).length).toBeGreaterThan(0)
     })
 
-    it('renders Remove Invoice button in drawer footer for cancelled invoices', async () => {
+    it('does not render Remove Invoice button for cancelled invoices and preserves them for audit', async () => {
       const inv = createItemisedInvoice({
         patientId: 'pt-1001',
         items: [{ id: 'srv-1', name: 'Extraction', qty: 1, unitPrice: 2000, discount: 0, gstRate: 0 }],
       })
 
       await cancelInvoiceRecord(inv.id, 'Duplicate consultation')
-
-      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
 
       render(
         <MemoryRouter>
@@ -240,20 +235,9 @@ describe('Cancel Invoice functionality', () => {
       fireEvent.click(screen.getByText(inv.id))
       const drawer = await screen.findByRole('dialog', { name: new RegExp(`Invoice ${inv.id}`, 'i') })
 
-      // Footer has Remove Invoice button
-      const removeInvoiceBtn = within(drawer).getByRole('button', { name: /Remove Invoice/i })
-      expect(removeInvoiceBtn).toBeInTheDocument()
-
-      fireEvent.click(removeInvoiceBtn)
-      expect(confirmSpy).toHaveBeenCalled()
-
-      // Drawer closes and invoice is permanently removed
-      await waitFor(() => {
-        expect(screen.queryByRole('dialog', { name: new RegExp(`Invoice ${inv.id}`, 'i') })).not.toBeInTheDocument()
-        expect(screen.queryByText(inv.id)).not.toBeInTheDocument()
-      })
-
-      confirmSpy.mockRestore()
+      // Permanent deletion button is removed; cancelled invoice remains visible
+      expect(within(drawer).queryByRole('button', { name: /Remove Invoice/i })).not.toBeInTheDocument()
+      expect(within(drawer).getAllByText(/Duplicate consultation/i).length).toBeGreaterThan(0)
     })
   })
 })

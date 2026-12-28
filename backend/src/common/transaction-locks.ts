@@ -24,7 +24,13 @@ export async function lockInventoryItems(
   clinicId: string,
   identifiers: string[],
 ): Promise<void> {
-  const values = [...new Set(identifiers)].sort();
+  const expanded = identifiers.flatMap((id) => {
+    const trimmed = typeof id === 'string' ? id.trim() : '';
+    const normalized = trimmed.replace(/\s+/g, '').toUpperCase();
+    if (!trimmed) return [];
+    return normalized && normalized !== trimmed ? [trimmed, normalized] : [trimmed];
+  });
+  const values = [...new Set(expanded)].sort();
   if (!values.length) return;
   await tx.$queryRaw(Prisma.sql`
     SELECT "id" FROM "InventoryItem" WHERE "clinicId" = ${clinicId}

@@ -24,6 +24,7 @@ export const OPERATION_ROLES = {
   'consent.verify': [...admins, 'DOCTOR'],
   'consent.template.manage': admins,
   'inventory.read': [...intake, 'PHARMACIST', 'ACCOUNTANT'],
+  'inventory.expiry.override': [...admins, 'PHARMACIST'],
   'billing.invoice.read': billing,
   'billing.invoice.create': billing,
   'billing.tariff.read': billing,

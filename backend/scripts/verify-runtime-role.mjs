@@ -18,7 +18,11 @@ try {
   await db.query('SELECT 1 FROM "Patient" LIMIT 0');
   await db.query('UPDATE "AuditEvent" SET "forwardAttempts"="forwardAttempts" WHERE false');
   for (const statement of ['UPDATE "AuditEvent" SET description=description WHERE false',
-    'DELETE FROM "ConsentRevision" WHERE false', 'SELECT 1 FROM "_prisma_migrations" LIMIT 0']) {
+    'DELETE FROM "ConsentRevision" WHERE false', 'UPDATE "InventoryMovement" SET reason=reason WHERE false',
+    'DELETE FROM "InventoryMovement" WHERE false', 'UPDATE "FinancialChangeHistory" SET reason=reason WHERE false',
+    'DELETE FROM "FinancialChangeHistory" WHERE false', 'DELETE FROM "Invoice" WHERE false',
+    'DELETE FROM "InvoicePayment" WHERE false', 'DELETE FROM "Expense" WHERE false',
+    'DELETE FROM "ServiceTariff" WHERE false', 'SELECT 1 FROM "_prisma_migrations" LIMIT 0']) {
     await assert.rejects(db.query(statement), error => error.code === '42501');
   }
   console.log('Runtime role rehearsal passed: application access permitted; DDL, audit tampering and migration-history access denied.');

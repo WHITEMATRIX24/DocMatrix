@@ -136,4 +136,90 @@ describe.skipIf(!url)('Invoice creation integrity on PostgreSQL', () => {
     expect(saved).toMatchObject({ dateOfBirth: null, age: 42 });
   });
 
+  it('prevents permanent deletion of drafts, voided invoices, expenses, and unlinked tariffs while retaining immutable change history', async () => {
+    const accountantUser = await db.user.create({
+      data: {
+        clinicId: clinic.id,
+        fullName: 'Audit Accountant',
+        email: `${randomUUID()}@example.test`,
+        passwordHash: 'no-login',
+        role: 'ACCOUNTANT',
+        emailVerifiedAt: new Date(),
+        mfaEnabled: true,
+      },
+    });
+    const accountant = {
+      id: accountantUser.id,
+      clinicId: clinic.id,
+      email: accountantUser.email,
+      fullName: accountantUser.fullName,
+      role: 'ACCOUNTANT',
+      isPlatformAdmin: false,
+    } as any;
+
+    // 1. Draft invoice delete transitions to VOID without removing row
+    const draft = await service.createDraftInvoice(clinic.id, accountant, request());
+    const voidedDraft = await service.deleteInvoice(clinic.id, accountant, draft.id, 'Draft no longer needed');
+    expect(voidedDraft.status).toBe('VOID');
+    expect(await db.invoice.findUnique({ where: { id: draft.id } })).not.toBeNull();
+    await expect(service.deleteInvoice(clinic.id, accountant, draft.id)).rejects.toThrow(/cannot be permanently deleted/i);
+
+    // 2. Unlinked tariff delete sets isActive = false instead of deleting row
+    const tariff = await service.createTariff(
+      clinic.id,
+      { name: `Audit Tariff ${randomUUID().slice(0, 6)}`, category: 'General', standardFee: 1000 },
+      accountant,
+    );
+    await service.updateTariff(
+      clinic.id,
+      tariff.id,
+      { standardFee: 1500, reason: 'Fee schedule annual revision' },
+      accountant,
+    );
+    await service.deleteTariff(clinic.id, tariff.id, accountant, 'Retired service');
+    const persistedTariff = await db.serviceTariff.findUniqueOrThrow({ where: { id: tariff.id } });
+    expect(persistedTariff.isActive).toBe(false);
+    expect(persistedTariff.archiveReason).toBe('Retired service');
+
+    // 3. Expense edit (1000 -> 1500) & void retain both historical values and block further edits
+    const expense = await service.createExpense(clinic.id, accountant, {
+      date: '2026-12-20',
+      category: 'DENTAL_SUPPLIES',
+      description: 'Lidocaine cartridges',
+      amount: 1000,
+    });
+    const updatedExpense = await service.updateExpense(
+      clinic.id,
+      expense.id,
+      { amount: 1500, reason: 'Supplier revised box rate' },
+      accountant,
+    );
+    expect(Number(updatedExpense.amount)).toBe(1500);
+    await service.voidExpense(clinic.id, accountant, expense.id, 'Duplicate supplier bill');
+    const persistedExpense = await db.expense.findUniqueOrThrow({ where: { id: expense.id } });
+    expect(persistedExpense.status).toBe('VOID');
+    expect(persistedExpense.voidReason).toBe('Duplicate supplier bill');
+    await expect(
+      service.updateExpense(clinic.id, expense.id, { amount: 900, reason: 'Edit after void' }, accountant),
+    ).rejects.toThrow(/Voided expenses cannot be edited/i);
+
+    const expHistory = await service.getFinancialHistory(clinic.id, accountant, {
+      entityType: 'EXPENSE',
+      entityId: expense.id,
+    });
+    expect([...expHistory].reverse().map((h) => [h.action, h.previousValues?.amount ?? null, h.newValues?.amount ?? null, h.reason])).toEqual([
+      ['CREATED', null, 1000, 'Expense recorded'],
+      ['UPDATED', 1000, 1500, 'Supplier revised box rate'],
+      ['VOIDED', 1500, 1500, 'Duplicate supplier bill'],
+    ]);
+
+    // DB trigger protects FinancialChangeHistory against modification/deletion
+    await expect(
+      db.financialChangeHistory.update({ where: { id: expHistory[0].id }, data: { reason: 'Tampered' } }),
+    ).rejects.toThrow(/append only/i);
+    await expect(
+      db.financialChangeHistory.delete({ where: { id: expHistory[0].id } }),
+    ).rejects.toThrow(/append only/i);
+  });
+
 });

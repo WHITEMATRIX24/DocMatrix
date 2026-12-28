@@ -103,6 +103,9 @@ export interface BackendTariff {
   gstClass: BackendGstClass
   gstRate: number | string
   isActive: boolean
+  archivedAt?: string | null
+  archivedByName?: string | null
+  archiveReason?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -119,6 +122,35 @@ export interface BackendExpense {
   mode: BackendPaymentMode
   reference?: string | null
   paidById?: string | null
+  status?: 'ACTIVE' | 'VOID'
+  voidedAt?: string | null
+  voidedById?: string | null
+  voidedByName?: string | null
+  voidReason?: string | null
+  createdAt: string
+}
+
+export interface BackendFinancialChangeHistory {
+  id: string
+  clinicId: string
+  entityType: 'INVOICE' | 'PAYMENT' | 'REFUND' | 'EXPENSE' | 'TARIFF'
+  entityId: string
+  entityReference?: string | null
+  action:
+    | 'CREATED'
+    | 'UPDATED'
+    | 'ISSUED'
+    | 'VOIDED'
+    | 'PAYMENT_RECORDED'
+    | 'REFUND_ISSUED'
+    | 'DEACTIVATED'
+    | 'REACTIVATED'
+  previousValues?: Record<string, any> | null
+  newValues?: Record<string, any> | null
+  reason: string
+  actorId?: string | null
+  actorName: string
+  actorRole?: string | null
   createdAt: string
 }
 
@@ -358,8 +390,19 @@ class BillingApiService {
     return apiClient.post(`/billing/invoices/${encodeURIComponent(id)}/cancel`, { reason })
   }
 
-  async deleteInvoice(id: string): Promise<{ success: boolean; message?: string }> {
-    return apiClient.delete(`/billing/invoices/${encodeURIComponent(id)}`)
+  async deleteInvoice(id: string, reason?: string): Promise<any> {
+    return apiClient.delete(
+      `/billing/invoices/${encodeURIComponent(id)}`,
+      reason ? { params: { reason } } : undefined,
+    )
+  }
+
+  async getFinancialHistory(params?: {
+    entityType?: 'INVOICE' | 'PAYMENT' | 'REFUND' | 'EXPENSE' | 'TARIFF' | 'ALL'
+    entityId?: string
+    limit?: number
+  }): Promise<BackendFinancialChangeHistory[]> {
+    return apiClient.get('/billing/history', params)
   }
 
   async createInvoiceFromTreatmentPlan(data: {
@@ -486,17 +529,24 @@ class BillingApiService {
       gstClass?: BackendGstClass
       gstRate?: number
       isActive?: boolean
+      reason?: string
     },
   ): Promise<BackendTariff> {
     return apiClient.patch(`/billing/tariffs/${encodeURIComponent(id)}`, data)
   }
 
-  async toggleTariffActive(id: string): Promise<BackendTariff> {
-    return apiClient.patch(`/billing/tariffs/${encodeURIComponent(id)}/toggle-active`)
+  async toggleTariffActive(id: string, reason?: string): Promise<BackendTariff> {
+    return apiClient.patch(
+      `/billing/tariffs/${encodeURIComponent(id)}/toggle-active`,
+      reason ? { reason } : undefined,
+    )
   }
 
-  async deleteTariff(id: string): Promise<any> {
-    return apiClient.delete(`/billing/tariffs/${encodeURIComponent(id)}`)
+  async deleteTariff(id: string, reason?: string): Promise<BackendTariff> {
+    return apiClient.delete(
+      `/billing/tariffs/${encodeURIComponent(id)}`,
+      reason ? { params: { reason } } : undefined,
+    )
   }
 
   // ── Expenses ────────────────────────────────────────────
@@ -505,6 +555,7 @@ class BillingApiService {
     fromDate?: string
     toDate?: string
     search?: string
+    status?: string
   }): Promise<BackendExpense[]> {
     return apiClient.get('/billing/expenses', params)
   }
@@ -539,13 +590,21 @@ class BillingApiService {
       amount?: number
       mode?: BackendPaymentMode
       reference?: string
+      reason?: string
     },
   ): Promise<BackendExpense> {
     return apiClient.patch(`/billing/expenses/${encodeURIComponent(id)}`, data)
   }
 
-  async deleteExpense(id: string): Promise<any> {
-    return apiClient.delete(`/billing/expenses/${encodeURIComponent(id)}`)
+  async voidExpense(id: string, reason: string): Promise<BackendExpense> {
+    return apiClient.post(`/billing/expenses/${encodeURIComponent(id)}/void`, { reason })
+  }
+
+  async deleteExpense(id: string, reason?: string): Promise<BackendExpense> {
+    return apiClient.delete(
+      `/billing/expenses/${encodeURIComponent(id)}`,
+      reason ? { params: { reason } } : undefined,
+    )
   }
 }
 

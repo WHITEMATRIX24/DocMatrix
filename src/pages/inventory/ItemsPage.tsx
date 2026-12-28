@@ -53,11 +53,15 @@ import {
   deleteInventoryItem,
   createNewInventoryItem,
   syncInventoryWithBackend,
+  getDefaultSelectableBatch,
+  isBatchExpired,
+  normalizeInventorySku,
   type SuggestionMode,
   type InventoryStockItem,
   type InventoryBatch,
   type InventoryCategory
 } from '@/services/adaptiveInventoryStore'
+import { canClinic, getPermissionUser } from '@/services/permissions'
 import { apiClient } from '@/services/apiClient'
 import {
   getClinicStaffDoctors,
@@ -230,6 +234,7 @@ export const ItemsPage: React.FC = () => {
   const [newBatchExpiry, setNewBatchExpiry] = useState('')
   const [newBatchQty, setNewBatchQty] = useState(100)
   const [newBatchLocation, setNewBatchLocation] = useState('Central Dispensary')
+  const [newBatchReason, setNewBatchReason] = useState('')
 
   const [adjustModalData, setAdjustModalData] = useState<{ item: InventoryStockItem; batch: InventoryBatch } | null>(null)
   const [adjustAmount, setAdjustAmount] = useState(0)
@@ -251,6 +256,10 @@ export const ItemsPage: React.FC = () => {
       availableStock: m.availableStock
     }))
   })
+  const [terminalAllowExpiredOverride, setTerminalAllowExpiredOverride] = useState(false)
+  const [terminalExpiredReason, setTerminalExpiredReason] = useState('')
+  const [terminalError, setTerminalError] = useState('')
+  const canOverrideExpired = canClinic(getPermissionUser(), 'inventory.expiry.override')
 
   // Add material in terminal
   const [termAddId, setTermAddId] = useState('')
@@ -326,28 +335,46 @@ export const ItemsPage: React.FC = () => {
   const [newInitialExpiry, setNewInitialExpiry] = useState('')
   const [newInitialQty, setNewInitialQty] = useState(100)
   const [newInitialLocation, setNewInitialLocation] = useState('Central Storage')
+  const [newInitialReason, setNewInitialReason] = useState('')
   const [isSubmittingItem, setIsSubmittingItem] = useState(false)
   const [newItemError, setNewItemError] = useState('')
 
   const handleAddNewItemSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (isSubmittingItem || !newItemName.trim() || !newItemSku.trim()) return
+    if (isSubmittingItem) return
+
+    const normalizedSku = normalizeInventorySku(newItemSku)
+    if (!normalizedSku) {
+      setNewItemError('Please enter a valid SKU / catalog code.')
+      return
+    }
+    if (!newItemName.trim()) {
+      setNewItemError('Please enter an item name.')
+      return
+    }
+    if (inventory.items.some((item) => normalizeInventorySku(item.sku) === normalizedSku)) {
+      setNewItemError(`An inventory item with SKU "${normalizedSku}" already exists in this clinic.`)
+      return
+    }
 
     try {
       setIsSubmittingItem(true)
       setNewItemError('')
+      const openingReason = newInitialReason.trim() || undefined
       await createNewInventoryItem({
-        sku: newItemSku.trim(),
+        sku: normalizedSku,
         name: newItemName.trim(),
         category: newItemCategory,
         unit: newItemUnit.trim() || 'pieces',
         reorderLevel: Number(newItemReorder) || 10,
         costPerUnit: Number(newItemCost) || 0,
+        reason: openingReason,
         initialBatch: newInitialBatchNum.trim() && newInitialQty > 0 ? {
           batchNumber: newInitialBatchNum.trim(),
           expiryDate: newInitialExpiry || '2028-12-31',
           quantity: Number(newInitialQty) || 1,
-          location: newInitialLocation.trim() || 'Central Storage'
+          location: newInitialLocation.trim() || 'Central Storage',
+          reason: openingReason
         } : undefined
       })
       setShowAddItemModal(false)
@@ -369,6 +396,8 @@ export const ItemsPage: React.FC = () => {
     setNewInitialExpiry('2028-12-31')
     setNewInitialQty(100)
     setNewInitialLocation('Central Storage')
+    setNewInitialReason('')
+    setNewItemError('')
     setShowAddItemModal(true)
   }
 
@@ -376,6 +405,8 @@ export const ItemsPage: React.FC = () => {
   const [editAdjustItemName, setEditAdjustItemName] = useState('')
   const [editAdjustBatchNumber, setEditAdjustBatchNumber] = useState('')
   const [targetQty, setTargetQty] = useState<number>(0)
+  const [adjustReason, setAdjustReason] = useState('')
+  const [adjustError, setAdjustError] = useState('')
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
   // Handle Delete Inventory Item
@@ -393,7 +424,7 @@ export const ItemsPage: React.FC = () => {
     const calc = calculateProcedureSuggestions(procId, docId, mode)
     const newItems = calc.materials.map((m) => {
       const stock = inventory.items.find((i) => i.id === m.itemId)
-      const batch = stock?.activeBatches[0]?.batchNumber || 'DEFAULT-LOT'
+      const batch = getDefaultSelectableBatch(stock)?.batchNumber || 'DEFAULT-LOT'
       return {
         itemId: m.itemId,
         name: m.name,
@@ -410,6 +441,9 @@ export const ItemsPage: React.FC = () => {
     })
     setTerminalItems(newItems)
     setRecentDeductionId(null)
+    setTerminalError('')
+    setTerminalAllowExpiredOverride(false)
+    setTerminalExpiredReason('')
   }
 
   // Handle mode toggle
@@ -472,7 +506,7 @@ export const ItemsPage: React.FC = () => {
         suggestedQty: 0,
         confirmedQty: termAddQty,
         wastageQty: 0,
-        batchNumber: stock.activeBatches[0]?.batchNumber || 'DEF-LOT',
+        batchNumber: getDefaultSelectableBatch(stock)?.batchNumber || 'DEF-LOT',
         standardQty: 0,
         isAdaptiveOverride: false,
         confidence: undefined,
@@ -493,7 +527,11 @@ export const ItemsPage: React.FC = () => {
     }
 
     const patient = patients.find(p => p.id === terminalPatientId);
-    if (!patient) { window.alert('Select the patient for this consumption record.'); return }
+    if (!patient) {
+      setTerminalError('Select the patient for this consumption record.')
+      return
+    }
+    setTerminalError('')
     setDeducting(true);
     try {
     const audit = confirmConsumptionAndDeductStock({
@@ -506,6 +544,8 @@ export const ItemsPage: React.FC = () => {
       modeUsed: inventory.suggestionMode,
       confirmedBy: activeDoctor.name,
       notes: `Confirmed via Adaptive Treatment Terminal for ${activeDoctor.name}`,
+      allowExpiredOverride: terminalAllowExpiredOverride,
+      expiredOverrideReason: terminalExpiredReason,
       items: terminalItems.map((t) => ({
         itemId: t.itemId,
         name: t.name,
@@ -519,7 +559,11 @@ export const ItemsPage: React.FC = () => {
 
     await audit._syncPromise
     setRecentDeductionId(audit.id)
-    } catch (error: any) { window.alert(error.message || 'Inventory deduction was not saved. Please retry.') }
+    setTerminalAllowExpiredOverride(false)
+    setTerminalExpiredReason('')
+    } catch (error: any) {
+      setTerminalError(error.message || 'Inventory deduction was not saved. Please retry.')
+    }
     finally { setDeducting(false) }
   }
 
@@ -533,13 +577,16 @@ export const ItemsPage: React.FC = () => {
       batchNumber: newBatchNumber.trim().toUpperCase(),
       expiryDate: newBatchExpiry,
       quantity: newBatchQty,
-      location: newBatchLocation.trim() || 'Central Dispensary'
+      location: newBatchLocation.trim() || 'Central Dispensary',
+      reason: newBatchReason.trim() || 'New batch stock received'
     })
 
     setBatchModalItem(null)
     setNewBatchNumber('')
     setNewBatchExpiry('')
     setNewBatchQty(100)
+    setNewBatchLocation('Central Dispensary')
+    setNewBatchReason('')
     } catch (error: any) { window.alert(error.message || 'Inventory change was not saved. Please retry.') }
   }
 
@@ -582,20 +629,35 @@ export const ItemsPage: React.FC = () => {
     e.preventDefault()
     if (!adjustModalData) return
 
+    const lotRenamed = Boolean(
+      editAdjustBatchNumber.trim() &&
+      editAdjustBatchNumber.trim().toUpperCase() !== adjustModalData.batch.batchNumber
+    )
+    const qtyChanged = targetQty !== adjustModalData.batch.quantity
+
+    if ((lotRenamed || qtyChanged) && !adjustReason.trim()) {
+      setAdjustError('Please provide a reason for this stock change.')
+      return
+    }
+
     try {
+    setAdjustError('')
     if (editAdjustItemName.trim() && editAdjustItemName.trim() !== adjustModalData.item.name) {
       await updateInventoryItem(adjustModalData.item.id, {
         name: editAdjustItemName.trim()
       })
     }
 
-    const lotRenamed = editAdjustBatchNumber.trim() && editAdjustBatchNumber.trim().toUpperCase() !== adjustModalData.batch.batchNumber
-    const qtyChanged = targetQty !== adjustModalData.batch.quantity
-
-    if (lotRenamed || qtyChanged) {
+    if (qtyChanged && !lotRenamed) {
+      await adjustBatchQuantity(adjustModalData.item.id, adjustModalData.batch.batchNumber, {
+        exact: targetQty,
+        reason: adjustReason.trim()
+      })
+    } else if (lotRenamed) {
       await updateItemBatch(adjustModalData.item.id, adjustModalData.batch.batchNumber, {
-        newBatchNumber: lotRenamed ? editAdjustBatchNumber.trim().toUpperCase() : undefined,
-        quantity: targetQty
+        newBatchNumber: editAdjustBatchNumber.trim().toUpperCase(),
+        ...(qtyChanged ? { quantity: targetQty } : {}),
+        reason: adjustReason.trim()
       })
     }
 
@@ -604,7 +666,11 @@ export const ItemsPage: React.FC = () => {
     setTargetQty(0)
     setEditAdjustItemName('')
     setEditAdjustBatchNumber('')
-    } catch (error: any) { window.alert(error.message || 'Inventory change was not saved. Please retry.') }
+    setAdjustReason('')
+    setAdjustError('')
+    } catch (error: any) {
+      setAdjustError(error.message || 'Inventory change was not saved. Please retry.')
+    }
   }
 
   // Low Stock condition: totalStock <= reorderLevel (with safe default threshold)
@@ -880,8 +946,9 @@ export const ItemsPage: React.FC = () => {
                       <td style={{ textAlign: 'center', verticalAlign: 'middle' }}>
                         <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start', gap: '5px' }}>
                           {sortedBatches.slice(0, 2).map((b) => {
+                            const expired = isBatchExpired(b.expiryDate)
                             const isExpiring = parseInt(b.expiryDate.split('-')[0], 10) <= 2027
-                            const showExpiryAlert = (statusQuickFilter === 'expiring' || searchStock.toLowerCase().includes('expir')) && isExpiring
+                            const showExpiryAlert = expired || ((statusQuickFilter === 'expiring' || searchStock.toLowerCase().includes('expir')) && isExpiring)
                             return (
                               <div
                                 key={b.batchNumber}
@@ -897,7 +964,14 @@ export const ItemsPage: React.FC = () => {
                                   {b.batchNumber}
                                 </span>
 
-                                {showExpiryAlert ? (
+                                {expired ? (
+                                  <span
+                                    className="inv-sheet-exp-alert"
+                                    style={{ background: '#fef2f2', color: '#dc2626', borderColor: '#fecaca' }}
+                                  >
+                                    Exp {b.expiryDate} (Expired)
+                                  </span>
+                                ) : showExpiryAlert ? (
                                   <span className="inv-sheet-exp-alert">
                                     Exp {b.expiryDate} (Expiring)
                                   </span>
@@ -922,6 +996,7 @@ export const ItemsPage: React.FC = () => {
                               setNewBatchNumber(`${stock.sku.split('-')[0]}-${new Date().getFullYear()}-01`)
                               setNewBatchExpiry('2028-12-31')
                               setNewBatchQty(stock.reorderLevel * 2)
+                              setNewBatchReason('')
                             }}
                             title="Receive new batch lot"
                             className="inv-action-btn btn-lot"
@@ -937,6 +1012,8 @@ export const ItemsPage: React.FC = () => {
                                 setTargetQty(stock.activeBatches[0].quantity)
                                 setEditAdjustItemName(stock.name)
                                 setEditAdjustBatchNumber(stock.activeBatches[0].batchNumber)
+                                setAdjustReason('')
+                                setAdjustError('')
                                 setDeleteConfirmOpen(false)
                               }}
                               title="Adjust stock quantity"
@@ -1245,6 +1322,7 @@ export const ItemsPage: React.FC = () => {
                               value={item.batchNumber}
                               onChange={(e) => {
                                 const batchNumber = e.target.value
+                                setTerminalError('')
                                 setTerminalItems((prev) => {
                                   const next = [...prev]
                                   next[idx] = { ...next[idx], batchNumber }
@@ -1254,13 +1332,21 @@ export const ItemsPage: React.FC = () => {
                             >
                               {batches.map((b) => (
                                 <option key={b.batchNumber} value={b.batchNumber}>
-                                  {b.batchNumber} ({b.quantity} avail)
+                                  {b.batchNumber} ({b.quantity} avail) &bull; Exp {b.expiryDate}{isBatchExpired(b.expiryDate) ? ' [EXPIRED]' : ''}
                                 </option>
                               ))}
                             </select>
-                            <div style={{ fontSize: '11px', color: 'var(--text-muted, #64748b)', marginTop: '2px' }}>
-                              Total in clinic: {stockItem?.totalStock || item.availableStock} {item.unit}
-                            </div>
+                            {(() => {
+                              const currentBatch = batches.find((b) => b.batchNumber === item.batchNumber)
+                              const expired = Boolean(currentBatch && isBatchExpired(currentBatch.expiryDate))
+                              return (
+                                <div style={{ fontSize: '11px', color: expired ? '#dc2626' : 'var(--text-muted, #64748b)', fontWeight: expired ? 700 : 400, marginTop: '2px' }}>
+                                  {expired
+                                    ? `Expired on ${currentBatch!.expiryDate}`
+                                    : `Total in clinic: ${stockItem?.totalStock || item.availableStock} ${item.unit}`}
+                                </div>
+                              )
+                            })()}
                           </td>
 
                           <td style={{ textAlign: 'center' }}>
@@ -1339,8 +1425,82 @@ export const ItemsPage: React.FC = () => {
                 </div>
               )}
 
-              {!isSandboxOnly && <label>Patient for consumption <select aria-label="Patient for consumption" value={terminalPatientId} onChange={e => { setTerminalPatientId(e.target.value); setRecentDeductionId(null) }}><option value="">Select a patient</option>{patients.map(p => <option key={p.id} value={p.id}>{p.firstName} {p.lastName} ({p.id})</option>)}</select></label>}
+              {!isSandboxOnly && <label>Patient for consumption <select aria-label="Patient for consumption" value={terminalPatientId} onChange={e => { setTerminalPatientId(e.target.value); setRecentDeductionId(null); setTerminalError('') }}><option value="">Select a patient</option>{patients.map(p => <option key={p.id} value={p.id}>{p.firstName} {p.lastName} ({p.id})</option>)}</select></label>}
               {inventory.items.some(item => item.stockMismatch) && <p role="alert">Some stock totals need reconciliation against batch records. Verify opening stock before changing these items.</p>}
+              {(() => {
+                const expiredTerminal = terminalItems.filter((it) => {
+                  if (it.confirmedQty + it.wastageQty <= 0) return false
+                  const stockItem = inventory.items.find((s) => s.id === it.itemId)
+                  const batch = stockItem?.activeBatches.find((b) => b.batchNumber === it.batchNumber)
+                  return Boolean(batch && isBatchExpired(batch.expiryDate))
+                })
+                if (expiredTerminal.length === 0) return null
+                return (
+                  <div
+                    style={{
+                      background: '#fef2f2',
+                      border: '1px solid #fecaca',
+                      borderRadius: '10px',
+                      padding: '12px 14px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '8px'
+                    }}
+                  >
+                    <div style={{ fontSize: '13px', fontWeight: 700, color: '#b91c1c' }}>
+                      Expired batch selected ({expiredTerminal.map((e) => `${e.name}: ${e.batchNumber}`).join(', ')}).
+                    </div>
+                    {canOverrideExpired ? (
+                      <>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 600, color: '#7f1d1d', cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={terminalAllowExpiredOverride}
+                            onChange={(e) => {
+                              setTerminalAllowExpiredOverride(e.target.checked)
+                              setTerminalError('')
+                            }}
+                          />
+                          <span>Authorized Pharmacist / Admin Override: Allow expired batch deduction</span>
+                        </label>
+                        {terminalAllowExpiredOverride && (
+                          <input
+                            type="text"
+                            className="pat-input"
+                            value={terminalExpiredReason}
+                            onChange={(e) => {
+                              setTerminalExpiredReason(e.target.value)
+                              setTerminalError('')
+                            }}
+                            placeholder="Required: enter clinical or pharmacist approval reason for expired batch override..."
+                            style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #fca5a5' }}
+                          />
+                        )}
+                      </>
+                    ) : (
+                      <div style={{ fontSize: '12.5px', color: '#991b1b' }}>
+                        Blocked: Switch to an unexpired batch or ask an authorized Pharmacist or Admin to override.
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
+              {terminalError && (
+                <div
+                  role="alert"
+                  style={{
+                    background: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    color: '#b91c1c',
+                    padding: '10px 14px',
+                    borderRadius: '8px',
+                    fontSize: '13px',
+                    fontWeight: 600
+                  }}
+                >
+                  {terminalError}
+                </div>
+              )}
               {/* Footer Actions */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px', borderTop: '1px solid var(--line, #f1f5f9)', paddingTop: '18px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '18px', flexWrap: 'wrap' }}>
@@ -1401,8 +1561,24 @@ export const ItemsPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleAddNewItemSubmit}>
-              {newItemError && <p role="alert">{newItemError}</p>}
               <div className="ai-modal-body" style={{ gap: '14px', maxHeight: '70vh', overflowY: 'auto' }}>
+                {newItemError && (
+                  <p
+                    role="alert"
+                    style={{
+                      margin: 0,
+                      padding: '10px 12px',
+                      borderRadius: '8px',
+                      background: '#fef2f2',
+                      border: '1px solid #fecaca',
+                      color: '#b91c1c',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                    }}
+                  >
+                    {newItemError}
+                  </p>
+                )}
                 <div>
                   <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
                     Item Name *
@@ -1427,11 +1603,19 @@ export const ItemsPage: React.FC = () => {
                       type="text"
                       required
                       value={newItemSku}
-                      onChange={(e) => setNewItemSku(e.target.value)}
+                      onChange={(e) => {
+                        setNewItemSku(e.target.value)
+                        if (newItemError) setNewItemError('')
+                      }}
                       placeholder="e.g. PPE-GLV-01"
                       className="pat-input"
                       style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--line, #cbd5e1)' }}
                     />
+                    {newItemSku.trim() && normalizeInventorySku(newItemSku) !== newItemSku && (
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted, #64748b)', marginTop: '3px' }}>
+                        Saved as: <strong>{normalizeInventorySku(newItemSku)}</strong>
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -1551,6 +1735,22 @@ export const ItemsPage: React.FC = () => {
                       />
                     </div>
                   </div>
+
+                  {newInitialQty > 0 && (
+                    <div style={{ marginTop: '10px' }}>
+                      <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                        Opening Stock Reason / Invoice Reference
+                      </label>
+                      <input
+                        type="text"
+                        value={newInitialReason}
+                        onChange={(e) => setNewInitialReason(e.target.value)}
+                        placeholder="e.g. Initial vendor delivery INV-101, Physical opening count"
+                        className="pat-input"
+                        style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--line, #cbd5e1)' }}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1623,6 +1823,8 @@ export const ItemsPage: React.FC = () => {
                             setTargetQty(b.quantity)
                             setEditAdjustItemName(batchModalItem.name)
                             setEditAdjustBatchNumber(b.batchNumber)
+                            setAdjustReason('')
+                            setAdjustError('')
                             setDeleteConfirmOpen(false)
                           }}
                         />
@@ -1686,6 +1888,20 @@ export const ItemsPage: React.FC = () => {
                     value={newBatchLocation}
                     onChange={(e) => setNewBatchLocation(e.target.value)}
                     placeholder="e.g. Shelf A-2, Sterile Cabinet, Cold Storage"
+                    className="pat-input"
+                    style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--line, #cbd5e1)' }}
+                  />
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px' }}>
+                    Receipt Reason / Reference:
+                  </label>
+                  <input
+                    type="text"
+                    value={newBatchReason}
+                    onChange={(e) => setNewBatchReason(e.target.value)}
+                    placeholder="e.g. PO #442 supplier delivery, restock shipment"
                     className="pat-input"
                     style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid var(--line, #cbd5e1)' }}
                   />
@@ -1825,6 +2041,40 @@ export const ItemsPage: React.FC = () => {
                     </button>
                   ))}
                 </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '12.5px', fontWeight: 600, marginBottom: '6px' }}>
+                    Reason for Change {(targetQty !== adjustModalData.batch.quantity || (Boolean(editAdjustBatchNumber.trim()) && editAdjustBatchNumber.trim().toUpperCase() !== adjustModalData.batch.batchNumber)) ? '*' : ''}:
+                  </label>
+                  <input
+                    type="text"
+                    value={adjustReason}
+                    onChange={(e) => {
+                      setAdjustReason(e.target.value)
+                      if (adjustError) setAdjustError('')
+                    }}
+                    placeholder="e.g. Shelf recount surplus, damaged boxes, expiry write-off..."
+                    className="pat-input"
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: '8px', border: '1px solid var(--line, #cbd5e1)', fontSize: '13.5px' }}
+                  />
+                </div>
+
+                {adjustError && (
+                  <div
+                    role="alert"
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '8px',
+                      background: '#fef2f2',
+                      border: '1px solid #fecaca',
+                      color: '#b91c1c',
+                      fontSize: '12.5px',
+                      fontWeight: 600
+                    }}
+                  >
+                    {adjustError}
+                  </div>
+                )}
               </div>
 
               <div className="ai-modal-footer" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>

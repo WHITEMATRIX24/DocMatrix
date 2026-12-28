@@ -31,11 +31,16 @@ import { UpdateExpenseDto } from './dto/update-expense.dto.js';
 import { ExpenseQueryDto } from './dto/expense-query.dto.js';
 import { InvoiceFromTreatmentPlanDto } from './dto/invoice-from-treatment-plan.dto.js';
 import {
+  ExpenseStatus,
+  FinancialChangeAction,
+  FinancialEntityType,
   InvoicePaymentType,
   InvoiceStatus,
   PaymentMode,
   Prisma,
 } from '@prisma/client';
+
+type FinancialActor = Pick<AuthenticatedUser, 'id' | 'fullName' | 'name' | 'email' | 'role'> | null | undefined;
 
 @Injectable()
 export class BillingService {
@@ -44,6 +49,222 @@ export class BillingService {
     private readonly calc: BillingCalculationService,
     @Optional() private readonly auditLog?: AuditLogService,
   ) {}
+
+  private resolveFinancialActor(actor?: FinancialActor) {
+    return {
+      actorId: actor?.id ?? null,
+      actorName:
+        actor?.fullName?.trim() ||
+        actor?.name?.trim() ||
+        actor?.email?.trim() ||
+        'System',
+      actorRole: actor?.role ?? null,
+    };
+  }
+
+  private serializeInvoiceSnapshot(inv: any) {
+    return {
+      id: inv.id,
+      invoiceNumber: inv.invoiceNumber,
+      patientId: inv.patientId,
+      status: inv.status,
+      description: inv.description ?? null,
+      subtotal: Number(inv.subtotal ?? 0),
+      discountTotal: Number(inv.discountTotal ?? 0),
+      taxTotal: Number(inv.taxTotal ?? 0),
+      totalAmount: Number(inv.totalAmount ?? 0),
+      paidAmount: Number(inv.paidAmount ?? 0),
+      balance: Number(inv.balance ?? 0),
+      voidReason: inv.voidReason ?? null,
+      ...(Array.isArray(inv.items)
+        ? {
+            items: inv.items.map((item: any) => ({
+              name: item.name,
+              quantity: item.quantity,
+              unitPrice: Number(item.unitPrice ?? 0),
+              discount: Number(item.discount ?? 0),
+              gstRate: Number(item.gstRate ?? 0),
+              totalAmount: Number(item.totalAmount ?? 0),
+            })),
+          }
+        : {}),
+    };
+  }
+
+  private serializePaymentSnapshot(payment: any) {
+    return {
+      id: payment.id,
+      invoiceId: payment.invoiceId,
+      type: payment.type,
+      amount: Number(payment.amount ?? 0),
+      mode: payment.mode,
+      reference: payment.reference ?? null,
+      notes: payment.notes ?? null,
+      refundForPaymentId: payment.refundForPaymentId ?? null,
+    };
+  }
+
+  private serializeTariffSnapshot(tariff: any) {
+    return {
+      id: tariff.id,
+      code: tariff.code ?? null,
+      name: tariff.name,
+      category: tariff.category,
+      standardFee: Number(tariff.standardFee ?? 0),
+      offerPrice:
+        tariff.offerPrice !== null && tariff.offerPrice !== undefined
+          ? Number(tariff.offerPrice)
+          : null,
+      gstClass: tariff.gstClass,
+      gstRate: Number(tariff.gstRate ?? 0),
+      isActive: Boolean(tariff.isActive),
+      archivedAt:
+        tariff.archivedAt instanceof Date
+          ? tariff.archivedAt.toISOString()
+          : (tariff.archivedAt ?? null),
+      archiveReason: tariff.archiveReason ?? null,
+    };
+  }
+
+  private serializeExpenseSnapshot(expense: any) {
+    return {
+      id: expense.id,
+      expenseNumber: expense.expenseNumber ?? null,
+      date:
+        expense.date instanceof Date
+          ? expense.date.toISOString().slice(0, 10)
+          : String(expense.date ?? '').slice(0, 10),
+      category: expense.category,
+      description: expense.description,
+      vendor: expense.vendor ?? null,
+      amount: Number(expense.amount ?? 0),
+      mode: expense.mode,
+      reference: expense.reference ?? null,
+      status: expense.status ?? ExpenseStatus.ACTIVE,
+      voidedAt:
+        expense.voidedAt instanceof Date
+          ? expense.voidedAt.toISOString()
+          : (expense.voidedAt ?? null),
+      voidReason: expense.voidReason ?? null,
+    };
+  }
+
+  private async recordFinancialChange(
+    tx: any,
+    params: {
+      clinicId: string;
+      entityType: FinancialEntityType;
+      entityId: string;
+      entityReference?: string | null;
+      action: FinancialChangeAction;
+      previousValues?: Record<string, unknown> | null;
+      newValues?: Record<string, unknown> | null;
+      reason: string;
+      actor?: FinancialActor;
+    },
+  ) {
+    if (!tx?.financialChangeHistory?.create) return null;
+    const resolvedActor = this.resolveFinancialActor(params.actor);
+    return tx.financialChangeHistory.create({
+      data: {
+        clinicId: params.clinicId,
+        entityType: params.entityType,
+        entityId: params.entityId,
+        entityReference: params.entityReference ?? null,
+        action: params.action,
+        previousValues: params.previousValues ?? undefined,
+        newValues: params.newValues ?? undefined,
+        reason: params.reason.trim(),
+        actorId: resolvedActor.actorId,
+        actorName: resolvedActor.actorName,
+        actorRole: resolvedActor.actorRole,
+      },
+    });
+  }
+
+  async getFinancialHistory(
+    clinicId: string,
+    user: AuthenticatedUser,
+    query?: { entityType?: string; entityId?: string; limit?: string },
+  ) {
+    const allowedEntityTypes: FinancialEntityType[] = [];
+    if (
+      user.isPlatformAdmin === true ||
+      hasBillingPermission(user.role, BillingPermission.INVOICE_READ)
+    ) {
+      allowedEntityTypes.push(
+        FinancialEntityType.INVOICE,
+        FinancialEntityType.PAYMENT,
+        FinancialEntityType.REFUND,
+      );
+    }
+    if (
+      user.isPlatformAdmin === true ||
+      hasBillingPermission(user.role, BillingPermission.EXPENSE_READ)
+    ) {
+      allowedEntityTypes.push(FinancialEntityType.EXPENSE);
+    }
+    if (
+      user.isPlatformAdmin === true ||
+      hasBillingPermission(user.role, BillingPermission.TARIFF_READ)
+    ) {
+      allowedEntityTypes.push(FinancialEntityType.TARIFF);
+    }
+
+    if (allowedEntityTypes.length === 0) {
+      throw new ForbiddenException('Financial history access denied for this role.');
+    }
+
+    const where: any = { clinicId };
+    const requestedType = query?.entityType?.trim().toUpperCase();
+    if (requestedType && requestedType !== 'ALL') {
+      if (
+        !['INVOICE', 'PAYMENT', 'REFUND', 'EXPENSE', 'TARIFF'].includes(
+          requestedType,
+        )
+      ) {
+        throw new BadRequestException('Invalid financial entityType filter.');
+      }
+      if (!allowedEntityTypes.includes(requestedType as FinancialEntityType)) {
+        throw new ForbiddenException(
+          `Role is not permitted to inspect ${requestedType} history.`,
+        );
+      }
+      where.entityType = requestedType;
+    } else {
+      where.entityType = { in: allowedEntityTypes };
+    }
+
+    if (query?.entityId?.trim()) {
+      where.entityId = query.entityId.trim();
+    }
+
+    const take = Math.min(Math.max(Number(query?.limit) || 200, 1), 500);
+    const rows = await (this.prisma as any).financialChangeHistory.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take,
+    });
+
+    return rows.map((row: any) => ({
+      id: row.id,
+      clinicId: row.clinicId,
+      entityType: row.entityType,
+      entityId: row.entityId,
+      entityReference: row.entityReference ?? null,
+      action: row.action,
+      previousValues: row.previousValues ?? null,
+      newValues: row.newValues ?? null,
+      reason: row.reason,
+      actorId: row.actorId ?? null,
+      actorName: row.actorName,
+      actorRole: row.actorRole ?? null,
+      createdAt:
+        row.createdAt instanceof Date
+          ? row.createdAt.toISOString()
+          : row.createdAt,
+    }));
+  }
 
   // Invoice preparation needs prices and item identifiers, not clinical notes or charts.
   async getBillableTreatmentPlans(clinicId: string) {
@@ -622,7 +843,8 @@ export class BillingService {
               })),
             });
             const mergedDesc = mergedComputed.map((i) => i.name).join(', ');
-            return tx.invoice.update({
+            const beforeDraftSnapshot = this.serializeInvoiceSnapshot(openDraft);
+            const updatedOpenDraft = await tx.invoice.update({
               where: { id: openDraft.id },
               data: {
                 description: mergedDesc,
@@ -642,6 +864,18 @@ export class BillingService {
                 },
               },
             });
+            await this.recordFinancialChange(tx, {
+              clinicId,
+              entityType: FinancialEntityType.INVOICE,
+              entityId: updatedOpenDraft.id,
+              entityReference: updatedOpenDraft.invoiceNumber,
+              action: FinancialChangeAction.UPDATED,
+              previousValues: beforeDraftSnapshot,
+              newValues: this.serializeInvoiceSnapshot(updatedOpenDraft),
+              reason: 'Additional procedure items appended to open draft invoice',
+              actor: user,
+            });
+            return updatedOpenDraft;
           }
         }
       }
@@ -699,6 +933,18 @@ export class BillingService {
           },
         });
 
+        await this.recordFinancialChange(tx, {
+          clinicId,
+          entityType: FinancialEntityType.INVOICE,
+          entityId: invoice.id,
+          entityReference: invoice.invoiceNumber,
+          action: FinancialChangeAction.CREATED,
+          previousValues: null,
+          newValues: this.serializeInvoiceSnapshot(invoice),
+          reason: 'Draft invoice created',
+          actor: user,
+        });
+
         return invoice;
       } catch (err) {
         this.handlePrismaError(err);
@@ -736,7 +982,8 @@ export class BillingService {
       );
     }
 
-    let targetPatientId = invoice.patientId;
+      const beforeDraftSnapshot = this.serializeInvoiceSnapshot(invoice);
+      let targetPatientId = invoice.patientId;
     if (dto.patientId) {
       const patient = await this.resolvePatient(clinicId, dto.patientId);
       targetPatientId = patient.id;
@@ -815,6 +1062,18 @@ export class BillingService {
         },
       });
 
+      await this.recordFinancialChange(tx, {
+        clinicId,
+        entityType: FinancialEntityType.INVOICE,
+        entityId: updated.id,
+        entityReference: updated.invoiceNumber,
+        action: FinancialChangeAction.UPDATED,
+        previousValues: beforeDraftSnapshot,
+        newValues: this.serializeInvoiceSnapshot(updated),
+        reason: dto.reason?.trim() || 'Draft invoice updated',
+        actor: user,
+      });
+
       return updated;
     })();
 
@@ -854,6 +1113,7 @@ export class BillingService {
     }
 
     return (async () => {
+      const beforeDraftSnapshot = this.serializeInvoiceSnapshot(invoice);
       await this.reserveTreatmentItems(tx, clinicId, invoice.items, invoice.id);
       const permanentNumber = await this.allocateInvoiceNumber(tx, clinicId);
 
@@ -871,6 +1131,18 @@ export class BillingService {
             select: { id: true, patientCode: true, firstName: true, lastName: true, mobile: true },
           },
         },
+      });
+
+      await this.recordFinancialChange(tx, {
+        clinicId,
+        entityType: FinancialEntityType.INVOICE,
+        entityId: issued.id,
+        entityReference: issued.invoiceNumber,
+        action: FinancialChangeAction.ISSUED,
+        previousValues: beforeDraftSnapshot,
+        newValues: this.serializeInvoiceSnapshot(issued),
+        reason: 'Draft invoice finalized and issued',
+        actor: user,
       });
 
       return issued;
@@ -1061,7 +1333,7 @@ export class BillingService {
           );
         }
 
-        await tx.invoicePayment.create({
+        const upfrontPaymentRecord = await tx.invoicePayment.create({
           data: {
             clinicId,
             invoiceId: initialInvoice.id,
@@ -1084,7 +1356,7 @@ export class BillingService {
           newPaid,
         );
 
-        return tx.invoice.update({
+        const updatedIssued = await tx.invoice.update({
           where: { id: initialInvoice.id },
           data: {
             paidAmount: newPaid,
@@ -1099,9 +1371,45 @@ export class BillingService {
             },
           },
         });
+
+        await this.recordFinancialChange(tx, {
+          clinicId,
+          entityType: FinancialEntityType.INVOICE,
+          entityId: updatedIssued.id,
+          entityReference: updatedIssued.invoiceNumber,
+          action: FinancialChangeAction.ISSUED,
+          previousValues: null,
+          newValues: this.serializeInvoiceSnapshot(updatedIssued),
+          reason: 'Invoice created and issued with upfront payment',
+          actor: user,
+        });
+        await this.recordFinancialChange(tx, {
+          clinicId,
+          entityType: FinancialEntityType.PAYMENT,
+          entityId: upfrontPaymentRecord.id,
+          entityReference: updatedIssued.invoiceNumber,
+          action: FinancialChangeAction.PAYMENT_RECORDED,
+          previousValues: {
+            invoicePaidAmount: 0,
+            invoiceBalance: totals.totalAmount,
+            invoiceStatus: InvoiceStatus.ISSUED,
+          },
+          newValues: {
+            ...this.serializePaymentSnapshot(upfrontPaymentRecord),
+            invoicePaidAmount: newPaid,
+            invoiceBalance: newBalance,
+            invoiceStatus: newStatus,
+          },
+          reason:
+            dto.upfrontPayment.notes?.trim() ||
+            `Upfront payment collected via ${dto.upfrontPayment.mode}`,
+          actor: user,
+        });
+
+        return updatedIssued;
       }
 
-      return tx.invoice.findUniqueOrThrow({
+      const finalIssued = await tx.invoice.findUniqueOrThrow({
         where: { id: initialInvoice.id },
         include: {
           items: true,
@@ -1111,6 +1419,20 @@ export class BillingService {
           },
         },
       });
+
+      await this.recordFinancialChange(tx, {
+        clinicId,
+        entityType: FinancialEntityType.INVOICE,
+        entityId: finalIssued.id,
+        entityReference: finalIssued.invoiceNumber,
+        action: FinancialChangeAction.ISSUED,
+        previousValues: null,
+        newValues: this.serializeInvoiceSnapshot(finalIssued),
+        reason: 'Invoice created and issued',
+        actor: user,
+      });
+
+      return finalIssued;
     });
   }
 
@@ -1277,6 +1599,8 @@ export class BillingService {
       );
     }
 
+    const beforeSnapshot = this.serializeInvoiceSnapshot(invoice);
+
     const voided = await tx.invoice.update({
       where: { id: invoice.id },
       data: {
@@ -1298,6 +1622,18 @@ export class BillingService {
       },
     });
 
+    await this.recordFinancialChange(tx, {
+      clinicId,
+      entityType: FinancialEntityType.INVOICE,
+      entityId: voided.id,
+      entityReference: voided.invoiceNumber,
+      action: FinancialChangeAction.VOIDED,
+      previousValues: beforeSnapshot,
+      newValues: this.serializeInvoiceSnapshot(voided),
+      reason: cleanReason,
+      actor: user,
+    });
+
     this.auditLog?.recordEvent({
       clinicId,
       module: 'Billing',
@@ -1315,64 +1651,101 @@ export class BillingService {
   }
 
   /**
-   * Permanently delete/remove a cancelled or draft invoice.
-   * Active issued invoices cannot be deleted (they must be cancelled first).
+   * Financial records are never permanently deleted:
+   * - DRAFT invoices are marked VOID and preserved for audit reference.
+   * - Already VOID or ISSUED/PAID invoices cannot be deleted.
    */
-  async deleteInvoice(clinicId: string, user: AuthenticatedUser, id: string) {
-    const invoice = await this.prisma.invoice.findFirst({
-      where: {
-        clinicId,
-        OR: [{ id }, { invoiceNumber: id }],
-      },
-      include: {
-        payments: true,
-        items: true,
-      },
-    });
+  async deleteInvoice(
+    clinicId: string,
+    user: AuthenticatedUser,
+    id: string,
+    reason?: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      await lockTenantRecord(tx, 'Invoice', clinicId, id);
 
-    if (!invoice) {
-      throw new NotFoundException(`Invoice ${id} not found`);
-    }
+      const invoice = await tx.invoice.findFirst({
+        where: {
+          clinicId,
+          OR: [{ id }, { invoiceNumber: id }],
+        },
+        include: {
+          payments: true,
+          items: true,
+        },
+      });
 
-    if (invoice.status !== InvoiceStatus.VOID && invoice.status !== InvoiceStatus.DRAFT) {
-      throw new BadRequestException('Only cancelled or draft invoices can be removed.');
-    }
-
-    await this.prisma.$transaction(async (tx) => {
-      // Disconnect or delete any payments attached to this invoice
-      if (invoice.payments.length > 0) {
-        await tx.invoicePayment.updateMany({
-          where: { invoiceId: invoice.id, clinicId },
-          data: { refundForPaymentId: null },
-        });
-        await tx.invoicePayment.deleteMany({
-          where: { invoiceId: invoice.id, clinicId },
-        });
+      if (!invoice) {
+        throw new NotFoundException(`Invoice ${id} not found`);
       }
 
-      // Delete items
-      await tx.invoiceLineItem.deleteMany({
-        where: { invoiceId: invoice.id, clinicId },
-      });
+      if (invoice.status === InvoiceStatus.VOID) {
+        throw new BadRequestException(
+          'Cancelled and voided invoices cannot be permanently deleted and are preserved for financial audit compliance.',
+        );
+      }
 
-      // Delete the invoice record
-      await tx.invoice.delete({
+      if (invoice.status !== InvoiceStatus.DRAFT) {
+        throw new BadRequestException(
+          'Issued invoices cannot be deleted. Cancel unpaid invoices with a reason or refund paid invoices instead.',
+        );
+      }
+
+      const cleanReason = reason?.trim() || 'Draft invoice voided';
+      const beforeSnapshot = this.serializeInvoiceSnapshot(invoice);
+
+      const voided = await tx.invoice.update({
         where: { id: invoice.id },
+        data: {
+          status: InvoiceStatus.VOID,
+          balance: 0,
+          voidedAt: new Date(),
+          voidedById: user.id,
+          voidReason: cleanReason,
+        },
+        include: {
+          items: true,
+          payments: true,
+          patient: {
+            select: { id: true, patientCode: true, firstName: true, lastName: true },
+          },
+          voidedBy: {
+            select: { id: true, fullName: true, email: true },
+          },
+        },
       });
-    });
 
-    this.auditLog?.recordEvent({
-      clinicId,
-      module: 'Billing',
-      action: 'BILLING_INVOICE_DELETE',
-      actorId: user.id,
-      actorName: user.name || user.fullName,
-      actorRole: user.role,
-      description: `Cancelled invoice ${invoice.invoiceNumber} permanently removed.`,
-      severity: 'info',
-    });
+      await this.recordFinancialChange(tx, {
+        clinicId,
+        entityType: FinancialEntityType.INVOICE,
+        entityId: voided.id,
+        entityReference: voided.invoiceNumber,
+        action: FinancialChangeAction.VOIDED,
+        previousValues: beforeSnapshot,
+        newValues: this.serializeInvoiceSnapshot(voided),
+        reason: cleanReason,
+        actor: user,
+      });
 
-    return { success: true, id: invoice.id, invoiceNumber: invoice.invoiceNumber };
+      this.auditLog?.recordEvent({
+        clinicId,
+        module: 'Billing',
+        action: 'BILLING_INVOICE_VOID',
+        actorId: user.id,
+        actorName: user.name || user.fullName,
+        actorRole: user.role,
+        description: `Draft invoice ${invoice.invoiceNumber} marked void and preserved. Reason: ${cleanReason}`,
+        severity: 'warn',
+      });
+
+      return {
+        ...voided,
+        success: true,
+        preserved: true,
+        id: voided.id,
+        invoiceNumber: voided.invoiceNumber,
+      };
+    }, { maxWait: 10000, timeout: 20000 });
   }
 
   // ==========================================
@@ -1480,18 +1853,19 @@ export class BillingService {
         }
       }
 
-      // Row-level lock the invoice to prevent concurrent overpayments
+      // Row-lock the invoice to prevent concurrent overpayments
       const lockedInvoices = await tx.$queryRaw<
         {
           id: string;
           clinicId: string;
+          invoiceNumber: string;
           status: InvoiceStatus;
           totalAmount: Prisma.Decimal;
           paidAmount: Prisma.Decimal;
           balance: Prisma.Decimal;
         }[]
       >`
-        SELECT "id", "clinicId", "status", "totalAmount", "paidAmount", "balance"
+        SELECT "id", "clinicId", "invoiceNumber", "status", "totalAmount", "paidAmount", "balance"
         FROM "Invoice"
         WHERE ("id" = ${invoiceId} OR "invoiceNumber" = ${invoiceId}) AND "clinicId" = ${clinicId}
         FOR UPDATE;
@@ -1548,6 +1922,27 @@ export class BillingService {
           balance: newBalance,
           status: newStatus,
         },
+      });
+
+      await this.recordFinancialChange(tx, {
+        clinicId,
+        entityType: FinancialEntityType.PAYMENT,
+        entityId: payment.id,
+        entityReference: invoice.invoiceNumber ?? invoice.id,
+        action: FinancialChangeAction.PAYMENT_RECORDED,
+        previousValues: {
+          invoicePaidAmount: Number(invoice.paidAmount),
+          invoiceBalance: Number(invoice.balance),
+          invoiceStatus: invoice.status,
+        },
+        newValues: {
+          ...this.serializePaymentSnapshot(payment),
+          invoicePaidAmount: newPaid,
+          invoiceBalance: newBalance,
+          invoiceStatus: newStatus,
+        },
+        reason: dto.notes?.trim() || `Payment collected via ${dto.mode}`,
+        actor: user,
       });
 
       return payment;
@@ -1635,6 +2030,29 @@ export class BillingService {
           balance: newBalance,
           status: newStatus,
         },
+      });
+
+      await this.recordFinancialChange(tx, {
+        clinicId,
+        entityType: FinancialEntityType.REFUND,
+        entityId: refund.id,
+        entityReference: invoice.invoiceNumber ?? original.invoiceId,
+        action: FinancialChangeAction.REFUND_ISSUED,
+        previousValues: {
+          originalPaymentId: original.id,
+          originalPaymentAmount: Number(original.amount),
+          invoicePaidAmount: Number(invoice.paidAmount),
+          invoiceBalance: Number(invoice.balance),
+          invoiceStatus: invoice.status,
+        },
+        newValues: {
+          ...this.serializePaymentSnapshot(refund),
+          invoicePaidAmount: newPaid,
+          invoiceBalance: newBalance,
+          invoiceStatus: newStatus,
+        },
+        reason: dto.reason?.trim() || 'Payment refund issued',
+        actor: user,
       });
 
       return refund;
@@ -2003,24 +2421,40 @@ export class BillingService {
   // 6. SERVICE TARIFFS / MASTER PRICE LIST
   // ==========================================
 
-  async createTariff(clinicId: string, dto: CreateTariffDto) {
+  async createTariff(clinicId: string, dto: CreateTariffDto, user?: FinancialActor) {
     const fee = this.calc.round2(dto.standardFee ?? dto.price ?? 0);
     const offerPrice = dto.offerPrice ? this.calc.round2(dto.offerPrice) : null;
     const { gstClass, defaultRate } = this.calc.parseGstClass(dto.gstClass);
     const gstRate = dto.gstRate !== undefined ? this.calc.round2(dto.gstRate) : defaultRate;
 
-    return this.prisma.serviceTariff.create({
-      data: {
+    return this.prisma.$transaction(async (tx) => {
+      const created = await tx.serviceTariff.create({
+        data: {
+          clinicId,
+          name: dto.name.trim(),
+          code: dto.code?.trim(),
+          category: dto.category || 'General',
+          standardFee: fee,
+          offerPrice,
+          gstClass,
+          gstRate,
+          isActive: dto.isActive !== undefined ? dto.isActive : true,
+        },
+      });
+
+      await this.recordFinancialChange(tx, {
         clinicId,
-        name: dto.name.trim(),
-        code: dto.code?.trim(),
-        category: dto.category || 'General',
-        standardFee: fee,
-        offerPrice,
-        gstClass,
-        gstRate,
-        isActive: dto.isActive !== undefined ? dto.isActive : true,
-      },
+        entityType: FinancialEntityType.TARIFF,
+        entityId: created.id,
+        entityReference: created.name,
+        action: FinancialChangeAction.CREATED,
+        previousValues: null,
+        newValues: this.serializeTariffSnapshot(created),
+        reason: 'Service tariff created',
+        actor: user,
+      });
+
+      return created;
     });
   }
 
@@ -2058,62 +2492,168 @@ export class BillingService {
     return tariff;
   }
 
-  async updateTariff(clinicId: string, id: string, dto: UpdateTariffDto) {
-    await this.getTariffById(clinicId, id);
-
-    const data: Prisma.ServiceTariffUpdateInput = {};
-    if (dto.name) data.name = dto.name.trim();
-    if (dto.code !== undefined) data.code = dto.code ? dto.code.trim() : null;
-    if (dto.category) data.category = dto.category.trim();
-    if (dto.standardFee !== undefined || dto.price !== undefined) {
-      data.standardFee = this.calc.round2(dto.standardFee ?? dto.price ?? 0);
-    }
-    if (dto.offerPrice !== undefined) {
-      data.offerPrice = dto.offerPrice ? this.calc.round2(dto.offerPrice) : null;
-    }
-    if (dto.gstClass) {
-      const parsed = this.calc.parseGstClass(dto.gstClass);
-      data.gstClass = parsed.gstClass;
-      if (dto.gstRate === undefined) data.gstRate = parsed.defaultRate;
-    }
-    if (dto.gstRate !== undefined) {
-      data.gstRate = this.calc.round2(dto.gstRate);
-    }
-    if (dto.isActive !== undefined) {
-      data.isActive = dto.isActive;
-    }
-
-    return this.prisma.serviceTariff.update({
-      where: { id },
-      data,
-    });
-  }
-
-  async toggleTariffActive(clinicId: string, id: string) {
-    const tariff = await this.getTariffById(clinicId, id);
-    return this.prisma.serviceTariff.update({
-      where: { id },
-      data: { isActive: !tariff.isActive },
-    });
-  }
-
-  async deleteTariff(clinicId: string, id: string) {
-    await this.getTariffById(clinicId, id);
-
-    // If tariff is linked to invoice line items, deactivate it instead of hard deleting
-    const linkedCount = await this.prisma.invoiceLineItem.count({
-      where: { serviceTariffId: id, clinicId },
-    });
-
-    if (linkedCount > 0) {
-      return this.prisma.serviceTariff.update({
-        where: { id },
-        data: { isActive: false },
+  async updateTariff(
+    clinicId: string,
+    id: string,
+    dto: UpdateTariffDto,
+    user?: FinancialActor,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.serviceTariff.findFirst({
+        where: { id, clinicId },
       });
-    }
+      if (!existing) {
+        throw new NotFoundException(`Tariff ${id} not found`);
+      }
 
-    return this.prisma.serviceTariff.delete({
-      where: { id },
+      const beforeSnapshot = this.serializeTariffSnapshot(existing);
+      const data: Prisma.ServiceTariffUpdateInput = {};
+      if (dto.name) data.name = dto.name.trim();
+      if (dto.code !== undefined) data.code = dto.code ? dto.code.trim() : null;
+      if (dto.category) data.category = dto.category.trim();
+      if (dto.standardFee !== undefined || dto.price !== undefined) {
+        data.standardFee = this.calc.round2(dto.standardFee ?? dto.price ?? 0);
+      }
+      if (dto.offerPrice !== undefined) {
+        data.offerPrice = dto.offerPrice ? this.calc.round2(dto.offerPrice) : null;
+      }
+      if (dto.gstClass) {
+        const parsed = this.calc.parseGstClass(dto.gstClass);
+        data.gstClass = parsed.gstClass;
+        if (dto.gstRate === undefined) data.gstRate = parsed.defaultRate;
+      }
+      if (dto.gstRate !== undefined) {
+        data.gstRate = this.calc.round2(dto.gstRate);
+      }
+      if (dto.isActive !== undefined) {
+        data.isActive = dto.isActive;
+      }
+
+      const updated = await tx.serviceTariff.update({
+        where: { id },
+        data,
+      });
+
+      await this.recordFinancialChange(tx, {
+        clinicId,
+        entityType: FinancialEntityType.TARIFF,
+        entityId: updated.id,
+        entityReference: updated.name,
+        action: FinancialChangeAction.UPDATED,
+        previousValues: beforeSnapshot,
+        newValues: this.serializeTariffSnapshot(updated),
+        reason: dto.reason?.trim() || 'Service tariff updated',
+        actor: user,
+      });
+
+      return updated;
+    });
+  }
+
+  async toggleTariffActive(
+    clinicId: string,
+    id: string,
+    user?: FinancialActor,
+    reason?: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const tariff = await tx.serviceTariff.findFirst({
+        where: { id, clinicId },
+      });
+      if (!tariff) {
+        throw new NotFoundException(`Tariff ${id} not found`);
+      }
+
+      const beforeSnapshot = this.serializeTariffSnapshot(tariff);
+      const nextActive = !tariff.isActive;
+      const actor = this.resolveFinancialActor(user);
+      const effectiveReason =
+        reason?.trim() ||
+        (nextActive
+          ? 'Tariff reactivated for billing'
+          : 'Tariff deactivated from active billing');
+
+      const updated = await tx.serviceTariff.update({
+        where: { id },
+        data: {
+          isActive: nextActive,
+          archivedAt: nextActive ? null : new Date(),
+          archivedById: nextActive ? null : actor.actorId,
+          archivedByName: nextActive ? null : actor.actorName,
+          archiveReason: nextActive ? null : effectiveReason,
+        },
+      });
+
+      await this.recordFinancialChange(tx, {
+        clinicId,
+        entityType: FinancialEntityType.TARIFF,
+        entityId: updated.id,
+        entityReference: updated.name,
+        action: nextActive
+          ? FinancialChangeAction.REACTIVATED
+          : FinancialChangeAction.DEACTIVATED,
+        previousValues: beforeSnapshot,
+        newValues: this.serializeTariffSnapshot(updated),
+        reason: effectiveReason,
+        actor: user,
+      });
+
+      return updated;
+    });
+  }
+
+  /**
+   * Financial records are never hard deleted: deactivates tariff and preserves full history even if unlinked.
+   */
+  async deleteTariff(
+    clinicId: string,
+    id: string,
+    user?: FinancialActor,
+    reason?: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const tariff = await tx.serviceTariff.findFirst({
+        where: { id, clinicId },
+      });
+      if (!tariff) {
+        throw new NotFoundException(`Tariff ${id} not found`);
+      }
+
+      if (!tariff.isActive && tariff.archivedAt) {
+        throw new BadRequestException(
+          'Tariff is already deactivated and preserved for financial audit history.',
+        );
+      }
+
+      const beforeSnapshot = this.serializeTariffSnapshot(tariff);
+      const actor = this.resolveFinancialActor(user);
+      const effectiveReason =
+        reason?.trim() || 'Tariff deactivated and retained for audit history';
+
+      const updated = await tx.serviceTariff.update({
+        where: { id },
+        data: {
+          isActive: false,
+          archivedAt: new Date(),
+          archivedById: actor.actorId,
+          archivedByName: actor.actorName,
+          archiveReason: effectiveReason,
+        },
+      });
+
+      await this.recordFinancialChange(tx, {
+        clinicId,
+        entityType: FinancialEntityType.TARIFF,
+        entityId: updated.id,
+        entityReference: updated.name,
+        action: FinancialChangeAction.DEACTIVATED,
+        previousValues: beforeSnapshot,
+        newValues: this.serializeTariffSnapshot(updated),
+        reason: effectiveReason,
+        actor: user,
+      });
+
+      return { ...updated, preserved: true };
     });
   }
 
@@ -2141,7 +2681,7 @@ export class BillingService {
       const assigned = seqRows[0]?.assignedValue ?? 1001;
       const expenseNumber = `EXP-${assigned}`;
 
-      return tx.expense.create({
+      const created = await tx.expense.create({
         data: {
           clinicId,
           expenseNumber,
@@ -2153,6 +2693,7 @@ export class BillingService {
           mode,
           reference: dto.reference?.trim(),
           paidById: user.id,
+          status: ExpenseStatus.ACTIVE,
         },
         include: {
           paidBy: {
@@ -2160,6 +2701,20 @@ export class BillingService {
           },
         },
       });
+
+      await this.recordFinancialChange(tx, {
+        clinicId,
+        entityType: FinancialEntityType.EXPENSE,
+        entityId: created.id,
+        entityReference: created.expenseNumber ?? created.id,
+        action: FinancialChangeAction.CREATED,
+        previousValues: null,
+        newValues: this.serializeExpenseSnapshot(created),
+        reason: 'Expense recorded',
+        actor: user,
+      });
+
+      return created;
     });
   }
 
@@ -2168,6 +2723,13 @@ export class BillingService {
 
     if (query.category) {
       where.category = this.calc.parseExpenseCategory(query.category);
+    }
+
+    if (query.status && query.status !== 'ALL') {
+      const normStatus = query.status.trim().toUpperCase();
+      if (normStatus === 'ACTIVE' || normStatus === 'VOID') {
+        (where as any).status = normStatus;
+      }
     }
 
     if (query.fromDate || query.toDate) {
@@ -2187,7 +2749,7 @@ export class BillingService {
 
     return this.prisma.expense.findMany({
       where,
-      orderBy: { date: 'desc' },
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
       include: {
         paidBy: {
           select: { id: true, fullName: true, email: true },
@@ -2198,7 +2760,7 @@ export class BillingService {
 
   async getExpenseSummary(clinicId: string) {
     const expenses = await this.prisma.expense.findMany({
-      where: { clinicId },
+      where: { clinicId, status: ExpenseStatus.ACTIVE } as any,
     });
 
     let totalAmount = 0;
@@ -2240,29 +2802,152 @@ export class BillingService {
     clinicId: string,
     id: string,
     dto: UpdateExpenseDto,
+    user?: FinancialActor,
   ) {
-    await this.getExpenseById(clinicId, id);
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.expense.findFirst({
+        where: { id, clinicId },
+        include: {
+          paidBy: {
+            select: { id: true, fullName: true, email: true },
+          },
+        },
+      });
+      if (!existing) {
+        throw new NotFoundException(`Expense ${id} not found`);
+      }
+      if ((existing as any).status === ExpenseStatus.VOID) {
+        throw new BadRequestException(
+          'Voided expenses cannot be edited and are preserved for financial audit history.',
+        );
+      }
 
-    const data: Prisma.ExpenseUpdateInput = {};
-    if (dto.date) data.date = new Date(dto.date);
-    if (dto.category) data.category = this.calc.parseExpenseCategory(dto.category);
-    if (dto.description) data.description = dto.description.trim();
-    if (dto.vendor !== undefined) data.vendor = dto.vendor ? dto.vendor.trim() : null;
-    if (dto.amount !== undefined) data.amount = this.calc.round2(dto.amount);
-    if (dto.mode) data.mode = dto.mode;
-    if (dto.reference !== undefined) data.reference = dto.reference ? dto.reference.trim() : null;
+      const beforeSnapshot = this.serializeExpenseSnapshot(existing);
+      const data: Prisma.ExpenseUpdateInput = {};
+      if (dto.date) data.date = new Date(dto.date);
+      if (dto.category) data.category = this.calc.parseExpenseCategory(dto.category);
+      if (dto.description) data.description = dto.description.trim();
+      if (dto.vendor !== undefined) data.vendor = dto.vendor ? dto.vendor.trim() : null;
+      if (dto.amount !== undefined) data.amount = this.calc.round2(dto.amount);
+      if (dto.mode) data.mode = dto.mode;
+      if (dto.reference !== undefined) data.reference = dto.reference ? dto.reference.trim() : null;
 
-    return this.prisma.expense.update({
-      where: { id },
-      data,
+      const updated = await tx.expense.update({
+        where: { id },
+        data,
+        include: {
+          paidBy: {
+            select: { id: true, fullName: true, email: true },
+          },
+        },
+      });
+
+      await this.recordFinancialChange(tx, {
+        clinicId,
+        entityType: FinancialEntityType.EXPENSE,
+        entityId: updated.id,
+        entityReference: updated.expenseNumber ?? updated.id,
+        action: FinancialChangeAction.UPDATED,
+        previousValues: beforeSnapshot,
+        newValues: this.serializeExpenseSnapshot(updated),
+        reason: dto.reason?.trim() || 'Expense updated',
+        actor: user,
+      });
+
+      return updated;
     });
   }
 
-  async deleteExpense(clinicId: string, id: string) {
-    await this.getExpenseById(clinicId, id);
-    return this.prisma.expense.delete({
-      where: { id },
+  async voidExpense(
+    clinicId: string,
+    user: FinancialActor,
+    id: string,
+    reason: string,
+  ) {
+    const cleanReason = reason?.trim();
+    if (!cleanReason) {
+      throw new BadRequestException('A reason is required to void an expense.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.expense.findFirst({
+        where: { id, clinicId },
+        include: {
+          paidBy: {
+            select: { id: true, fullName: true, email: true },
+          },
+        },
+      });
+      if (!existing) {
+        throw new NotFoundException(`Expense ${id} not found`);
+      }
+      if ((existing as any).status === ExpenseStatus.VOID) {
+        throw new BadRequestException(
+          'Expense is already voided and preserved for financial audit compliance.',
+        );
+      }
+
+      const beforeSnapshot = this.serializeExpenseSnapshot(existing);
+      const actor = this.resolveFinancialActor(user);
+
+      const voided = await tx.expense.update({
+        where: { id },
+        data: {
+          status: ExpenseStatus.VOID,
+          voidedAt: new Date(),
+          voidedById: actor.actorId,
+          voidedByName: actor.actorName,
+          voidReason: cleanReason,
+        } as any,
+        include: {
+          paidBy: {
+            select: { id: true, fullName: true, email: true },
+          },
+        },
+      });
+
+      await this.recordFinancialChange(tx, {
+        clinicId,
+        entityType: FinancialEntityType.EXPENSE,
+        entityId: voided.id,
+        entityReference: voided.expenseNumber ?? voided.id,
+        action: FinancialChangeAction.VOIDED,
+        previousValues: beforeSnapshot,
+        newValues: this.serializeExpenseSnapshot(voided),
+        reason: cleanReason,
+        actor: user,
+      });
+
+      this.auditLog?.recordEvent({
+        clinicId,
+        module: 'Billing',
+        action: 'BILLING_EXPENSE_VOID',
+        actorId: actor.actorId ?? undefined,
+        actorName: actor.actorName,
+        actorRole: actor.actorRole ?? 'STAFF',
+        description: `Expense ${voided.expenseNumber ?? voided.id} marked void. Reason: ${cleanReason}`,
+        severity: 'warn',
+      });
+
+      return voided;
     });
+  }
+
+  /**
+   * Expenses cannot be permanently deleted; mark as VOID and preserve change history.
+   */
+  async deleteExpense(
+    clinicId: string,
+    id: string,
+    user?: FinancialActor,
+    reason?: string,
+  ) {
+    return this.voidExpense(
+      clinicId,
+      user,
+      id,
+      reason?.trim() || 'Expense marked void (retained for audit)',
+    );
   }
 
   // ==========================================

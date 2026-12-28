@@ -8,6 +8,7 @@ import {
   toBackendMode,
   toFrontendMode,
   type BackendExpense,
+  type BackendFinancialChangeHistory,
   type BackendTariff,
 } from './billingApi'
 
@@ -50,6 +51,32 @@ export interface ExpenseRecord {
   vendor?: string
   amount: number
   mode: PaymentMode
+  status?: 'ACTIVE' | 'VOID'
+  voidedAt?: string
+  voidedByName?: string
+  voidReason?: string
+  createdAt: string
+}
+
+export type FinancialChangeEntry = {
+  id: string
+  entityType: 'INVOICE' | 'PAYMENT' | 'REFUND' | 'EXPENSE' | 'TARIFF'
+  entityId: string
+  entityReference?: string | null
+  action:
+    | 'CREATED'
+    | 'UPDATED'
+    | 'ISSUED'
+    | 'VOIDED'
+    | 'PAYMENT_RECORDED'
+    | 'REFUND_ISSUED'
+    | 'DEACTIVATED'
+    | 'REACTIVATED'
+  previousValues?: Record<string, any> | null
+  newValues?: Record<string, any> | null
+  reason: string
+  actorName: string
+  actorRole?: string | null
   createdAt: string
 }
 
@@ -64,6 +91,7 @@ export const effectivePrice = (service: ServicePrice) =>
 interface BillingSnapshot {
   services: ServicePrice[]
   expenses: ExpenseRecord[]
+  history: FinancialChangeEntry[]
   isLoading: boolean
   error: string | null
 }
@@ -147,7 +175,7 @@ const hasAuthToken = (): boolean => {
   }
 }
 
-const loaded = loadFromStorage<{ services?: ServicePrice[]; expenses?: ExpenseRecord[] } | null>(
+const loaded = loadFromStorage<{ services?: ServicePrice[]; expenses?: ExpenseRecord[]; history?: FinancialChangeEntry[] } | null>(
   storageKey(),
   null,
 )
@@ -155,6 +183,7 @@ const loaded = loadFromStorage<{ services?: ServicePrice[]; expenses?: ExpenseRe
 let snapshot: BillingSnapshot = {
   services: hasAuthToken() && !canClinic(getPermissionUser(), 'billing.tariff.read') ? [] : Array.isArray(loaded?.services) ? loaded!.services : getSeedServices(),
   expenses: hasAuthToken() && !canClinic(getPermissionUser(), 'billing.expense.read') ? [] : Array.isArray(loaded?.expenses) ? loaded!.expenses : [],
+  history: Array.isArray(loaded?.history) ? loaded!.history : [],
   isLoading: false,
   error: null,
 }
@@ -171,8 +200,36 @@ const commit = (next: Partial<BillingSnapshot>) => {
   saveToStorage(storageKey(), {
     services: snapshot.services,
     expenses: snapshot.expenses,
+    history: snapshot.history,
   })
   listeners.forEach((l) => l())
+}
+
+function getBillingActor(): { actorName: string; actorRole: string | null } {
+  try {
+    const raw =
+      browserSessionStorage.getItem('docmatrix_auth_user') ||
+      browserLocalStorage.getItem('docmatrix_auth_user')
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      return {
+        actorName: parsed.fullName || parsed.name || parsed.email || 'Clinic Staff',
+        actorRole: parsed.role || null,
+      }
+    }
+  } catch {}
+  return { actorName: 'Clinic Staff', actorRole: getPermissionUser()?.role || null }
+}
+
+function createLocalHistoryEntry(input: Omit<FinancialChangeEntry, 'id' | 'actorName' | 'actorRole' | 'createdAt'>): FinancialChangeEntry {
+  const actor = getBillingActor()
+  return {
+    id: `fch-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    ...input,
+    actorName: actor.actorName,
+    actorRole: actor.actorRole,
+    createdAt: new Date().toISOString(),
+  }
 }
 
 const subscribe = (listener: () => void) => {
@@ -200,9 +257,15 @@ export async function syncBillingMasterData(): Promise<void> {
   const version = sessionVersion
   commit({ isLoading: true, error: null })
   try {
-    const [tariffs, expenses] = await Promise.all([
+    const canReadHistory =
+      canClinic(getPermissionUser(), 'billing.invoice.read') ||
+      canClinic(getPermissionUser(), 'billing.expense.read') ||
+      canClinic(getPermissionUser(), 'billing.tariff.read')
+
+    const [tariffs, expenses, backendHistory] = await Promise.all([
       canClinic(getPermissionUser(), 'billing.tariff.read') ? billingApi.getTariffs() : [],
       canClinic(getPermissionUser(), 'billing.expense.read') ? billingApi.getExpenses() : [],
+      canReadHistory ? billingApi.getFinancialHistory().catch(() => null) : null,
     ])
 
     if (version !== sessionVersion) return
@@ -225,12 +288,33 @@ export async function syncBillingMasterData(): Promise<void> {
       vendor: e.vendor || undefined,
       amount: Number(e.amount) || 0,
       mode: toFrontendMode(e.mode) as PaymentMode,
+      status: e.status || 'ACTIVE',
+      voidedAt: e.voidedAt || undefined,
+      voidedByName: e.voidedByName || undefined,
+      voidReason: e.voidReason || undefined,
       createdAt: e.createdAt || new Date().toISOString(),
     }))
+
+    const mappedHistory: FinancialChangeEntry[] | undefined = Array.isArray(backendHistory)
+      ? backendHistory.map((h: BackendFinancialChangeHistory) => ({
+          id: h.id,
+          entityType: h.entityType,
+          entityId: h.entityId,
+          entityReference: h.entityReference,
+          action: h.action,
+          previousValues: h.previousValues ?? null,
+          newValues: h.newValues ?? null,
+          reason: h.reason,
+          actorName: h.actorName,
+          actorRole: h.actorRole ?? null,
+          createdAt: h.createdAt,
+        }))
+      : undefined
 
     commit({
       services: mappedServices,
       expenses: mappedExpenses,
+      ...(mappedHistory ? { history: mappedHistory } : {}),
       isLoading: false,
       error: null,
     })
@@ -244,7 +328,16 @@ export async function syncBillingMasterData(): Promise<void> {
 /**
  * Save or update service tariff with backend persistence.
  */
-export async function saveService(service: Omit<ServicePrice, 'id'> & { id?: string }) {
+export async function saveService(
+  service: Omit<ServicePrice, 'id'> & { id?: string; reason?: string },
+) {
+  const existing = service.id ? snapshot.services.find((s) => s.id === service.id) : undefined
+  const editReason = service.reason?.trim() || ''
+
+  if (existing && !editReason) {
+    throw new Error('Please provide a reason for updating this service tariff.')
+  }
+
   if (hasAuthToken()) {
     try {
       if (service.id && !service.id.startsWith('SRV-') && !service.id.startsWith('trt-')) {
@@ -257,6 +350,7 @@ export async function saveService(service: Omit<ServicePrice, 'id'> & { id?: str
           gstClass: service.gstClass === 'cosmetic' ? 'TAXABLE' : 'EXEMPT',
           gstRate: gstRateFor(service.gstClass),
           isActive: service.active,
+          reason: editReason,
         })
         const mapped: ServicePrice = {
           id: updated.id,
@@ -267,9 +361,20 @@ export async function saveService(service: Omit<ServicePrice, 'id'> & { id?: str
           gstClass: updated.gstClass === 'TAXABLE' ? 'cosmetic' : 'treatment',
           active: updated.isActive,
         }
+        const historyEntry = createLocalHistoryEntry({
+          entityType: 'TARIFF',
+          entityId: mapped.id,
+          entityReference: mapped.name,
+          action: 'UPDATED',
+          previousValues: existing ? { name: existing.name, standardFee: existing.price, offerPrice: existing.offerPrice ?? null, gstClass: existing.gstClass } : null,
+          newValues: { name: mapped.name, standardFee: mapped.price, offerPrice: mapped.offerPrice ?? null, gstClass: mapped.gstClass },
+          reason: editReason,
+        })
         commit({
           services: snapshot.services.map((s) => (s.id === service.id ? mapped : s)),
+          history: [historyEntry, ...snapshot.history],
         })
+        void syncBillingMasterData()
         return mapped
       } else {
         // Create new backend tariff
@@ -291,7 +396,19 @@ export async function saveService(service: Omit<ServicePrice, 'id'> & { id?: str
           gstClass: created.gstClass === 'TAXABLE' ? 'cosmetic' : 'treatment',
           active: created.isActive,
         }
-        commit({ services: [...snapshot.services, mapped] })
+        const historyEntry = createLocalHistoryEntry({
+          entityType: 'TARIFF',
+          entityId: mapped.id,
+          entityReference: mapped.name,
+          action: 'CREATED',
+          previousValues: null,
+          newValues: { name: mapped.name, standardFee: mapped.price, offerPrice: mapped.offerPrice ?? null, gstClass: mapped.gstClass },
+          reason: 'Service tariff created',
+        })
+        commit({
+          services: [...snapshot.services, mapped],
+          history: [historyEntry, ...snapshot.history],
+        })
         return mapped
       }
     } catch (err: any) {
@@ -302,12 +419,29 @@ export async function saveService(service: Omit<ServicePrice, 'id'> & { id?: str
 
   // Fallback for offline / dev mock
   const fallbackId = service.id || `SRV-${Date.now().toString().slice(-8)}`
-  const fallbackRecord: ServicePrice = { ...service, id: fallbackId }
-  const exists = snapshot.services.some((s) => s.id === service.id)
+  const fallbackRecord: ServicePrice = {
+    id: fallbackId,
+    name: service.name,
+    category: service.category,
+    price: service.price,
+    offerPrice: service.offerPrice,
+    gstClass: service.gstClass,
+    active: service.active,
+  }
+  const historyEntry = createLocalHistoryEntry({
+    entityType: 'TARIFF',
+    entityId: fallbackId,
+    entityReference: fallbackRecord.name,
+    action: existing ? 'UPDATED' : 'CREATED',
+    previousValues: existing ? { name: existing.name, standardFee: existing.price, offerPrice: existing.offerPrice ?? null, gstClass: existing.gstClass } : null,
+    newValues: { name: fallbackRecord.name, standardFee: fallbackRecord.price, offerPrice: fallbackRecord.offerPrice ?? null, gstClass: fallbackRecord.gstClass },
+    reason: existing ? editReason : 'Service tariff created',
+  })
   commit({
-    services: exists
+    services: existing
       ? snapshot.services.map((s) => (s.id === service.id ? fallbackRecord : s))
       : [...snapshot.services, fallbackRecord],
+    history: [historyEntry, ...snapshot.history],
   })
   return fallbackRecord
 }
@@ -315,23 +449,39 @@ export async function saveService(service: Omit<ServicePrice, 'id'> & { id?: str
 /**
  * Toggle tariff active state with backend persistence.
  */
-export async function toggleServiceActive(id: string) {
+export async function toggleServiceActive(id: string, reason?: string) {
   const current = snapshot.services.find((s) => s.id === id)
   if (!current) return
 
+  const nextActive = !current.active
+  const toggleReason =
+    reason?.trim() ||
+    (nextActive ? 'Tariff reactivated for billing' : 'Tariff deactivated from active billing')
+  const historyEntry = createLocalHistoryEntry({
+    entityType: 'TARIFF',
+    entityId: current.id,
+    entityReference: current.name,
+    action: nextActive ? 'REACTIVATED' : 'DEACTIVATED',
+    previousValues: { isActive: current.active, standardFee: current.price },
+    newValues: { isActive: nextActive, standardFee: current.price },
+    reason: toggleReason,
+  })
+
   // Optimistic update
   commit({
-    services: snapshot.services.map((s) => (s.id === id ? { ...s, active: !s.active } : s)),
+    services: snapshot.services.map((s) => (s.id === id ? { ...s, active: nextActive } : s)),
+    history: [historyEntry, ...snapshot.history],
   })
 
   if (hasAuthToken() && !id.startsWith('SRV-') && !id.startsWith('trt-')) {
     try {
-      await billingApi.toggleTariffActive(id)
+      await billingApi.toggleTariffActive(id, toggleReason)
     } catch (err) {
       console.warn('[billingStore] toggleTariffActive error, reverting:', err)
       // Revert optimistic update
       commit({
         services: snapshot.services.map((s) => (s.id === id ? { ...s, active: current.active } : s)),
+        history: snapshot.history.filter((h) => h.id !== historyEntry.id),
       })
       throw err
     }
@@ -362,10 +512,24 @@ export async function addExpense(expense: Omit<ExpenseRecord, 'id' | 'createdAt'
         vendor: created.vendor || undefined,
         amount: Number(created.amount),
         mode: toFrontendMode(created.mode) as PaymentMode,
+        status: created.status || 'ACTIVE',
         createdAt: created.createdAt,
       }
+      const historyEntry = createLocalHistoryEntry({
+        entityType: 'EXPENSE',
+        entityId: created.id,
+        entityReference: record.id,
+        action: 'CREATED',
+        previousValues: null,
+        newValues: { amount: record.amount, description: record.description, category: record.category, status: 'ACTIVE' },
+        reason: 'Expense recorded',
+      })
 
-      commit({ expenses: [record, ...snapshot.expenses] })
+      commit({
+        expenses: [record, ...snapshot.expenses],
+        history: [historyEntry, ...snapshot.history],
+      })
+      void syncBillingMasterData()
       return record
     } catch (err: any) {
       console.error('[billingStore] addExpense error:', err)
@@ -376,29 +540,191 @@ export async function addExpense(expense: Omit<ExpenseRecord, 'id' | 'createdAt'
   const record: ExpenseRecord = {
     ...expense,
     id: `EXP-${Date.now().toString().slice(-8)}`,
+    status: 'ACTIVE',
     createdAt: new Date().toISOString(),
   }
-  commit({ expenses: [record, ...snapshot.expenses] })
+  const historyEntry = createLocalHistoryEntry({
+    entityType: 'EXPENSE',
+    entityId: record.id,
+    entityReference: record.id,
+    action: 'CREATED',
+    previousValues: null,
+    newValues: { amount: record.amount, description: record.description, category: record.category, status: 'ACTIVE' },
+    reason: 'Expense recorded',
+  })
+  commit({
+    expenses: [record, ...snapshot.expenses],
+    history: [historyEntry, ...snapshot.history],
+  })
   return record
 }
 
 /**
- * Delete expense with backend persistence.
+ * Update an active expense while keeping immutable change history of previous & new values.
  */
-export async function deleteExpense(id: string) {
-  const target = snapshot.expenses.find((e) => e.id === id || e.backendId === id)
-  commit({ expenses: snapshot.expenses.filter((e) => e.id !== id && e.backendId !== id) })
+export async function updateExpense(
+  id: string,
+  updates: {
+    date?: string
+    category?: ExpenseCategory
+    description?: string
+    vendor?: string
+    amount?: number
+    mode?: PaymentMode
+    reason: string
+  },
+) {
+  const cleanReason = updates.reason?.trim()
+  if (!cleanReason) {
+    throw new Error('Please provide a reason for editing this expense.')
+  }
 
-  if (hasAuthToken() && target?.backendId) {
-    try {
-      await billingApi.deleteExpense(target.backendId)
-    } catch (err) {
-      console.warn('[billingStore] deleteExpense error, restoring:', err)
-      if (target) {
-        commit({ expenses: [target, ...snapshot.expenses] })
-      }
+  const target = snapshot.expenses.find((e) => e.id === id || e.backendId === id)
+  if (!target) {
+    throw new Error('Expense record not found.')
+  }
+  if (target.status === 'VOID') {
+    throw new Error('Voided expenses cannot be edited.')
+  }
+
+  const previousSnapshot = {
+    date: target.date,
+    category: target.category,
+    description: target.description,
+    vendor: target.vendor ?? null,
+    amount: target.amount,
+    mode: target.mode,
+  }
+
+  let nextRecord: ExpenseRecord = {
+    ...target,
+    date: updates.date ?? target.date,
+    category: updates.category ?? target.category,
+    description: updates.description?.trim() || target.description,
+    vendor: updates.vendor !== undefined ? updates.vendor.trim() || undefined : target.vendor,
+    amount: updates.amount !== undefined ? updates.amount : target.amount,
+    mode: updates.mode ?? target.mode,
+  }
+
+  if (hasAuthToken() && target.backendId) {
+    const updated = await billingApi.updateExpense(target.backendId, {
+      ...(updates.date ? { date: updates.date } : {}),
+      ...(updates.category ? { category: mapFrontendCategoryToBackend(updates.category) } : {}),
+      ...(updates.description ? { description: updates.description.trim() } : {}),
+      ...(updates.vendor !== undefined ? { vendor: updates.vendor.trim() } : {}),
+      ...(updates.amount !== undefined ? { amount: updates.amount } : {}),
+      ...(updates.mode ? { mode: toBackendMode(updates.mode) } : {}),
+      reason: cleanReason,
+    })
+
+    nextRecord = {
+      ...nextRecord,
+      date: updated.date ? updated.date.slice(0, 10) : nextRecord.date,
+      category: mapBackendCategoryToFrontend(updated.category),
+      description: updated.description,
+      vendor: updated.vendor || undefined,
+      amount: Number(updated.amount),
+      mode: toFrontendMode(updated.mode) as PaymentMode,
+      status: updated.status || 'ACTIVE',
     }
   }
+
+  const historyEntry = createLocalHistoryEntry({
+    entityType: 'EXPENSE',
+    entityId: target.backendId || target.id,
+    entityReference: target.id,
+    action: 'UPDATED',
+    previousValues: previousSnapshot,
+    newValues: {
+      date: nextRecord.date,
+      category: nextRecord.category,
+      description: nextRecord.description,
+      vendor: nextRecord.vendor ?? null,
+      amount: nextRecord.amount,
+      mode: nextRecord.mode,
+    },
+    reason: cleanReason,
+  })
+
+  commit({
+    expenses: snapshot.expenses.map((e) => (e.id === target.id ? nextRecord : e)),
+    history: [historyEntry, ...snapshot.history],
+  })
+  if (hasAuthToken() && target.backendId) void syncBillingMasterData()
+  return nextRecord
+}
+
+/**
+ * Mark an expense VOID instead of permanently deleting it; retains record and change history.
+ */
+export async function voidExpense(id: string, reason: string) {
+  const cleanReason = reason?.trim()
+  if (!cleanReason) {
+    throw new Error('Please provide a reason before voiding this expense.')
+  }
+
+  const target = snapshot.expenses.find((e) => e.id === id || e.backendId === id)
+  if (!target) {
+    throw new Error('Expense record not found.')
+  }
+  if (target.status === 'VOID') {
+    throw new Error('This expense is already voided and preserved for audit history.')
+  }
+
+  const actor = getBillingActor()
+  const now = new Date().toISOString()
+
+  if (hasAuthToken() && target.backendId) {
+    const voided = await billingApi.voidExpense(target.backendId, cleanReason)
+    const updatedRecord: ExpenseRecord = {
+      ...target,
+      status: 'VOID',
+      voidedAt: voided.voidedAt || now,
+      voidedByName: voided.voidedByName || actor.actorName,
+      voidReason: voided.voidReason || cleanReason,
+    }
+    const historyEntry = createLocalHistoryEntry({
+      entityType: 'EXPENSE',
+      entityId: target.backendId,
+      entityReference: target.id,
+      action: 'VOIDED',
+      previousValues: { amount: target.amount, description: target.description, status: 'ACTIVE' },
+      newValues: { amount: target.amount, description: target.description, status: 'VOID', voidReason: updatedRecord.voidReason },
+      reason: cleanReason,
+    })
+    commit({
+      expenses: snapshot.expenses.map((e) => (e.id === target.id ? updatedRecord : e)),
+      history: [historyEntry, ...snapshot.history],
+    })
+    void syncBillingMasterData()
+    return updatedRecord
+  }
+
+  const updatedRecord: ExpenseRecord = {
+    ...target,
+    status: 'VOID',
+    voidedAt: now,
+    voidedByName: actor.actorName,
+    voidReason: cleanReason,
+  }
+  const historyEntry = createLocalHistoryEntry({
+    entityType: 'EXPENSE',
+    entityId: target.id,
+    entityReference: target.id,
+    action: 'VOIDED',
+    previousValues: { amount: target.amount, description: target.description, status: 'ACTIVE' },
+    newValues: { amount: target.amount, description: target.description, status: 'VOID', voidReason: cleanReason },
+    reason: cleanReason,
+  })
+  commit({
+    expenses: snapshot.expenses.map((e) => (e.id === target.id ? updatedRecord : e)),
+    history: [historyEntry, ...snapshot.history],
+  })
+  return updatedRecord
+}
+
+export async function deleteExpense(id: string, reason?: string) {
+  return voidExpense(id, reason?.trim() || 'Expense marked void (retained for audit)')
 }
 
 /**
@@ -407,13 +733,14 @@ export async function deleteExpense(id: string) {
 export function initBillingSession(clinicId?: string) {
   sessionVersion++
   const key = clinicId ? `docmatrix_billing_${clinicId}` : storageKey()
-  const loaded = loadFromStorage<{ services?: ServicePrice[]; expenses?: ExpenseRecord[] } | null>(
+  const loaded = loadFromStorage<{ services?: ServicePrice[]; expenses?: ExpenseRecord[]; history?: FinancialChangeEntry[] } | null>(
     key,
     null
   )
   snapshot = {
     services: hasAuthToken() && !canClinic(getPermissionUser(), 'billing.tariff.read') ? [] : Array.isArray(loaded?.services) ? loaded!.services : getSeedServices(),
     expenses: hasAuthToken() && !canClinic(getPermissionUser(), 'billing.expense.read') ? [] : Array.isArray(loaded?.expenses) ? loaded!.expenses : [],
+    history: Array.isArray(loaded?.history) ? loaded!.history : [],
     isLoading: false,
     error: null,
   }
@@ -432,6 +759,7 @@ export function clearBillingStore() {
   snapshot = {
     services: getSeedServices(),
     expenses: [],
+    history: [],
     isLoading: false,
     error: null,
   }

@@ -80,7 +80,7 @@ describe('Batch 1 staging workflow regressions', () => {
   it.each([
     [ClinicalController, 'createDocument', true], [ClinicalController, 'getDocuments', true],
     [ClinicalController, 'deleteDocument', false], [ClinicalController, 'getToothChart', false],
-    [InventoryController, 'getItems', true], [InventoryController, 'getMovements', true],
+    [InventoryController, 'getItems', true], [InventoryController, 'getMovements', true], [InventoryController, 'getStockMovements', true],
     [InventoryController, 'createItem', false], [InventoryController, 'updateItem', false],
     [InventoryController, 'deleteItem', false], [InventoryController, 'receiveBatch', false],
     [InventoryController, 'updateBatch', false], [InventoryController, 'adjustStock', false],

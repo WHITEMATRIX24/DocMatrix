@@ -2,6 +2,7 @@ import { UpdateItemDto } from './dto/update-item.dto.js';
 import { UpdateBatchDto } from './dto/update-batch.dto.js';
 import { RequireOperation } from '../common/decorators/operation-permission.decorator.js';
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -9,6 +10,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { InventoryService } from './inventory.service.js';
@@ -34,7 +36,7 @@ export class InventoryController {
   @Post('items')
   @RequireOperation('inventory.manage')
   async createItem(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateItemDto) {
-    return this.inventoryService.createItem(user.clinicId!, dto);
+    return this.inventoryService.createItem(user.clinicId!, dto, user);
   }
 
   @Patch('items/:id')
@@ -56,7 +58,7 @@ export class InventoryController {
   @Post('batches')
   @RequireOperation('inventory.stock')
   async receiveBatch(@CurrentUser() user: AuthenticatedUser, @Body() dto: AddBatchDto) {
-    return this.inventoryService.receiveBatch(user.clinicId!, dto);
+    return this.inventoryService.receiveBatch(user.clinicId!, dto, user);
   }
 
   @Patch('batches')
@@ -65,19 +67,40 @@ export class InventoryController {
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: UpdateBatchDto,
   ) {
-    return this.inventoryService.updateBatch(user.clinicId!, dto);
+    if (dto.quantity !== undefined && !dto.reason?.trim()) {
+      throw new BadRequestException('A reason is required when changing batch quantity.');
+    }
+    return this.inventoryService.updateBatch(user.clinicId!, dto, user);
   }
 
   @Post('adjust')
   @RequireOperation('inventory.stock')
   async adjustStock(@CurrentUser() user: AuthenticatedUser, @Body() dto: AdjustStockDto) {
-    return this.inventoryService.adjustStock(user.clinicId!, dto);
+    if (!dto.reason?.trim()) {
+      throw new BadRequestException('A reason is required for manual stock adjustments.');
+    }
+    return this.inventoryService.adjustStock(user.clinicId!, dto, user);
   }
 
   @Get('movements')
   @RequireOperation('inventory.read')
   async getMovements(@CurrentUser() user: AuthenticatedUser) {
     return this.inventoryService.getAudits(user.clinicId!);
+  }
+
+  @Get('stock-movements')
+  @RequireOperation('inventory.read')
+  async getStockMovements(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('movementType') movementType?: string,
+    @Query('itemId') itemId?: string,
+    @Query('search') search?: string,
+  ) {
+    return this.inventoryService.getStockMovements(user.clinicId!, {
+      movementType,
+      itemId,
+      search,
+    });
   }
 
   @Post('deduct')

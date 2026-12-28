@@ -1,13 +1,13 @@
 import React, { useMemo, useState } from 'react'
-import { Pencil, Plus, Search, X } from 'lucide-react'
+import { History, Pencil, Plus, Search, X } from 'lucide-react'
 import { effectivePrice, gstRateFor, saveService, toggleServiceActive, useBillingData, type GstClass, type ServicePrice } from '@/services/billingStore'
 import { getCurrentUser } from '@/services/authService'
 import { canManageTariffs } from '@/services/billingPermissions'
-import { inr } from './BillingShared'
+import { inr, prettyDate } from './BillingShared'
 
-type Draft = { id?: string; name: string; category: string; price: string; offerPrice: string; gstClass: GstClass; active: boolean }
+type Draft = { id?: string; name: string; category: string; price: string; offerPrice: string; gstClass: GstClass; active: boolean; reason: string }
 
-const blank: Draft = { name: '', category: 'General', price: '', offerPrice: '', gstClass: 'treatment', active: true }
+const blank: Draft = { name: '', category: 'General', price: '', offerPrice: '', gstClass: 'treatment', active: true, reason: '' }
 
 const toDraft = (s: ServicePrice): Draft => ({
   id: s.id,
@@ -17,17 +17,20 @@ const toDraft = (s: ServicePrice): Draft => ({
   offerPrice: s.offerPrice ? String(s.offerPrice) : '',
   gstClass: s.gstClass,
   active: s.active,
+  reason: '',
 })
 
 export const PriceListPage: React.FC = () => {
-  const { services } = useBillingData()
+  const { services, history } = useBillingData()
   const [query, setQuery] = useState('')
   const [draft, setDraft] = useState<Draft | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [toggleError, setToggleError] = useState<string | null>(null)
   const [togglingId, setTogglingId] = useState<string | null>(null)
+  const [showHistory, setShowHistory] = useState(false)
   const categories = useMemo(() => [...new Set(services.map((s) => s.category))].sort(), [services])
+  const tariffHistory = useMemo(() => history.filter((h) => h.entityType === 'TARIFF'), [history])
 
   const currentUser = getCurrentUser()
   const canManage = canManageTariffs(currentUser?.role)
@@ -47,6 +50,10 @@ export const PriceListPage: React.FC = () => {
     const price = Number(draft.price)
     const offer = Number(draft.offerPrice)
     if (!draft.name.trim() || !(price > 0)) return
+    if (draft.id && !draft.reason.trim()) {
+      setError('Please enter a reason for updating this service tariff.')
+      return
+    }
     setIsSubmitting(true)
     setError(null)
     try {
@@ -58,6 +65,7 @@ export const PriceListPage: React.FC = () => {
         offerPrice: offer > 0 && offer < price ? offer : undefined,
         gstClass: draft.gstClass,
         active: draft.active,
+        reason: draft.reason.trim() || undefined,
       })
       setDraft(null)
     } catch (err: any) {
@@ -89,12 +97,63 @@ export const PriceListPage: React.FC = () => {
           <Search size={15} />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search services" />
         </label>
-        {canManage && (
-          <button className="patient-intake-primary" onClick={() => setDraft({ ...blank })}>
-            <Plus size={15} /> Add service
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="patient-intake-secondary bill-btn-sm"
+            onClick={() => setShowHistory((s) => !s)}
+          >
+            <History size={14} /> {showHistory ? 'Hide History' : `Tariff History (${tariffHistory.length})`}
           </button>
-        )}
+          {canManage && (
+            <button className="patient-intake-primary" onClick={() => { setError(null); setDraft({ ...blank }) }}>
+              <Plus size={15} /> Add service
+            </button>
+          )}
+        </div>
       </div>
+
+      {showHistory && (
+        <section className="bill-card" style={{ marginBottom: '16px' }}>
+          <h2 className="bill-section-title">Tariff Change History</h2>
+          {tariffHistory.length > 0 ? (
+            <div className="bill-table-wrap">
+              <table className="bill-table">
+                <thead>
+                  <tr>
+                    <th>When</th>
+                    <th>Tariff</th>
+                    <th>Action</th>
+                    <th>Previous &rarr; New Fee</th>
+                    <th>Reason</th>
+                    <th>Changed By</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tariffHistory.map((h) => (
+                    <tr key={h.id}>
+                      <td>{prettyDate(h.createdAt)}</td>
+                      <td>{h.entityReference || h.entityId}</td>
+                      <td><span className="bill-pill bill-pill-mode">{h.action}</span></td>
+                      <td>
+                        {h.previousValues?.standardFee !== undefined && h.newValues?.standardFee !== undefined
+                          ? `${inr(Number(h.previousValues.standardFee))} \u2192 ${inr(Number(h.newValues.standardFee))}`
+                          : h.newValues?.standardFee !== undefined
+                            ? inr(Number(h.newValues.standardFee))
+                            : 'Updated'}
+                      </td>
+                      <td>{h.reason}</td>
+                      <td>{h.actorName}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="bill-muted">No tariff changes recorded yet.</p>
+          )}
+        </section>
+      )}
 
       {draft && (
         <form className="bill-card bill-service-form" onSubmit={submit}>
@@ -116,9 +175,22 @@ export const PriceListPage: React.FC = () => {
                 <button type="button" className={draft.gstClass === 'cosmetic' ? 'is-on' : ''} onClick={() => setDraft({ ...draft, gstClass: 'cosmetic' })}>Cosmetic · 18%</button>
               </div>
             </div>
+            {draft.id && (
+              <label className="bill-field bill-span-2">
+                Reason for tariff change *
+                <input
+                  value={draft.reason}
+                  onChange={(e) => {
+                    setDraft({ ...draft, reason: e.target.value })
+                    if (error) setError(null)
+                  }}
+                  placeholder="e.g. Updated lab crown pricing from ₹1,000 to ₹1,500"
+                />
+              </label>
+            )}
           </div>
           {offerInvalid && <p className="bill-error">Offer price must be lower than the regular price.</p>}
-          {error && <p className="bill-error">{error}</p>}
+          {error && <p className="bill-error" role="alert">{error}</p>}
           <footer className="bill-dialog-foot">
             <button type="button" className="patient-intake-secondary" onClick={() => setDraft(null)} disabled={isSubmitting}>Cancel</button>
             <button type="submit" className="patient-intake-primary" disabled={Boolean(offerInvalid) || isSubmitting}>
@@ -155,7 +227,7 @@ export const PriceListPage: React.FC = () => {
                   </span>
                   {canManage && (
                     <span className="bill-price-actions">
-                      <button className="bill-icon-btn" onClick={() => setDraft(toDraft(s))} aria-label={`Edit ${s.name}`}><Pencil size={14} /></button>
+                      <button className="bill-icon-btn" onClick={() => { setError(null); setDraft(toDraft(s)) }} aria-label={`Edit ${s.name}`}><Pencil size={14} /></button>
                       <label className="bill-switch" title={s.active ? 'Shown when billing' : 'Hidden from billing'}>
                         <input type="checkbox" checked={s.active} disabled={togglingId === s.id} onChange={() => handleToggleActive(s.id)} aria-label={`${s.name} available for billing`} />
                         <span />

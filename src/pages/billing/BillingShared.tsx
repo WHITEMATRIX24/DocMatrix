@@ -11,7 +11,6 @@ import {
   Printer,
   RotateCcw,
   Smartphone,
-  Trash2,
   X,
 } from 'lucide-react'
 import {
@@ -25,7 +24,6 @@ import {
   recordInvoicePayment,
   refundInvoicePayment,
   cancelInvoiceRecord,
-  removeInvoiceRecord,
   useClinicData,
   voidInvoiceRecord,
   isAuthenticatedClinic,
@@ -40,6 +38,7 @@ import {
   type TreatmentPlanRecord,
   type TreatmentType,
 } from '@/services/clinicStore'
+import { billingApi, type BackendFinancialChangeHistory } from '@/services/billingApi'
 import { effectivePrice, gstRateFor, type ServicePrice } from '@/services/billingStore'
 import { getCurrentUser } from '@/services/authService'
 import { canVoidInvoice, canCancelInvoice, canCollectPayments, canIssueRefunds } from '@/services/billingPermissions'
@@ -755,9 +754,9 @@ export const InvoiceDrawer: React.FC<{
   const [paying, setPaying] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [isVoiding, setIsVoiding] = useState(false)
-  const [isRemoving, setIsRemoving] = useState(false)
   const [refundingId, setRefundingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [auditHistory, setAuditHistory] = useState<BackendFinancialChangeHistory[]>([])
   const balance = invoiceBalance(invoice)
   const items = invoice.items?.length ? invoice.items : null
 
@@ -806,10 +805,25 @@ export const InvoiceDrawer: React.FC<{
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) =>
-      e.key === 'Escape' && !paying && !cancelling && !isVoiding && !isRemoving && !refundingId && onClose()
+      e.key === 'Escape' && !paying && !cancelling && !isVoiding && !refundingId && onClose()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, paying, cancelling, isVoiding, isRemoving, refundingId])
+  }, [onClose, paying, cancelling, isVoiding, refundingId])
+
+  useEffect(() => {
+    if (!isAuthenticatedClinic() || isDemoSession()) return
+    const targetId = invoice.backendId || invoice.id
+    let active = true
+    billingApi
+      .getFinancialHistory({ entityType: 'INVOICE', entityId: targetId, limit: 50 })
+      .then((rows) => {
+        if (active && Array.isArray(rows)) setAuditHistory(rows)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [invoice.id, invoice.backendId, invoice.status])
 
   const handleConfirmCancel = async (reason: string) => {
     setIsVoiding(true)
@@ -822,26 +836,6 @@ export const InvoiceDrawer: React.FC<{
       throw err
     } finally {
       setIsVoiding(false)
-    }
-  }
-
-  const handleRemoveInvoice = async () => {
-    if (
-      !window.confirm(
-        `Are you sure you want to permanently remove cancelled invoice ${escapeHtml(invoice.id)}? This action cannot be undone.`
-      )
-    ) {
-      return
-    }
-    setError(null)
-    setIsRemoving(true)
-    try {
-      await removeInvoiceRecord(invoice.id)
-      if (onDone) onDone()
-      onClose()
-    } catch (err: any) {
-      setError(err?.message || 'Failed to remove invoice.')
-      setIsRemoving(false)
     }
   }
 
@@ -1243,6 +1237,25 @@ export const InvoiceDrawer: React.FC<{
                         : 'Awaiting payment at the billing counter.'}
                 </small>
               </div>
+            {auditHistory.length > 0 && (
+              <div style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--line, #e2e8f0)' }}>
+                <div style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--text-muted, #64748b)', marginBottom: '6px' }}>
+                  Financial Audit Trail ({auditHistory.length})
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {auditHistory.map((h) => (
+                    <div key={h.id} style={{ fontSize: '12px', background: 'var(--surface-alt, #f8fafc)', padding: '6px 8px', borderRadius: '6px' }}>
+                      <div style={{ fontWeight: 700, color: 'var(--text-strong, #0f172a)' }}>
+                        {h.action} &middot; {h.actorName}
+                      </div>
+                      <div style={{ color: 'var(--text-muted, #64748b)' }}>
+                        {h.reason}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             </aside>
           </div>
         </div>
@@ -1285,17 +1298,6 @@ export const InvoiceDrawer: React.FC<{
                 title="Cancel this invoice with audit reason"
               >
                 <Ban size={15} /> {isVoiding ? 'Cancelling...' : 'Cancel Invoice'}
-              </button>
-            )}
-            {canCancel && isCancelled && (
-              <button
-                type="button"
-                className="ivd-btn ivd-btn-danger"
-                onClick={handleRemoveInvoice}
-                disabled={isRemoving}
-                title="Permanently remove this cancelled invoice"
-              >
-                <Trash2 size={15} /> {isRemoving ? 'Removing...' : 'Remove Invoice'}
               </button>
             )}
           </div>

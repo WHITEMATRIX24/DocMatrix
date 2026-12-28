@@ -2355,3 +2355,95 @@
 :root[data-theme="dark"] .alert-context-secondary {
   color: #879a97 !important;
 }
+
+/* Stock Movement Ledger Badges & Deltas */
+.mov-type-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.mov-badge-opening {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #bfdbfe;
+}
+
+.mov-badge-receipt {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.mov-badge-adjustment {
+  background: #fffbeb;
+  color: #b45309;
+  border-color: #fde68a;
+}
+
+.mov-badge-edit {
+  background: #f5f3ff;
+  color: #6d28d9;
+  border-color: #ddd6fe;
+}
+
+.mov-badge-deduction {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.mov-delta-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 800;
+  font-size: 13px;
+}
+
+.mov-delta-pill.is-positive {
+  color: #059669;
+}
+
+.mov-delta-pill.is-negative {
+  color: #dc2626;
+}
+
+.mov-delta-pill.is-neutral {
+  color: #64748b;
+}
+
+:root[data-theme="dark"] .mov-badge-opening {
+  background: rgba(59, 130, 246, 0.14);
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.28);
+}
+
+:root[data-theme="dark"] .mov-badge-receipt {
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.28);
+}
+
+:root[data-theme="dark"] .mov-badge-adjustment {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.28);
+}
+
+:root[data-theme="dark"] .mov-badge-edit {
+  background: rgba(139, 92, 246, 0.14);
+  color: #c4b5fd;
+  border-color: rgba(139, 92, 246, 0.28);
+}
+
+:root[data-theme="dark"] .mov-badge-deduction {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.28);
+}

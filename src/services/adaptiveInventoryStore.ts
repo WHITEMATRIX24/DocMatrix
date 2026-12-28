@@ -81,6 +81,18 @@ export interface DoctorAdaptivePreference {
   clinicalNotes?: string
 }
 
+export interface BatchDeductionAllocation {
+  batchId?: string
+  batchNumber: string
+  expiryDate: string
+  deductedQty: number
+  confirmedQty: number
+  wastageQty: number
+  previousBatchQty: number
+  newBatchQty: number
+  expiredBatchOverride?: boolean
+}
+
 export interface ConfirmedMaterialDeduction {
   _syncPromise?: Promise<void>
   id: string
@@ -103,9 +115,38 @@ export interface ConfirmedMaterialDeduction {
     wastageQty: number
     batchNumber: string
     deductedTotal: number
+    batchDeductions?: BatchDeductionAllocation[]
   }[]
+  batchDeductions?: Array<BatchDeductionAllocation & { itemId: string; name?: string; unit?: string }>
   notes?: string
   confirmedBy: string
+}
+
+export type StockMovementType = 'OPENING' | 'RECEIPT' | 'ADJUSTMENT' | 'BATCH_EDIT' | 'DEDUCTION'
+
+export interface StockMovementRecord {
+  id: string
+  clinicId?: string | null
+  itemId: string
+  itemSku: string
+  itemName: string
+  unit: string
+  batchId?: string | null
+  batchNumber: string
+  movementType: StockMovementType
+  previousQty: number
+  quantityDelta: number
+  newQty: number
+  itemPreviousQty?: number | null
+  itemNewQty?: number | null
+  reason: string
+  actorId?: string | null
+  actorName: string
+  actorRole?: string | null
+  referenceId?: string | null
+  referenceType?: string | null
+  metadata?: Record<string, any> | null
+  createdAt: string
 }
 
 export interface AdaptiveInventoryState {
@@ -115,6 +156,7 @@ export interface AdaptiveInventoryState {
   doctorPreferences: DoctorAdaptivePreference[]
   consumptionHistory: DoctorHistoricalConsumption[]
   deductionAuditLog: ConfirmedMaterialDeduction[]
+  stockMovements: StockMovementRecord[]
   syncError?: string | null
 }
 
@@ -257,7 +299,8 @@ const loadInitialInventoryState = (): AdaptiveInventoryState => {
     templates: INITIAL_TREATMENT_TEMPLATES,
     doctorPreferences: INITIAL_DOCTOR_PREFERENCES,
     consumptionHistory: [],
-    deductionAuditLog: INITIAL_DEDUCTION_AUDIT
+    deductionAuditLog: INITIAL_DEDUCTION_AUDIT,
+    stockMovements: []
   })
 
   return {
@@ -266,7 +309,8 @@ const loadInitialInventoryState = (): AdaptiveInventoryState => {
     templates: Array.isArray(loaded?.templates) && loaded.templates.length > 0 ? loaded.templates : INITIAL_TREATMENT_TEMPLATES,
     doctorPreferences: Array.isArray(loaded?.doctorPreferences) ? loaded.doctorPreferences : [],
     consumptionHistory: Array.isArray(loaded?.consumptionHistory) ? loaded.consumptionHistory : [],
-    deductionAuditLog: Array.isArray(loaded?.deductionAuditLog) ? loaded.deductionAuditLog : []
+    deductionAuditLog: Array.isArray(loaded?.deductionAuditLog) ? loaded.deductionAuditLog : [],
+    stockMovements: Array.isArray(loaded?.stockMovements) ? loaded.stockMovements : []
   }
 }
 
@@ -277,7 +321,7 @@ const listeners = new Set<() => void>()
 
 function emitChange() {
   if (getStoredToken() && getPermissionUser() && !canClinic(getPermissionUser(), 'inventory.read')) {
-    state = { suggestionMode: 'standard', items: [], templates: [], doctorPreferences: [], consumptionHistory: [], deductionAuditLog: [] }
+    state = { suggestionMode: 'standard', items: [], templates: [], doctorPreferences: [], consumptionHistory: [], deductionAuditLog: [], stockMovements: [] }
   }
   saveToStorage(getInventoryStorageKey(), state)
   listeners.forEach((listener) => listener())
@@ -294,7 +338,8 @@ export function initInventorySession(clinicId?: string) {
     templates: INITIAL_TREATMENT_TEMPLATES,
     doctorPreferences: INITIAL_DOCTOR_PREFERENCES,
     consumptionHistory: [],
-    deductionAuditLog: []
+    deductionAuditLog: [],
+    stockMovements: []
   })
 
   state = {
@@ -303,7 +348,8 @@ export function initInventorySession(clinicId?: string) {
     templates: Array.isArray(loaded?.templates) && loaded.templates.length > 0 ? loaded.templates : INITIAL_TREATMENT_TEMPLATES,
     doctorPreferences: Array.isArray(loaded?.doctorPreferences) ? loaded.doctorPreferences : [],
     consumptionHistory: Array.isArray(loaded?.consumptionHistory) ? loaded.consumptionHistory : [],
-    deductionAuditLog: Array.isArray(loaded?.deductionAuditLog) ? loaded.deductionAuditLog : []
+    deductionAuditLog: Array.isArray(loaded?.deductionAuditLog) ? loaded.deductionAuditLog : [],
+    stockMovements: Array.isArray(loaded?.stockMovements) ? loaded.stockMovements : []
   }
   emitChange()
 }
@@ -323,7 +369,8 @@ export function clearInventoryStore() {
     templates: INITIAL_TREATMENT_TEMPLATES,
     doctorPreferences: [],
     consumptionHistory: [],
-    deductionAuditLog: []
+    deductionAuditLog: [],
+    stockMovements: []
   }
   emitChange()
 }
@@ -373,15 +420,17 @@ export async function syncInventoryWithBackend() {
 
   try {
     if (!getStoredToken()) return
-    const backendAudits = await apiClient.get<ConfirmedMaterialDeduction[]>('/inventory/movements')
+    const [backendAudits, backendStockMovements] = await Promise.all([
+      apiClient.get<ConfirmedMaterialDeduction[]>('/inventory/movements'),
+      apiClient.get<StockMovementRecord[]>('/inventory/stock-movements').catch(() => null),
+    ])
     if (contextVersion !== getClinicMutationVersion()) return;
-    if (Array.isArray(backendAudits)) {
-      state = {
-        ...state,
-        deductionAuditLog: backendAudits
-      }
-      emitChange()
+    state = {
+      ...state,
+      ...(Array.isArray(backendAudits) ? { deductionAuditLog: backendAudits } : {}),
+      ...(Array.isArray(backendStockMovements) ? { stockMovements: backendStockMovements } : {}),
     }
+    emitChange()
   } catch (err: any) {
     if (contextVersion === getClinicMutationVersion() && !state.syncError) {
       state = {
@@ -390,6 +439,66 @@ export async function syncInventoryWithBackend() {
       }
       emitChange()
     }
+  }
+}
+
+function getStoredActorIdentity(): { id?: string; fullName?: string; name?: string; email?: string; role?: string } | null {
+  try {
+    const raw =
+      (typeof browserSessionStorage !== 'undefined' && browserSessionStorage.getItem('docmatrix_auth_user')) ||
+      (typeof browserLocalStorage !== 'undefined' && browserLocalStorage.getItem('docmatrix_auth_user'))
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
+
+function buildLocalStockMovement(input: {
+  itemId: string
+  itemSku: string
+  itemName: string
+  unit: string
+  batchNumber: string
+  movementType: StockMovementType
+  previousQty: number
+  quantityDelta: number
+  newQty: number
+  itemPreviousQty?: number | null
+  itemNewQty?: number | null
+  reason: string
+  actorName?: string
+  referenceId?: string | null
+  referenceType?: string | null
+  metadata?: Record<string, any> | null
+}): StockMovementRecord {
+  const user = getPermissionUser()
+  const actorIdentity = getStoredActorIdentity()
+  return {
+    id: 'mov-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+    itemId: input.itemId,
+    itemSku: input.itemSku,
+    itemName: input.itemName,
+    unit: input.unit,
+    batchNumber: input.batchNumber,
+    movementType: input.movementType,
+    previousQty: input.previousQty,
+    quantityDelta: input.quantityDelta,
+    newQty: input.newQty,
+    itemPreviousQty: input.itemPreviousQty ?? null,
+    itemNewQty: input.itemNewQty ?? null,
+    reason: input.reason.trim(),
+    actorId: actorIdentity?.id ?? null,
+    actorName:
+      input.actorName?.trim() ||
+      actorIdentity?.fullName ||
+      actorIdentity?.name ||
+      actorIdentity?.email ||
+      'Clinic Staff',
+    actorRole: user?.role ?? actorIdentity?.role ?? null,
+    referenceId: input.referenceId ?? null,
+    referenceType: input.referenceType ?? null,
+    metadata: input.metadata ?? null,
+    createdAt: new Date().toISOString()
   }
 }
 
@@ -409,6 +518,44 @@ export function setSuggestionMode(mode: SuggestionMode) {
     suggestionMode: mode
   }
   emitChange()
+}
+
+export function getTodayLocalIsoDate(): string {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+export function normalizeInventorySku(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim().replace(/\s+/g, '').toUpperCase() : ''
+}
+
+function matchesItemIdentifier(item: InventoryStockItem, identifier: string): boolean {
+  if (!identifier) return false
+  if (item.id === identifier || item.sku === identifier) return true
+  const normalizedTarget = normalizeInventorySku(identifier)
+  return Boolean(normalizedTarget && normalizeInventorySku(item.sku) === normalizedTarget)
+}
+
+export function isBatchExpired(
+  expiryDate?: string | null,
+  referenceDate: string = getTodayLocalIsoDate()
+): boolean {
+  const raw = typeof expiryDate === 'string' ? expiryDate.trim().slice(0, 10) : ''
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return true
+  const parsed = new Date(`${raw}T00:00:00.000Z`)
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== raw) return true
+  return raw < referenceDate
+}
+
+export function getDefaultSelectableBatch(item?: InventoryStockItem | null): InventoryBatch | null {
+  if (!item || item.activeBatches.length === 0) return null
+  const sorted = [...item.activeBatches].sort((a, b) => a.expiryDate.localeCompare(b.expiryDate))
+  return (
+    sorted.find((b) => b.quantity > 0 && !isBatchExpired(b.expiryDate)) ||
+    sorted.find((b) => !isBatchExpired(b.expiryDate)) ||
+    sorted.find((b) => b.quantity > 0) ||
+    sorted[0]
+  )
 }
 
 /**
@@ -447,7 +594,7 @@ export function calculateProcedureSuggestions(
   const materials = template.materials.map((tmplItem) => {
     const stockItem = state.items.find((i) => i.id === tmplItem.itemId || i.name.toLowerCase() === tmplItem.name.toLowerCase())
     const availableStock = stockItem ? stockItem.totalStock : 0
-    const suggestedBatch = stockItem && stockItem.activeBatches.length > 0 ? stockItem.activeBatches[0] : null
+    const suggestedBatch = getDefaultSelectableBatch(stockItem)
 
     let suggestedQty = tmplItem.suggestedQty
     let isAdaptiveOverride = false
@@ -489,6 +636,121 @@ export function calculateProcedureSuggestions(
   }
 }
 
+function parseBatchExpiryTimestamp(expiryDate?: string | null): number {
+  const raw = typeof expiryDate === 'string' ? expiryDate.trim().slice(0, 10) : ''
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return Number.MAX_SAFE_INTEGER
+  const parsed = Date.parse(`${raw}T00:00:00.000Z`)
+  return Number.isNaN(parsed) ? Number.MAX_SAFE_INTEGER : parsed
+}
+
+export interface FefoBatchPlanResult {
+  steps: Array<{
+    batch: InventoryBatch
+    deductQty: number
+    previousQty: number
+    newQty: number
+    isExpired: boolean
+  }>
+  remainingShortfall: number
+  usableStockAvailable: number
+  expiredSkippedQty: number
+  requestedBatchExpired: boolean
+  usesExpiredBatch: boolean
+}
+
+/**
+ * Pure FEFO multi-batch planner matching backend deduction semantics:
+ * 1) requested batch first -> 2) remaining unexpired batches ordered earliest-expiry first ->
+ * 3) expired batches only when allowExpiredOverride is explicitly enabled.
+ */
+export function planFefoBatchDeduction(
+  batches: InventoryBatch[],
+  requestedBatchNumber: string,
+  totalToDeduct: number,
+  options?: { allowExpiredOverride?: boolean; referenceDate?: string },
+): FefoBatchPlanResult {
+  const refDate = options?.referenceDate || getTodayLocalIsoDate()
+  const allowExpiredOverride = Boolean(options?.allowExpiredOverride)
+  const targetIdx = batches.findIndex((b) => b.batchNumber === requestedBatchNumber)
+  const targetBatch = targetIdx >= 0 ? batches[targetIdx] : undefined
+  const requestedBatchExpired = Boolean(targetBatch && isBatchExpired(targetBatch.expiryDate, refDate))
+
+  const otherBatches = batches.filter((_, idx) => idx !== targetIdx && batches[idx].quantity > 0)
+  const unexpiredOthers = otherBatches
+    .filter((b) => !isBatchExpired(b.expiryDate, refDate))
+    .sort((a, b) => {
+      const diff = parseBatchExpiryTimestamp(a.expiryDate) - parseBatchExpiryTimestamp(b.expiryDate)
+      return diff !== 0 ? diff : a.batchNumber.localeCompare(b.batchNumber)
+    })
+  const expiredOthers = otherBatches
+    .filter((b) => isBatchExpired(b.expiryDate, refDate))
+    .sort((a, b) => {
+      const diff = parseBatchExpiryTimestamp(a.expiryDate) - parseBatchExpiryTimestamp(b.expiryDate)
+      return diff !== 0 ? diff : a.batchNumber.localeCompare(b.batchNumber)
+    })
+
+  const usableStockAvailable =
+    (targetBatch && !requestedBatchExpired ? Math.max(0, targetBatch.quantity) : 0) +
+    unexpiredOthers.reduce((sum, b) => sum + b.quantity, 0)
+  const expiredSkippedQty =
+    (requestedBatchExpired && targetBatch && !allowExpiredOverride ? targetBatch.quantity : 0) +
+    (!allowExpiredOverride ? expiredOthers.reduce((sum, b) => sum + b.quantity, 0) : 0)
+
+  const steps: FefoBatchPlanResult['steps'] = []
+  let remaining = Math.max(0, totalToDeduct)
+
+  if (targetBatch && targetBatch.quantity > 0 && remaining > 0) {
+    if (!requestedBatchExpired || allowExpiredOverride) {
+      const takeQty = Math.min(targetBatch.quantity, remaining)
+      steps.push({
+        batch: targetBatch,
+        deductQty: takeQty,
+        previousQty: targetBatch.quantity,
+        newQty: targetBatch.quantity - takeQty,
+        isExpired: requestedBatchExpired,
+      })
+      remaining -= takeQty
+    }
+  }
+
+  for (const candidate of unexpiredOthers) {
+    if (remaining <= 0) break
+    const takeQty = Math.min(candidate.quantity, remaining)
+    steps.push({
+      batch: candidate,
+      deductQty: takeQty,
+      previousQty: candidate.quantity,
+      newQty: candidate.quantity - takeQty,
+      isExpired: false,
+    })
+    remaining -= takeQty
+  }
+
+  if (remaining > 0 && allowExpiredOverride) {
+    for (const candidate of expiredOthers) {
+      if (remaining <= 0) break
+      const takeQty = Math.min(candidate.quantity, remaining)
+      steps.push({
+        batch: candidate,
+        deductQty: takeQty,
+        previousQty: candidate.quantity,
+        newQty: candidate.quantity - takeQty,
+        isExpired: true,
+      })
+      remaining -= takeQty
+    }
+  }
+
+  return {
+    steps,
+    remainingShortfall: remaining,
+    usableStockAvailable,
+    expiredSkippedQty,
+    requestedBatchExpired,
+    usesExpiredBatch: steps.some((s) => s.isExpired) || requestedBatchExpired,
+  }
+}
+
 /**
  * Confirm actual consumption, perform FEFO batch deductions, and write audit log
  */
@@ -506,6 +768,8 @@ export function confirmConsumptionAndDeductStock(payload: {
   modeUsed: SuggestionMode
   notes?: string
   confirmedBy: string
+  allowExpiredOverride?: boolean
+  expiredOverrideReason?: string
   items: {
     itemId: string
     name: string
@@ -519,77 +783,183 @@ export function confirmConsumptionAndDeductStock(payload: {
   const previousState = state;
   const mutationSession = getClinicMutationVersion();
   const deductionId = payload.operationId || payload.deductionId || `AUD-INV-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+  const overrideReasonTrimmed = payload.expiredOverrideReason?.trim() || ''
 
-  // 1. Execute stock deductions across active batches
-  const updatedItems = state.items.map((stockItem) => {
-    const consumedItem = payload.items.find(
-      (c) =>
-        c.itemId === stockItem.id ||
-        c.itemId === stockItem.sku ||
-        (c.name && stockItem.name && c.name.trim().toLowerCase() === stockItem.name.trim().toLowerCase())
-    )
-    if (!consumedItem) return stockItem
+  const assertExpiredAuthorized = (batchNumber: string, itemName: string, expiryDate?: string) => {
+    if (!payload.allowExpiredOverride) {
+      throw new Error(
+        `Batch "${batchNumber}" for "${itemName}" expired on ${expiryDate || 'an unknown date'} and cannot be deducted.`
+      )
+    }
+    const actorUser = getPermissionUser()
+    if (!canClinic(actorUser, 'inventory.expiry.override')) {
+      throw new Error('Only authorized pharmacists or clinic administrators can override expired stock deductions.')
+    }
+    if (!overrideReasonTrimmed) {
+      throw new Error('An override reason is required when deducting an expired batch.')
+    }
+  }
 
+  // Deep copy items so sequential/multi-line planning validates atomically before mutating global state
+  const workingItems: InventoryStockItem[] = state.items.map((item) => ({
+    ...item,
+    activeBatches: item.activeBatches.map((b) => ({ ...b })),
+  }))
+
+  const localDeductionMovements: StockMovementRecord[] = []
+  const plannedMaterials: ConfirmedMaterialDeduction['materials'] = []
+  const flatBatchDeductions: NonNullable<ConfirmedMaterialDeduction['batchDeductions']> = []
+
+  for (const consumedItem of payload.items) {
     const totalToDeduct = consumedItem.confirmedQty + consumedItem.wastageQty
-    if (totalToDeduct <= 0) return stockItem
-
-    let remainingToDeduct = totalToDeduct
-    const updatedBatches: InventoryBatch[] = []
-
-    // Deduct from the selected batch first
-    const targetBatchIdx = stockItem.activeBatches.findIndex((b) => b.batchNumber === consumedItem.batchNumber)
-
-    if (targetBatchIdx >= 0) {
-      const targetBatch = stockItem.activeBatches[targetBatchIdx]
-      const deductFromTarget = Math.min(targetBatch.quantity, remainingToDeduct)
-      remainingToDeduct -= deductFromTarget
-
-      stockItem.activeBatches.forEach((b, idx) => {
-        if (idx === targetBatchIdx) {
-          const newQty = targetBatch.quantity - deductFromTarget
-          if (newQty > 0) updatedBatches.push({ ...b, quantity: newQty })
-        } else {
-          updatedBatches.push(b)
-        }
+    if (totalToDeduct <= 0) {
+      plannedMaterials.push({
+        ...consumedItem,
+        deductedTotal: 0,
+        batchDeductions: [],
       })
-    } else {
-      updatedBatches.push(...stockItem.activeBatches)
+      continue
     }
 
-    // If more stock remains to deduct, apply FEFO order
-    if (remainingToDeduct > 0) {
-      const sortedBatches = [...updatedBatches].sort((a, b) => new Date(a.expiryDate).getTime() - new Date(b.expiryDate).getTime())
-      const finalBatches: InventoryBatch[] = []
-
-      for (const batch of sortedBatches) {
-        if (remainingToDeduct <= 0) {
-          finalBatches.push(batch)
-          continue
-        }
-
-        if (batch.quantity <= remainingToDeduct) {
-          remainingToDeduct -= batch.quantity
-        } else {
-          finalBatches.push({ ...batch, quantity: batch.quantity - remainingToDeduct })
-          remainingToDeduct = 0
-        }
-      }
-
-      const totalStock = finalBatches.reduce((sum, b) => sum + b.quantity, 0)
-      return {
-        ...stockItem,
-        totalStock,
-        activeBatches: finalBatches
-      }
+    const stockItemIndex = workingItems.findIndex(
+      (s) =>
+        matchesItemIdentifier(s, consumedItem.itemId) ||
+        (consumedItem.name && s.name && consumedItem.name.trim().toLowerCase() === s.name.trim().toLowerCase())
+    )
+    const stockItem = stockItemIndex >= 0 ? workingItems[stockItemIndex] : undefined
+    if (!stockItem) {
+      plannedMaterials.push({
+        ...consumedItem,
+        deductedTotal: totalToDeduct,
+        batchDeductions: [],
+      })
+      continue
     }
 
-    const totalStock = updatedBatches.reduce((sum, b) => sum + b.quantity, 0)
-    return {
+    const selectedBatch = stockItem.activeBatches.find((b) => b.batchNumber === consumedItem.batchNumber)
+    if (selectedBatch && isBatchExpired(selectedBatch.expiryDate)) {
+      assertExpiredAuthorized(selectedBatch.batchNumber, stockItem.name || consumedItem.name, selectedBatch.expiryDate)
+    }
+
+    const plan = planFefoBatchDeduction(stockItem.activeBatches, consumedItem.batchNumber, totalToDeduct, {
+      allowExpiredOverride: Boolean(payload.allowExpiredOverride),
+    })
+
+    if (plan.steps.some((s) => s.isExpired)) {
+      const expiredStep = plan.steps.find((s) => s.isExpired)!
+      assertExpiredAuthorized(
+        expiredStep.batch.batchNumber,
+        stockItem.name || consumedItem.name,
+        expiredStep.batch.expiryDate,
+      )
+    }
+
+    if (plan.remainingShortfall > 0) {
+      if (plan.expiredSkippedQty > 0 && !payload.allowExpiredOverride) {
+        throw new Error(
+          `Insufficient non-expired stock for "${stockItem.name || consumedItem.name}". Requested ${totalToDeduct}, available usable stock is ${totalToDeduct - plan.remainingShortfall}.`
+        )
+      }
+      throw new Error(
+        `Insufficient stock for "${stockItem.name || consumedItem.name}". Requested ${totalToDeduct}, available ${totalToDeduct - plan.remainingShortfall}.`
+      )
+    }
+
+    let runningItemTotal = stockItem.totalStock
+    let remainingConfirmed = consumedItem.confirmedQty
+    let remainingWastage = consumedItem.wastageQty
+    const deductionsByBatchNumber = new Map<string, number>()
+    const itemBatchDeductions: BatchDeductionAllocation[] = []
+
+    for (const step of plan.steps) {
+      deductionsByBatchNumber.set(
+        step.batch.batchNumber,
+        (deductionsByBatchNumber.get(step.batch.batchNumber) || 0) + step.deductQty,
+      )
+      const itemPrevQty = runningItemTotal
+      const itemNewQty = itemPrevQty - step.deductQty
+      runningItemTotal = itemNewQty
+
+      const confirmedFromBatch = Math.min(remainingConfirmed, step.deductQty)
+      remainingConfirmed -= confirmedFromBatch
+      const wastageFromBatch = Math.min(remainingWastage, step.deductQty - confirmedFromBatch)
+      remainingWastage -= wastageFromBatch
+
+      const movementReason = step.isExpired
+        ? payload.notes?.trim()
+          ? `${payload.notes.trim()} — Expired batch override (${step.batch.expiryDate}): ${overrideReasonTrimmed}`
+          : `Expired batch override (${step.batch.expiryDate}): ${overrideReasonTrimmed}`
+        : payload.notes?.trim() || `Treatment consumption: ${payload.procedureName}`
+
+      localDeductionMovements.push(
+        buildLocalStockMovement({
+          itemId: stockItem.id,
+          itemSku: stockItem.sku,
+          itemName: stockItem.name,
+          unit: stockItem.unit,
+          batchNumber: step.batch.batchNumber,
+          movementType: 'DEDUCTION',
+          previousQty: step.previousQty,
+          quantityDelta: -step.deductQty,
+          newQty: step.newQty,
+          itemPreviousQty: itemPrevQty,
+          itemNewQty,
+          reason: movementReason,
+          actorName: payload.confirmedBy,
+          referenceId: deductionId,
+          referenceType: 'DEDUCTION',
+          metadata: step.isExpired
+            ? {
+                expiredBatchOverride: true,
+                batchExpiryDate: step.batch.expiryDate,
+                expiredOverrideReason: overrideReasonTrimmed,
+              }
+            : null,
+        })
+      )
+
+      const allocation: BatchDeductionAllocation = {
+        batchNumber: step.batch.batchNumber,
+        expiryDate: step.batch.expiryDate,
+        deductedQty: step.deductQty,
+        confirmedQty: confirmedFromBatch,
+        wastageQty: wastageFromBatch,
+        previousBatchQty: step.previousQty,
+        newBatchQty: step.newQty,
+        ...(step.isExpired ? { expiredBatchOverride: true } : {}),
+      }
+      itemBatchDeductions.push(allocation)
+      flatBatchDeductions.push({
+        itemId: stockItem.id,
+        name: stockItem.name,
+        unit: stockItem.unit,
+        ...allocation,
+      })
+    }
+
+    const updatedBatches: InventoryBatch[] = []
+    for (const batch of stockItem.activeBatches) {
+      const taken = deductionsByBatchNumber.get(batch.batchNumber) || 0
+      const nextQty = batch.quantity - taken
+      if (nextQty > 0) {
+        updatedBatches.push({ ...batch, quantity: nextQty })
+      }
+    }
+    const nextItemTotal = updatedBatches.reduce((sum, b) => sum + b.quantity, 0)
+    workingItems[stockItemIndex] = {
       ...stockItem,
-      totalStock,
-      activeBatches: updatedBatches
+      totalStock: nextItemTotal,
+      activeBatches: updatedBatches,
     }
-  })
+
+    plannedMaterials.push({
+      ...consumedItem,
+      deductedTotal: totalToDeduct,
+      batchDeductions: itemBatchDeductions,
+    })
+  }
+
+  const updatedItems = workingItems
 
   // 2. Build Audit Log Entry
   const auditRecord: ConfirmedMaterialDeduction = {
@@ -606,10 +976,8 @@ export function confirmConsumptionAndDeductStock(payload: {
     timestamp: new Date().toISOString(),
     notes: payload.notes,
     confirmedBy: payload.confirmedBy,
-    materials: payload.items.map((it) => ({
-      ...it,
-      deductedTotal: it.confirmedQty + it.wastageQty
-    }))
+    materials: plannedMaterials,
+    batchDeductions: flatBatchDeductions,
   }
 
   // 3. Update Adaptive Learning Preferences (Doctor Model refinement)
@@ -661,6 +1029,7 @@ export function confirmConsumptionAndDeductStock(payload: {
     ...state,
     items: updatedItems,
     deductionAuditLog: [auditRecord, ...state.deductionAuditLog],
+    stockMovements: [...localDeductionMovements, ...state.stockMovements],
     doctorPreferences: updatedPreferences
   }
 
@@ -682,9 +1051,34 @@ export function confirmConsumptionAndDeductStock(payload: {
       modeUsed: payload.modeUsed,
       materials: payload.items,
       confirmedBy: payload.confirmedBy,
-      notes: payload.notes
+      notes: payload.notes,
+      allowExpiredOverride: Boolean(payload.allowExpiredOverride),
+      ...(overrideReasonTrimmed ? { expiredOverrideReason: overrideReasonTrimmed } : {})
     })
-    .then(() => undefined)
+    .then((serverAudit: any) => {
+      if (getClinicMutationVersion() === mutationSession && serverAudit && typeof serverAudit === 'object') {
+        const resolvedMaterials = Array.isArray(serverAudit.materials) ? serverAudit.materials : auditRecord.materials
+        const resolvedBatchDeductions = Array.isArray(serverAudit.batchDeductions)
+          ? serverAudit.batchDeductions
+          : auditRecord.batchDeductions
+        auditRecord.materials = resolvedMaterials
+        auditRecord.batchDeductions = resolvedBatchDeductions
+        state = {
+          ...state,
+          deductionAuditLog: state.deductionAuditLog.map((entry) =>
+            entry.id === deductionId
+              ? {
+                  ...entry,
+                  materials: resolvedMaterials,
+                  batchDeductions: resolvedBatchDeductions,
+                }
+              : entry,
+          ),
+        }
+        emitChange()
+      }
+      void syncInventoryWithBackend();
+    })
     .catch(error => {
       if (getClinicMutationVersion() !== mutationSession) throw error;
       state = previousState;
@@ -708,14 +1102,24 @@ export async function createNewInventoryItem(data: {
   unit: string
   reorderLevel: number
   costPerUnit?: number
+  reason?: string
   initialBatch?: {
     batchNumber: string
     expiryDate: string
     quantity: number
     location?: string
+    reason?: string
   }
 }): Promise<InventoryStockItem> {
   const mutationSession = getClinicMutationVersion();
+  const normalizedSku = normalizeInventorySku(data.sku)
+  if (!normalizedSku) {
+    throw new Error('SKU is required and cannot be blank.')
+  }
+  if (state.items.some((item) => normalizeInventorySku(item.sku) === normalizedSku)) {
+    throw new Error(`An inventory item with SKU "${normalizedSku}" already exists in this clinic.`)
+  }
+
   const newItemId = 'item-' + Date.now().toString(36)
   const batches: InventoryBatch[] =
     data.initialBatch && data.initialBatch.quantity > 0
@@ -731,32 +1135,59 @@ export async function createNewInventoryItem(data: {
 
   const totalStock = batches.reduce((sum, b) => sum + b.quantity, 0)
 
+  const cleanName = data.name.trim()
+  const cleanUnit = data.unit.trim() || 'pieces'
   const newItem: InventoryStockItem = {
     id: newItemId,
-    sku: data.sku,
-    name: data.name,
+    sku: normalizedSku,
+    name: cleanName,
     category: data.category,
-    unit: data.unit,
+    unit: cleanUnit,
     totalStock,
     reorderLevel: data.reorderLevel,
     costPerUnit: data.costPerUnit || 0,
     activeBatches: batches
   }
 
+  const openingReason =
+    data.reason?.trim() ||
+    data.initialBatch?.reason?.trim() ||
+    'Opening stock received'
+  const openingMovement =
+    batches[0] && batches[0].quantity > 0
+      ? buildLocalStockMovement({
+          itemId: newItemId,
+          itemSku: normalizedSku,
+          itemName: cleanName,
+          unit: cleanUnit,
+          batchNumber: batches[0].batchNumber,
+          movementType: 'OPENING',
+          previousQty: 0,
+          quantityDelta: batches[0].quantity,
+          newQty: batches[0].quantity,
+          itemPreviousQty: 0,
+          itemNewQty: totalStock,
+          reason: openingReason,
+          referenceType: 'ITEM_CREATE',
+        })
+      : null
+
   state = {
     ...state,
-    items: [newItem, ...state.items]
+    items: [newItem, ...state.items],
+    stockMovements: openingMovement ? [openingMovement, ...state.stockMovements] : state.stockMovements,
   }
   emitChange()
 
   try {
     if (!getStoredToken()) return newItem
     const res = await apiClient.post<any>('/inventory/items', {
-      sku: data.sku,
-      name: data.name,
+      sku: normalizedSku,
+      name: cleanName,
       category: data.category,
-      unit: data.unit,
+      unit: cleanUnit,
       totalStock: 0,
+      reason: openingReason,
       initialBatch: batches[0],
       reorderLevel: data.reorderLevel,
       costPerUnit: data.costPerUnit || 0
@@ -764,11 +1195,19 @@ export async function createNewInventoryItem(data: {
 
     if (getClinicMutationVersion() !== mutationSession) return newItem;
     if (res?.id) newItem.id = res.id;
+    if (res?.sku) newItem.sku = res.sku;
     state = { ...state, items: state.items.map(item => item === newItem ? { ...newItem } : item) };
     emitChange();
+    void syncInventoryWithBackend();
   } catch (error) {
     if (getClinicMutationVersion() !== mutationSession) throw error;
-    state = { ...state, items: state.items.filter(item => item.id !== newItem.id) }
+    state = {
+      ...state,
+      items: state.items.filter(item => item.id !== newItem.id),
+      stockMovements: openingMovement
+        ? state.stockMovements.filter(m => m.id !== openingMovement.id)
+        : state.stockMovements,
+    }
     emitChange()
     reportPersistenceFailure('Inventory item', error)
     throw error
@@ -790,14 +1229,14 @@ async function persistInventoryMutation(work: () => Promise<unknown>): Promise<b
 }
 
 export async function updateInventoryItem(itemId: string, updates: Partial<InventoryStockItem>) {
-  const item = state.items.find((i) => i.id === itemId || i.sku === itemId)
+  const item = state.items.find((i) => matchesItemIdentifier(i, itemId))
   const targetKey = item?.id?.startsWith('item-') && item?.sku ? item.sku : itemId
 
   if (getStoredToken() && !await persistInventoryMutation(() => apiClient.patch(`/inventory/items/${encodeURIComponent(targetKey)}`, updates))) return;
   state = {
     ...state,
     items: state.items.map((item) => {
-      if (item.id !== itemId && item.sku !== itemId) return item
+      if (!matchesItemIdentifier(item, itemId)) return item
       return {
         ...item,
         ...updates
@@ -813,13 +1252,13 @@ export async function updateInventoryItem(itemId: string, updates: Partial<Inven
  * Delete an inventory item
  */
 export async function deleteInventoryItem(itemIdOrSku: string, sku?: string) {
-  const targetKey = itemIdOrSku.startsWith('item-') && sku ? sku : itemIdOrSku;
+  const targetKey = itemIdOrSku.startsWith('item-') && sku ? normalizeInventorySku(sku) || sku : itemIdOrSku;
   if (getStoredToken() && !await persistInventoryMutation(() => apiClient.delete(`/inventory/items/${encodeURIComponent(targetKey)}`))) return;
   state = {
     ...state,
     items: state.items.filter((item) => {
-      if (item.id === itemIdOrSku || item.sku === itemIdOrSku) return false
-      if (sku && (item.sku === sku || item.id === sku)) return false
+      if (matchesItemIdentifier(item, itemIdOrSku)) return false
+      if (sku && matchesItemIdentifier(item, sku)) return false
       return true
     })
   }
@@ -831,25 +1270,56 @@ export async function deleteInventoryItem(itemIdOrSku: string, sku?: string) {
 /**
  * Add a new batch to an existing inventory item
  */
-export async function addBatchToItem(itemId: string, batch: InventoryBatch) {
-  if (getStoredToken() && !await persistInventoryMutation(() => apiClient.post('/inventory/batches', { itemId, ...batch }))) return;
+export async function addBatchToItem(
+  itemId: string,
+  batch: InventoryBatch & { reason?: string }
+) {
+  const receiptReason = batch.reason?.trim() || 'New batch stock received'
+  if (getStoredToken() && !await persistInventoryMutation(() => apiClient.post('/inventory/batches', { itemId, ...batch, reason: receiptReason }))) return;
+  const targetItem = state.items.find((item) => matchesItemIdentifier(item, itemId))
+  const existingBatch = targetItem?.activeBatches.find((b) => b.batchNumber === batch.batchNumber)
+  const prevBatchQty = existingBatch ? existingBatch.quantity : 0
+  const newBatchQty = prevBatchQty + batch.quantity
+  const itemPrevQty = targetItem?.totalStock ?? 0
+  const itemNewQty = itemPrevQty + batch.quantity
+
+  const movement = targetItem
+    ? buildLocalStockMovement({
+        itemId: targetItem.id,
+        itemSku: targetItem.sku,
+        itemName: targetItem.name,
+        unit: targetItem.unit,
+        batchNumber: batch.batchNumber,
+        movementType: 'RECEIPT',
+        previousQty: prevBatchQty,
+        quantityDelta: batch.quantity,
+        newQty: newBatchQty,
+        itemPreviousQty: itemPrevQty,
+        itemNewQty,
+        reason: receiptReason,
+        referenceType: 'BATCH_RECEIPT',
+      })
+    : null
+
   state = {
     ...state,
     items: state.items.map((item) => {
-      if (item.id !== itemId) return item
+      if (!matchesItemIdentifier(item, itemId)) return item
       const existing = item.activeBatches.some(b => b.batchNumber === batch.batchNumber)
       const updatedBatches = existing
         ? item.activeBatches.map(b => b.batchNumber === batch.batchNumber ? { ...b, quantity: b.quantity + batch.quantity } : b)
-        : [...item.activeBatches, batch]
+        : [...item.activeBatches, { batchNumber: batch.batchNumber, expiryDate: batch.expiryDate, quantity: batch.quantity, location: batch.location }]
       const updatedTotal = updatedBatches.reduce((sum, b) => sum + b.quantity, 0)
       return {
         ...item,
         totalStock: updatedTotal,
         activeBatches: updatedBatches
       }
-    })
+    }),
+    stockMovements: movement ? [movement, ...state.stockMovements] : state.stockMovements,
   }
   emitChange()
+  if (getStoredToken()) void syncInventoryWithBackend()
 
 
 }
@@ -860,15 +1330,48 @@ export async function addBatchToItem(itemId: string, batch: InventoryBatch) {
 export async function updateItemBatch(
   itemId: string,
   batchNumber: string,
-  updates: { newBatchNumber?: string; expiryDate?: string; quantity?: number }
+  updates: { newBatchNumber?: string; expiryDate?: string; quantity?: number; reason?: string }
 ) {
-  const item = state.items.find(i => i.id === itemId || i.sku === itemId);
+  const item = state.items.find(i => matchesItemIdentifier(i, itemId));
+  const existingBatch = item?.activeBatches.find((b) => b.batchNumber === batchNumber)
   const targetKey = item?.id?.startsWith('item-') && item?.sku ? item.sku : itemId;
-  if (getStoredToken() && !await persistInventoryMutation(() => apiClient.patch('/inventory/batches', { itemId: targetKey, batchNumber, ...updates }))) return;
+  const effectiveReason =
+    updates.reason?.trim() ||
+    (updates.newBatchNumber && updates.newBatchNumber.trim().toUpperCase() !== batchNumber
+      ? `Batch lot renamed (${batchNumber} -> ${updates.newBatchNumber.trim().toUpperCase()})`
+      : updates.expiryDate && existingBatch && updates.expiryDate !== existingBatch.expiryDate
+        ? `Batch expiry updated (${existingBatch.expiryDate} -> ${updates.expiryDate})`
+        : 'Batch updated')
+
+  if (getStoredToken() && !await persistInventoryMutation(() => apiClient.patch('/inventory/batches', { itemId: targetKey, batchNumber, ...updates, reason: effectiveReason }))) return;
+  const prevBatchQty = existingBatch?.quantity ?? 0
+  const newBatchQty = updates.quantity !== undefined ? Math.max(0, updates.quantity) : prevBatchQty
+  const quantityDelta = newBatchQty - prevBatchQty
+  const itemPrevQty = item?.totalStock ?? 0
+  const itemNewQty = itemPrevQty + quantityDelta
+
+  const movement = item && existingBatch
+    ? buildLocalStockMovement({
+        itemId: item.id,
+        itemSku: item.sku,
+        itemName: item.name,
+        unit: item.unit,
+        batchNumber: updates.newBatchNumber?.trim().toUpperCase() || existingBatch.batchNumber,
+        movementType: 'BATCH_EDIT',
+        previousQty: prevBatchQty,
+        quantityDelta,
+        newQty: newBatchQty,
+        itemPreviousQty: itemPrevQty,
+        itemNewQty,
+        reason: effectiveReason,
+        referenceType: 'BATCH_EDIT',
+      })
+    : null
+
   state = {
     ...state,
     items: state.items.map((item) => {
-      if (item.id !== itemId && item.sku !== itemId) return item
+      if (!matchesItemIdentifier(item, itemId)) return item
       const updatedBatches = item.activeBatches.map((b) => {
         if (b.batchNumber !== batchNumber) return b
         return {
@@ -884,9 +1387,11 @@ export async function updateItemBatch(
         totalStock: updatedTotal,
         activeBatches: updatedBatches
       }
-    })
+    }),
+    stockMovements: movement ? [movement, ...state.stockMovements] : state.stockMovements,
   }
   emitChange()
+  if (getStoredToken()) void syncInventoryWithBackend()
 
 
 }
@@ -894,9 +1399,13 @@ export async function updateItemBatch(
 /**
  * Adjust stock quantity for a specific batch
  */
-export async function adjustBatchQuantity(itemId: string, batchNumber: string, deltaOrExact: { delta?: number; exact?: number }) {
+export async function adjustBatchQuantity(
+  itemId: string,
+  batchNumber: string,
+  deltaOrExact: { delta?: number; exact?: number; reason?: string }
+) {
   let calculatedDelta = 0
-  const item = state.items.find((i) => i.id === itemId || i.sku === itemId)
+  const item = state.items.find((i) => matchesItemIdentifier(i, itemId))
   const existingBatch = item?.activeBatches.find((b) => b.batchNumber === batchNumber)
 
   if (deltaOrExact.delta !== undefined) {
@@ -906,11 +1415,39 @@ export async function adjustBatchQuantity(itemId: string, batchNumber: string, d
   }
 
   const targetKey = item?.id?.startsWith('item-') && item?.sku ? item.sku : itemId;
-  if (calculatedDelta !== 0 && getStoredToken() && !await persistInventoryMutation(() => apiClient.post('/inventory/adjust', { itemId: targetKey, batchNumber, adjustmentAmount: calculatedDelta }))) return;
+  const adjustReason = deltaOrExact.reason?.trim() || 'Manual stock adjustment'
+  if (calculatedDelta !== 0 && getStoredToken() && !await persistInventoryMutation(() => apiClient.post('/inventory/adjust', { itemId: targetKey, batchNumber, adjustmentAmount: calculatedDelta, reason: adjustReason }))) return;
+
+  const prevBatchQty = existingBatch?.quantity ?? 0
+  const nextBatchQty = deltaOrExact.exact !== undefined
+    ? Math.max(0, deltaOrExact.exact)
+    : Math.max(0, prevBatchQty + (deltaOrExact.delta || 0))
+  const effectiveDelta = nextBatchQty - prevBatchQty
+  const itemPrevQty = item?.totalStock ?? 0
+  const itemNewQty = itemPrevQty + effectiveDelta
+
+  const movement = item && existingBatch && effectiveDelta !== 0
+    ? buildLocalStockMovement({
+        itemId: item.id,
+        itemSku: item.sku,
+        itemName: item.name,
+        unit: item.unit,
+        batchNumber: existingBatch.batchNumber,
+        movementType: 'ADJUSTMENT',
+        previousQty: prevBatchQty,
+        quantityDelta: effectiveDelta,
+        newQty: nextBatchQty,
+        itemPreviousQty: itemPrevQty,
+        itemNewQty,
+        reason: adjustReason,
+        referenceType: 'MANUAL_ADJUSTMENT',
+      })
+    : null
+
   state = {
     ...state,
     items: state.items.map((item) => {
-      if (item.id !== itemId && item.sku !== itemId) return item
+      if (!matchesItemIdentifier(item, itemId)) return item
       const updatedBatches = item.activeBatches.map((b) => {
         if (b.batchNumber !== batchNumber) return b
         const newQty = deltaOrExact.exact !== undefined
@@ -924,9 +1461,11 @@ export async function adjustBatchQuantity(itemId: string, batchNumber: string, d
         totalStock: updatedTotal,
         activeBatches: updatedBatches
       }
-    })
+    }),
+    stockMovements: movement ? [movement, ...state.stockMovements] : state.stockMovements,
   }
   emitChange()
+  if (getStoredToken() && calculatedDelta !== 0) void syncInventoryWithBackend()
 
 }
 
@@ -952,7 +1491,8 @@ export function resetAdaptiveInventory() {
       }
     ],
     consumptionHistory: [],
-    deductionAuditLog: []
+    deductionAuditLog: [],
+    stockMovements: []
   }
   emitChange()
 }
@@ -1046,6 +1586,7 @@ export function seedDemoInventoryForTesting() {
       }
     ],
     consumptionHistory: [],
-    deductionAuditLog: []
+    deductionAuditLog: [],
+    stockMovements: []
   }
 }

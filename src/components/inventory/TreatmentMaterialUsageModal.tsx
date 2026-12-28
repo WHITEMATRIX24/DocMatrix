@@ -17,10 +17,15 @@ import {
   useAdaptiveInventory,
   calculateProcedureSuggestions,
   confirmConsumptionAndDeductStock,
+  getDefaultSelectableBatch,
+  isBatchExpired,
+  planFefoBatchDeduction,
+  type BatchDeductionAllocation,
   type SuggestionMode,
   type InventoryStockItem,
   type InventoryBatch
 } from '@/services/adaptiveInventoryStore'
+import { canClinic, getPermissionUser } from '@/services/permissions'
 import '@/pages/inventory/adaptiveInventory.css'
 
 export interface EditableConsumptionItem {
@@ -75,19 +80,32 @@ export const TreatmentMaterialUsageModal: React.FC<TreatmentMaterialUsageModalPr
   const [selectedAddItemId, setSelectedAddItemId] = useState('')
   const [addQty, setAddQty] = useState(1)
   const [confirmedAuditId, setConfirmedAuditId] = useState<string | null>(null)
+  const [confirmedBatchDeductions, setConfirmedBatchDeductions] = useState<
+    Array<BatchDeductionAllocation & { itemId: string; name?: string; unit?: string }>
+  >([])
+  const [allowExpiredOverride, setAllowExpiredOverride] = useState(false)
+  const [expiredOverrideReason, setExpiredOverrideReason] = useState('')
+  const canOverrideExpired = canClinic(getPermissionUser(), 'inventory.expiry.override')
 
   // Initialize or re-populate items when modal opens, procedure/doctor changes, or mode changes
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen) {
+      setConfirmedAuditId(null)
+      setConfirmedBatchDeductions([])
+      return
+    }
+    if (confirmedAuditId) return
 
-    setConfirmedAuditId(null)
     setIsSubmitting(false)
+    setSaveError('')
+    setAllowExpiredOverride(false)
+    setExpiredOverrideReason('')
     const calculation = calculateProcedureSuggestions(procedureId, doctorId, selectedMode)
 
     const editableList: EditableConsumptionItem[] = calculation.materials.map((m) => {
       const stockItem = inventoryState.items.find((i) => i.id === m.itemId)
       const batches = stockItem ? stockItem.activeBatches : []
-      const defaultBatch = batches.length > 0 ? batches[0].batchNumber : 'GEN-BATCH-01'
+      const defaultBatch = getDefaultSelectableBatch(stockItem)?.batchNumber || (batches.length > 0 ? batches[0].batchNumber : 'GEN-BATCH-01')
 
       return {
         itemId: m.itemId,
@@ -106,7 +124,7 @@ export const TreatmentMaterialUsageModal: React.FC<TreatmentMaterialUsageModalPr
     })
 
     setItems(editableList)
-  }, [isOpen, procedureId, doctorId, selectedMode, inventoryState.items])
+  }, [isOpen, procedureId, doctorId, selectedMode, inventoryState.items, confirmedAuditId])
 
   if (!isOpen) return null
 
@@ -169,7 +187,7 @@ export const TreatmentMaterialUsageModal: React.FC<TreatmentMaterialUsageModalPr
       return
     }
 
-    const defaultBatch = stockItem.activeBatches.length > 0 ? stockItem.activeBatches[0].batchNumber : 'BATCH-DEF'
+    const defaultBatch = getDefaultSelectableBatch(stockItem)?.batchNumber || (stockItem.activeBatches.length > 0 ? stockItem.activeBatches[0].batchNumber : 'BATCH-DEF')
     const newItem: EditableConsumptionItem = {
       itemId: stockItem.id,
       name: stockItem.name,
@@ -220,6 +238,8 @@ export const TreatmentMaterialUsageModal: React.FC<TreatmentMaterialUsageModalPr
       modeUsed: selectedMode,
       notes,
       confirmedBy: doctorName,
+      allowExpiredOverride,
+      expiredOverrideReason,
       items: items.map((i) => ({
         itemId: i.itemId,
         name: i.name,
@@ -233,6 +253,7 @@ export const TreatmentMaterialUsageModal: React.FC<TreatmentMaterialUsageModalPr
 
     await audit._syncPromise
     setConfirmedAuditId(audit.id)
+    setConfirmedBatchDeductions(Array.isArray(audit.batchDeductions) ? audit.batchDeductions : [])
     if (onConfirmed) {
       onConfirmed(audit)
     }
@@ -273,7 +294,6 @@ export const TreatmentMaterialUsageModal: React.FC<TreatmentMaterialUsageModalPr
             </p>
           </div>
 
-          {saveError && <p role="alert">{saveError}</p>}
           <button
             onClick={onClose}
             style={{
@@ -457,21 +477,48 @@ export const TreatmentMaterialUsageModal: React.FC<TreatmentMaterialUsageModalPr
                             <select
                               className="ai-batch-select"
                               value={item.batchNumber}
-                              onChange={(e) => handleBatchChange(index, e.target.value)}
+                              onChange={(e) => {
+                                setSaveError('')
+                                handleBatchChange(index, e.target.value)
+                              }}
                             >
                               {item.availableBatches.length > 0 ? (
                                 item.availableBatches.map((b) => (
                                   <option key={b.batchNumber} value={b.batchNumber}>
-                                    {b.batchNumber} ({b.quantity} {item.unit})
+                                    {b.batchNumber} ({b.quantity} {item.unit}) &bull; Exp {b.expiryDate}{isBatchExpired(b.expiryDate) ? ' [EXPIRED]' : ''}
                                   </option>
                                 ))
                               ) : (
                                 <option value="GEN-LOT">Default Lot ({item.availableStock} {item.unit})</option>
                               )}
                             </select>
-                            <div style={{ fontSize: '11px', color: 'var(--text-muted, #64748b)', marginTop: '2px' }}>
-                              In Stock: {item.availableStock} {item.unit}
-                            </div>
+                            {(() => {
+                              const currentBatch = item.availableBatches.find((b) => b.batchNumber === item.batchNumber)
+                              const expired = Boolean(currentBatch && isBatchExpired(currentBatch.expiryDate))
+                              const requestedTotal = item.confirmedQty + item.wastageQty
+                              const plan = item.availableBatches.length > 0 && requestedTotal > 0
+                                ? planFefoBatchDeduction(item.availableBatches, item.batchNumber, requestedTotal, {
+                                    allowExpiredOverride,
+                                  })
+                                : null
+                              return (
+                                <div style={{ fontSize: '11px', color: expired ? '#dc2626' : 'var(--text-muted, #64748b)', fontWeight: expired ? 700 : 400, marginTop: '2px' }}>
+                                  {expired ? (
+                                    `Expired on ${currentBatch!.expiryDate}`
+                                  ) : plan && plan.remainingShortfall > 0 ? (
+                                    <span style={{ color: '#dc2626', fontWeight: 600 }}>
+                                      Only {plan.usableStockAvailable} usable {item.unit} available ({plan.expiredSkippedQty > 0 ? `${plan.expiredSkippedQty} expired` : 'shortfall'})
+                                    </span>
+                                  ) : plan && plan.steps.length > 1 ? (
+                                    <span style={{ color: '#0369a1', fontWeight: 600 }}>
+                                      FEFO split: {plan.steps.map((s) => `${s.batch.batchNumber} (${s.deductQty})`).join(' + ')}
+                                    </span>
+                                  ) : (
+                                    `In Stock: ${item.availableStock} ${item.unit}`
+                                  )}
+                                </div>
+                              )
+                            })()}
                           </td>
 
                           {/* Remove Item */}
@@ -561,6 +608,87 @@ export const TreatmentMaterialUsageModal: React.FC<TreatmentMaterialUsageModalPr
             />
           </div>
 
+          {(() => {
+            const expiredSelected = items.filter((it) => {
+              const requestedTotal = it.confirmedQty + it.wastageQty
+              if (requestedTotal <= 0) return false
+              const plan = planFefoBatchDeduction(it.availableBatches, it.batchNumber, requestedTotal, {
+                allowExpiredOverride,
+              })
+              return plan.usesExpiredBatch || (plan.expiredSkippedQty > 0 && plan.remainingShortfall > 0)
+            })
+            if (expiredSelected.length === 0) return null
+            return (
+              <div
+                style={{
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  borderRadius: '10px',
+                  padding: '12px 14px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#b91c1c', fontWeight: 700, fontSize: '13px' }}>
+                  <AlertTriangle size={16} />
+                  <span>
+                    Expired batch selected ({expiredSelected.map((e) => `${e.name}: ${e.batchNumber}`).join(', ')}).
+                  </span>
+                </div>
+                {canOverrideExpired ? (
+                  <>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 600, color: '#7f1d1d', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={allowExpiredOverride}
+                        onChange={(e) => {
+                          setAllowExpiredOverride(e.target.checked)
+                          setSaveError('')
+                        }}
+                      />
+                      <span>Authorized Pharmacist / Admin Override: Allow expired batch deduction</span>
+                    </label>
+                    {allowExpiredOverride && (
+                      <input
+                        type="text"
+                        className="pat-input"
+                        value={expiredOverrideReason}
+                        onChange={(e) => {
+                          setExpiredOverrideReason(e.target.value)
+                          setSaveError('')
+                        }}
+                        placeholder="Required: enter clinical or pharmacist approval reason for expired batch override..."
+                        style={{ width: '100%', padding: '8px 12px', borderRadius: '8px', border: '1px solid #fca5a5' }}
+                      />
+                    )}
+                  </>
+                ) : (
+                  <div style={{ fontSize: '12.5px', color: '#991b1b' }}>
+                    Blocked: Select an unexpired batch or ask an authorized Pharmacist or Admin to override.
+                  </div>
+                )}
+              </div>
+            )
+          })()}
+
+          {saveError && (
+            <div
+              role="alert"
+              style={{
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                color: '#b91c1c',
+                padding: '10px 14px',
+                borderRadius: '8px',
+                fontSize: '13px',
+                fontWeight: 600
+              }}
+            >
+              {saveError}
+            </div>
+          )}
+
           {/* Interactive example toggle notice (as requested in prompt) */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'var(--surface-sunken, #f8fafc)', padding: '10px 14px', borderRadius: '8px', border: '1px solid var(--line, #e2e8f0)' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -592,6 +720,14 @@ export const TreatmentMaterialUsageModal: React.FC<TreatmentMaterialUsageModalPr
                 <div style={{ fontSize: '12px', color: '#047857', marginTop: '2px' }}>
                   Audit Reference: <strong>{confirmedAuditId}</strong> &bull; Doctor adaptive preferences updated based on confirmed actual usage.
                 </div>
+                {confirmedBatchDeductions.length > 0 && (
+                  <div style={{ fontSize: '12px', color: '#065f46', marginTop: '4px' }}>
+                    Batch breakdown:{' '}
+                    {confirmedBatchDeductions
+                      .map((bd) => `${bd.batchNumber}: ${bd.deductedQty} ${bd.unit || 'units'}`)
+                      .join(', ')}
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -1,4 +1,4 @@
-import { IsArray, IsNotEmpty, IsOptional, IsString, IsInt, Min, Max, MaxLength, ArrayMaxSize, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsNotEmpty, IsOptional, IsString, IsInt, Min, Max, MaxLength, ArrayMaxSize, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class DeductedMaterialItemDto {
@@ -75,6 +75,16 @@ export class ConfirmDeductionDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(500)
   notes?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  allowExpiredOverride?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  expiredOverrideReason?: string;
 }
 

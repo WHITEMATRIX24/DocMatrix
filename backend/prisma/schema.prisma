@@ -173,6 +173,7 @@ model Clinic {
   inventoryItems  InventoryItem[]
   inventoryBatches InventoryBatch[]
   inventoryAudits InventoryAudit[]
+  inventoryMovements InventoryMovement[]
   enquiries       Enquiry[]
   prescriptions   Prescription[]
   clinicalNotes   ClinicalNote[]
@@ -184,6 +185,7 @@ model Clinic {
   invoicePayments InvoicePayment[]
   serviceTariffs  ServiceTariff[]
   expenses        Expense[]
+  financialChanges FinancialChangeHistory[]
   sessions        UserSession[]
 
   @@index([status])
@@ -712,8 +714,8 @@ model InventoryItem {
   batches InventoryBatch[]
 
   @@unique([id, clinicId])
+  @@unique([clinicId, sku])
   @@index([clinicId, category])
-  @@index([clinicId, sku])
 }
 
 // ------------------------------------------
@@ -764,6 +766,50 @@ model InventoryAudit {
 
   @@index([clinicId, timestamp])
   @@index([clinicId, doctorName])
+}
+
+// ------------------------------------------
+// Permanent Stock Movement History Ledger
+// ------------------------------------------
+
+enum InventoryMovementType {
+  OPENING
+  RECEIPT
+  ADJUSTMENT
+  BATCH_EDIT
+  DEDUCTION
+}
+
+model InventoryMovement {
+  id              String                @id @default(uuid())
+  clinicId        String
+  itemId          String
+  itemSku         String
+  itemName        String
+  unit            String
+  batchId         String?
+  batchNumber     String
+  movementType    InventoryMovementType
+  previousQty     Int
+  quantityDelta   Int
+  newQty          Int
+  itemPreviousQty Int?
+  itemNewQty      Int?
+  reason          String
+  actorId         String?
+  actorName       String
+  actorRole       String?
+  referenceId     String?
+  referenceType   String?
+  metadata        Json?
+  createdAt       DateTime              @default(now())
+
+  clinic Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
+  @@index([clinicId, createdAt])
+  @@index([clinicId, itemId, createdAt])
+  @@index([clinicId, movementType, createdAt])
+  @@index([clinicId, batchNumber])
 }
 
 // ------------------------------------------
@@ -1202,6 +1248,30 @@ enum ExpenseCategory {
   OTHER
 }
 
+enum ExpenseStatus {
+  ACTIVE
+  VOID
+}
+
+enum FinancialEntityType {
+  INVOICE
+  PAYMENT
+  REFUND
+  EXPENSE
+  TARIFF
+}
+
+enum FinancialChangeAction {
+  CREATED
+  UPDATED
+  ISSUED
+  VOIDED
+  PAYMENT_RECORDED
+  REFUND_ISSUED
+  DEACTIVATED
+  REACTIVATED
+}
+
 model Invoice {
   id              String         @id @default(uuid())
   clinicId        String
@@ -1325,10 +1395,14 @@ model ServiceTariff {
   category    String            @default("General")
   standardFee Decimal           @db.Decimal(10, 2)
   offerPrice  Decimal?          @db.Decimal(10, 2)
-  gstClass    GstClass          @default(EXEMPT)
-  gstRate     Decimal           @default(0.00) @db.Decimal(5, 2)
-  isActive    Boolean           @default(true)
-  createdAt   DateTime          @default(now()) @db.Timestamptz(6)
+  gstClass       GstClass          @default(EXEMPT)
+  gstRate        Decimal           @default(0.00) @db.Decimal(5, 2)
+  isActive       Boolean           @default(true)
+  archivedAt     DateTime?         @db.Timestamptz(6)
+  archivedById   String?
+  archivedByName String?
+  archiveReason  String?
+  createdAt      DateTime          @default(now()) @db.Timestamptz(6)
   updatedAt   DateTime          @updatedAt @db.Timestamptz(6)
 
   clinic       Clinic            @relation(fields: [clinicId], references: [id], onDelete: Restrict)
@@ -1353,6 +1427,11 @@ model Expense {
   mode          PaymentMode     @default(CASH)
   reference     String?
   paidById      String?
+  status        ExpenseStatus   @default(ACTIVE)
+  voidedAt      DateTime?       @db.Timestamptz(6)
+  voidedById    String?
+  voidedByName  String?
+  voidReason    String?
   createdAt     DateTime        @default(now()) @db.Timestamptz(6)
   updatedAt     DateTime        @updatedAt @db.Timestamptz(6)
 
@@ -1361,6 +1440,28 @@ model Expense {
 
   @@index([clinicId, date])
   @@index([clinicId, category])
+  @@index([clinicId, status, date])
+}
+
+model FinancialChangeHistory {
+  id              String                @id @default(uuid())
+  clinicId        String
+  entityType      FinancialEntityType
+  entityId        String
+  entityReference String?
+  action          FinancialChangeAction
+  previousValues  Json?
+  newValues       Json?
+  reason          String
+  actorId         String?
+  actorName       String
+  actorRole       String?
+  createdAt       DateTime              @default(now()) @db.Timestamptz(6)
+
+  clinic Clinic @relation(fields: [clinicId], references: [id], onDelete: Restrict)
+
+  @@index([clinicId, createdAt])
+  @@index([clinicId, entityType, entityId, createdAt], map: "FinancialChangeHistory_entity_idx")
 }
 
 model PasswordReset {

@@ -31,7 +31,8 @@ export type Operation =
   | 'inventory.read'
   | 'inventory.manage'
   | 'inventory.stock'
-  | 'inventory.deduct';
+  | 'inventory.deduct'
+  | 'inventory.expiry.override';
 const admins = [StaffRole.ORGANIZATION_ADMIN, StaffRole.BRANCH_ADMIN];
 const clinicians = [...admins, StaffRole.DOCTOR, StaffRole.NURSE];
 const intake = [...clinicians, StaffRole.RECEPTIONIST];
@@ -66,6 +67,7 @@ export const OPERATION_ROLES: Readonly<
   'inventory.manage': [...admins, StaffRole.PHARMACIST],
   'inventory.stock': [...clinicians, StaffRole.PHARMACIST],
   'inventory.deduct': [...clinicians, StaffRole.PHARMACIST],
+  'inventory.expiry.override': [...admins, StaffRole.PHARMACIST],
 };
 export const RequireOperation = (operation: Operation) =>
   SetMetadata(OPERATION_KEY, operation);

@@ -3766,29 +3766,24 @@ export async function cancelInvoiceRecord(
 export const voidInvoiceRecord = (invoiceId: string, reason: string) =>
   cancelInvoiceRecord(invoiceId, reason, 'Void')
 
-/** Permanently remove a cancelled or voided invoice */
-export async function removeInvoiceRecord(invoiceId: string): Promise<boolean> {
+/** Financial records are never permanently deleted; void drafts instead and retain cancelled records. */
+export async function removeInvoiceRecord(invoiceId: string, reason?: string): Promise<boolean> {
   const index = invoicesState.findIndex((inv) => inv.id === invoiceId || inv.backendId === invoiceId)
   if (index === -1) return false
   const invoice = invoicesState[index]
-  const targetId = invoice.backendId || invoice.id
 
-  if (invoice.status !== 'Cancelled' && invoice.status !== 'Void' && invoice.status !== 'Draft') {
-    throw new Error('Only cancelled or draft invoices can be removed.')
+  if (invoice.status === 'Draft') {
+    await cancelInvoiceRecord(
+      invoice.id,
+      reason?.trim() || 'Draft invoice voided and preserved for audit history',
+      'Cancelled',
+    )
+    return true
   }
 
-  if (isAuthenticatedClinic() && !isDemoSession()) {
-    try {
-      await billingApi.deleteInvoice(targetId)
-    } catch (err) {
-      console.error('[clinicStore] removeInvoiceRecord backend call failed:', err)
-      throw err
-    }
-  }
-
-  invoicesState = invoicesState.filter((inv) => inv.id !== invoice.id && inv.backendId !== targetId)
-  emitChange()
-  return true
+  throw new Error(
+    'Financial records are immutable and cannot be permanently deleted. Cancelled and voided invoices remain retained for audit compliance.'
+  )
 }
 
 export const updatePatient = (

@@ -97,6 +97,10 @@ describe('BillingService & BillingCalculationService', () => {
         update: vi.fn(),
         delete: vi.fn(),
       },
+      financialChangeHistory: {
+        create: vi.fn().mockResolvedValue({ id: 'fch-1' }),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
       $queryRaw: vi.fn().mockResolvedValue([{ id: 'locked-test-row', assignedValue: 1001 }]),
       $executeRaw: vi.fn(),
       $transaction: vi.fn(async (cb: any) => cb(prisma)),
@@ -412,8 +416,50 @@ describe('BillingService & BillingCalculationService', () => {
       ).rejects.toThrow(/Cannot record payment against a cancelled invoice/i);
     });
 
-    it('permanently deletes a cancelled invoice', async () => {
-      prisma.invoice.findFirst.mockResolvedValue({
+    it('marks a draft invoice void instead of deleting it and rejects deleting already-voided invoices', async () => {
+      prisma.invoice.findFirst.mockResolvedValueOnce({
+        id: 'inv-uuid-draft',
+        clinicId: mockClinicId,
+        invoiceNumber: 'DRF-1099',
+        patientId: 'pat-101',
+        status: InvoiceStatus.DRAFT,
+        subtotal: 500,
+        discountTotal: 0,
+        taxTotal: 0,
+        totalAmount: 500,
+        paidAmount: 0,
+        balance: 500,
+        payments: [],
+        items: [{ id: 'item-1', name: 'Scaling', quantity: 1, unitPrice: 500, discount: 0, gstRate: 0, totalAmount: 500 }],
+      });
+      prisma.invoice.update.mockImplementation((args: any) => ({
+        id: 'inv-uuid-draft',
+        invoiceNumber: 'DRF-1099',
+        patientId: 'pat-101',
+        ...args.data,
+      }));
+
+      const res = await billingService.deleteInvoice(
+        mockClinicId,
+        mockStaffUser,
+        'inv-uuid-draft',
+        'Draft superseded by revised quote',
+      );
+      expect(res.preserved).toBe(true);
+      expect(res.status).toBe(InvoiceStatus.VOID);
+      expect(prisma.invoice.delete).not.toHaveBeenCalled();
+      expect(prisma.invoicePayment.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.financialChangeHistory.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          entityType: 'INVOICE',
+          entityId: 'inv-uuid-draft',
+          action: 'VOIDED',
+          reason: 'Draft superseded by revised quote',
+          actorName: 'Priya Sharma',
+        }),
+      });
+
+      prisma.invoice.findFirst.mockResolvedValueOnce({
         id: 'inv-uuid-cancelled',
         clinicId: mockClinicId,
         invoiceNumber: 'INV-1099',
@@ -421,13 +467,10 @@ describe('BillingService & BillingCalculationService', () => {
         payments: [],
         items: [{ id: 'item-1' }],
       });
-      prisma.invoicePayment.deleteMany.mockResolvedValue({ count: 0 });
-      prisma.invoiceLineItem.deleteMany.mockResolvedValue({ count: 1 });
-      prisma.invoice.delete.mockResolvedValue({ id: 'inv-uuid-cancelled' });
-
-      const res = await billingService.deleteInvoice(mockClinicId, mockStaffUser, 'inv-uuid-cancelled');
-      expect(res.success).toBe(true);
-      expect(prisma.invoice.delete).toHaveBeenCalledWith({ where: { id: 'inv-uuid-cancelled' } });
+      await expect(
+        billingService.deleteInvoice(mockClinicId, mockStaffUser, 'inv-uuid-cancelled'),
+      ).rejects.toThrow(/cannot be permanently deleted/i);
+      expect(prisma.invoice.delete).not.toHaveBeenCalled();
     });
 
     it('rejects removing an active non-cancelled invoice', async () => {
@@ -442,7 +485,7 @@ describe('BillingService & BillingCalculationService', () => {
 
       await expect(
         billingService.deleteInvoice(mockClinicId, mockStaffUser, 'inv-uuid-active'),
-      ).rejects.toThrow(/Only cancelled or draft invoices can be removed/i);
+      ).rejects.toThrow(/Issued invoices cannot be deleted/i);
     });
   });
 
@@ -1050,6 +1093,176 @@ describe('BillingService & BillingCalculationService', () => {
           items: [{ name: 'Race Condition Procedure', quantity: 1, unitPrice: 900, serviceTariffId: 'tar-race-1' }],
         }),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  // ========================================================
+  // 8. FINANCIAL IMMUTABILITY & CHANGE HISTORY (AUDIT #3)
+  // ========================================================
+  describe('Financial Immutability & Edit History', () => {
+    it('records old and new expense amounts (e.g. 1000 -> 1500) with actor and reason without overwriting history', async () => {
+      prisma.expense.findFirst.mockResolvedValue({
+        id: 'exp-101',
+        clinicId: mockClinicId,
+        expenseNumber: 'EXP-1005',
+        date: new Date('2026-12-20'),
+        category: ExpenseCategory.DENTAL_SUPPLIES,
+        description: 'Composite syringe box',
+        vendor: 'DentalDepot',
+        amount: 1000,
+        mode: PaymentMode.UPI,
+        status: 'ACTIVE',
+      });
+      prisma.expense.update.mockResolvedValue({
+        id: 'exp-101',
+        clinicId: mockClinicId,
+        expenseNumber: 'EXP-1005',
+        date: new Date('2026-12-20'),
+        category: ExpenseCategory.DENTAL_SUPPLIES,
+        description: 'Composite syringe box',
+        vendor: 'DentalDepot',
+        amount: 1500,
+        mode: PaymentMode.UPI,
+        status: 'ACTIVE',
+      });
+
+      const updated = await billingService.updateExpense(
+        mockClinicId,
+        'exp-101',
+        { amount: 1500, reason: 'Added freight & GST charge from invoice #88' },
+        mockStaffUser,
+      );
+
+      expect(Number(updated.amount)).toBe(1500);
+      expect(prisma.financialChangeHistory.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          clinicId: mockClinicId,
+          entityType: 'EXPENSE',
+          entityId: 'exp-101',
+          entityReference: 'EXP-1005',
+          action: 'UPDATED',
+          reason: 'Added freight & GST charge from invoice #88',
+          actorName: 'Priya Sharma',
+          previousValues: expect.objectContaining({ amount: 1000 }),
+          newValues: expect.objectContaining({ amount: 1500 }),
+        }),
+      });
+    });
+
+    it('marks expenses VOID instead of deleting and excludes voided rows from summary', async () => {
+      prisma.expense.findFirst.mockResolvedValue({
+        id: 'exp-201',
+        clinicId: mockClinicId,
+        expenseNumber: 'EXP-1009',
+        date: new Date('2026-12-20'),
+        category: ExpenseCategory.RENT,
+        description: 'Duplicate rent voucher',
+        amount: 25000,
+        mode: PaymentMode.NET_BANKING,
+        status: 'ACTIVE',
+      });
+      prisma.expense.update.mockImplementation((args: any) => ({
+        id: 'exp-201',
+        expenseNumber: 'EXP-1009',
+        date: new Date('2026-12-20'),
+        category: ExpenseCategory.RENT,
+        description: 'Duplicate rent voucher',
+        amount: 25000,
+        mode: PaymentMode.NET_BANKING,
+        ...args.data,
+      }));
+
+      const voided = await billingService.deleteExpense(
+        mockClinicId,
+        'exp-201',
+        mockStaffUser,
+        'Duplicate entry for December rent',
+      );
+      expect(prisma.expense.delete).not.toHaveBeenCalled();
+      expect((voided as any).status).toBe('VOID');
+      expect((voided as any).voidReason).toBe('Duplicate entry for December rent');
+      expect(prisma.financialChangeHistory.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          entityType: 'EXPENSE',
+          entityId: 'exp-201',
+          action: 'VOIDED',
+          reason: 'Duplicate entry for December rent',
+          previousValues: expect.objectContaining({ status: 'ACTIVE', amount: 25000 }),
+          newValues: expect.objectContaining({ status: 'VOID', voidReason: 'Duplicate entry for December rent' }),
+        }),
+      });
+
+      prisma.expense.findMany.mockResolvedValue([{ amount: 1200, category: ExpenseCategory.LAB_FEES }]);
+      const summary = await billingService.getExpenseSummary(mockClinicId);
+      expect(prisma.expense.findMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ clinicId: mockClinicId, status: 'ACTIVE' }),
+      });
+      expect(summary.totalAmount).toBe(1200);
+    });
+
+    it('never deletes tariffs (even when unlinked) and records price edits in change history', async () => {
+      prisma.serviceTariff.findFirst.mockResolvedValue({
+        id: 'tar-50',
+        clinicId: mockClinicId,
+        name: 'Crown PFM',
+        code: 'CRN-PFM',
+        category: 'Prosthodontics',
+        standardFee: 4500,
+        offerPrice: null,
+        gstClass: GstClass.EXEMPT,
+        gstRate: 0,
+        isActive: true,
+        archivedAt: null,
+        archiveReason: null,
+      });
+      prisma.serviceTariff.update.mockImplementation((args: any) => ({
+        id: 'tar-50',
+        clinicId: mockClinicId,
+        name: 'Crown PFM',
+        code: 'CRN-PFM',
+        category: 'Prosthodontics',
+        standardFee: args.data.standardFee ?? 4500,
+        offerPrice: null,
+        gstClass: GstClass.EXEMPT,
+        gstRate: 0,
+        isActive: args.data.isActive ?? true,
+        archivedAt: args.data.archivedAt ?? null,
+        archiveReason: args.data.archiveReason ?? null,
+      }));
+
+      await billingService.updateTariff(
+        mockClinicId,
+        'tar-50',
+        { standardFee: 5200, reason: 'Annual lab fee revision' },
+        mockStaffUser,
+      );
+      expect(prisma.financialChangeHistory.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          entityType: 'TARIFF',
+          entityId: 'tar-50',
+          action: 'UPDATED',
+          reason: 'Annual lab fee revision',
+          previousValues: expect.objectContaining({ standardFee: 4500 }),
+          newValues: expect.objectContaining({ standardFee: 5200 }),
+        }),
+      });
+
+      const archived = await billingService.deleteTariff(
+        mockClinicId,
+        'tar-50',
+        mockStaffUser,
+        'Superseded by zirconia tariff',
+      );
+      expect(prisma.serviceTariff.delete).not.toHaveBeenCalled();
+      expect(archived.isActive).toBe(false);
+      expect(prisma.financialChangeHistory.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          entityType: 'TARIFF',
+          entityId: 'tar-50',
+          action: 'DEACTIVATED',
+          reason: 'Superseded by zirconia tariff',
+        }),
+      });
     });
   });
 });

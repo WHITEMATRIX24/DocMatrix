@@ -63,7 +63,9 @@ describe('DocMatrix Billing Role-Based Authorization & Tenant Isolation', () => 
       toggleTariffActive: vi.fn().mockResolvedValue({ id: 'tar-1', active: false }),
       deleteTariff: vi.fn().mockResolvedValue({ id: 'tar-1' }),
       createExpense: vi.fn().mockResolvedValue({ id: 'exp-1', amount: 200 }),
-      deleteExpense: vi.fn().mockResolvedValue({ id: 'exp-1' }),
+      voidExpense: vi.fn().mockResolvedValue({ id: 'exp-1', status: 'VOID' }),
+      deleteExpense: vi.fn().mockResolvedValue({ id: 'exp-1', status: 'VOID' }),
+      getFinancialHistory: vi.fn().mockResolvedValue([]),
       getInvoices: vi.fn().mockResolvedValue([]),
       getTariffs: vi.fn().mockResolvedValue([]),
     };
@@ -240,6 +242,31 @@ describe('DocMatrix Billing Role-Based Authorization & Tenant Isolation', () => 
       await controller.voidInvoice(userA, 'inv-target-1', dto);
 
       expect(mockBillingService.voidInvoice).toHaveBeenCalledWith(clinicAId, userA, 'inv-target-1', dto);
+    });
+
+    it('requires reasons when updating tariffs/expenses and scopes voidExpense & getFinancialHistory', async () => {
+      const accountant = makeUser(StaffRole.ACCOUNTANT, clinicAId);
+      await expect(
+        controller.updateExpense(accountant, 'exp-1', { amount: 1500 }),
+      ).rejects.toThrow(/reason is required/i);
+      await expect(
+        controller.updateTariff(accountant, 'tar-1', { standardFee: 2000 }),
+      ).rejects.toThrow(/reason is required/i);
+
+      await controller.voidExpense(accountant, 'exp-1', { reason: 'Duplicate entry' });
+      expect(mockBillingService.voidExpense).toHaveBeenCalledWith(
+        clinicAId,
+        accountant,
+        'exp-1',
+        'Duplicate entry',
+      );
+
+      await controller.getFinancialHistory(accountant, 'EXPENSE', 'exp-1', '50');
+      expect(mockBillingService.getFinancialHistory).toHaveBeenCalledWith(
+        clinicAId,
+        accountant,
+        { entityType: 'EXPENSE', entityId: 'exp-1', limit: '50' },
+      );
     });
   });
 

@@ -46,7 +46,14 @@ export class ClinicExportService {
       const clinicRecords = patientId ? {} : {
         tariffs: await tx.serviceTariff.findMany({ where: { clinicId } }), expenses: await tx.expense.findMany({ where: { clinicId } }),
         inventory: await tx.inventoryItem.findMany({ where: { clinicId }, include: { batches: true } }),
-        inventoryAudits: await tx.inventoryAudit.findMany({ where: { clinicId } }), enquiries: await tx.enquiry.findMany({ where: { clinicId } }),
+        inventoryAudits: await tx.inventoryAudit.findMany({ where: { clinicId } }),
+        inventoryMovements: (tx as any).inventoryMovement?.findMany
+          ? await (tx as any).inventoryMovement.findMany({ where: { clinicId }, orderBy: { createdAt: 'asc' } })
+          : [],
+        financialHistory: (tx as any).financialChangeHistory?.findMany
+          ? await (tx as any).financialChangeHistory.findMany({ where: { clinicId }, orderBy: { createdAt: 'asc' } })
+          : [],
+        enquiries: await tx.enquiry.findMany({ where: { clinicId } }),
         staff: await tx.user.findMany({ where: { clinicId }, select: { id: true, fullName: true, email: true, role: true, isActive: true } }),
       };
       return {

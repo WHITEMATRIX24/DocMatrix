@@ -18,4 +18,5 @@ export class UpdateBatchDto {
   newBatchNumber?: string;
   @IsOptional() @IsDateString() expiryDate?: string;
   @IsOptional() @IsInt() @Min(0) @Max(1000000000) quantity?: number;
+  @IsOptional() @IsString() @MaxLength(500) reason?: string;
 }
